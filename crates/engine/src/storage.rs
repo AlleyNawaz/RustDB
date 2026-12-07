@@ -1,8 +1,14 @@
 use crate::catalog::Database;
-use crate::codec::{SnapshotInspection, decode_snapshot, encode_snapshot, inspect_snapshot_bytes};
-use crate::error::{DbError, ErrorKind};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::codec::{SnapshotInspection, inspect_snapshot_bytes};
+use crate::codec::{decode_snapshot, encode_snapshot};
+use crate::error::DbError;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::error::ErrorKind;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::types::MAX_SNAPSHOT_BYTES;
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Persistence abstraction shared across native disk I/O, in-memory tests, and WASM adapters.

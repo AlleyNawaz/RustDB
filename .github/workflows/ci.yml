@@ -20,6 +20,7 @@ jobs:
       - name: Install stable Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
+          targets: wasm32-unknown-unknown
           components: rustfmt, clippy
 
       - name: Check formatting
@@ -31,5 +32,11 @@ jobs:
       - name: Run Clippy lints
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      - name: Verify WebAssembly target compilation
+        run: cargo clippy -p rustdb-wasm --target wasm32-unknown-unknown -- -D warnings
+
       - name: Build release binaries
         run: cargo build --release --workspace
+
+      - name: Verify static web bundle assembly
+        run: bash scripts/build-web.sh --prebuilt-ok

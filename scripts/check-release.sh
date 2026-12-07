@@ -24,8 +24,8 @@ if command -v node >/dev/null 2>&1; then
 fi
 
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  if git ls-files | xargs grep -nE '526123|518139|508529|527803' 2>/dev/null; then
-    echo "ERROR: Private academic ID detected in tracked repository files!"
+  if git ls-files | grep -v '^scripts/check-release\.sh$' | xargs grep -nEi 'CMS[[:space:]]*ID|DBMS Project Proposal|RustDB_Master_Prompt|@nust\.edu\.pk' 2>/dev/null; then
+    echo "ERROR: Private academic metadata detected in tracked repository files!"
     exit 1
   fi
 fi
