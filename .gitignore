@@ -1,0 +1,39 @@
+# Build artifacts
+/target/
+/dist/
+pkg/
+wasm-pkg/
+
+# Deployment and local environment
+.vercel/
+.env
+.env.*
+!.env.example
+!mysql/.env.example
+
+# JS tooling if used locally
+node_modules/
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
+# Runtime database files, temp snapshots, locks, and backups
+runtime/
+backups/
+*.rdb
+*.rdb.tmp*
+*.rdb.lock
+*.rdb.bak*
+!tests/fixtures/golden_v1.rdb
+
+# Private submission materials, prompts, and archives
+private-submission/
+prompts/
+qa/
+*Prompt*.md
+CORE-PROMPT.md
+START-HERE.md
+*Proposal*.pdf
+*.zip
+*.tar.gz
