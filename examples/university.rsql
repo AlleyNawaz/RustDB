@@ -1,0 +1,39 @@
+-- RustDB University Records Management Synthetic Schema and Seed
+-- All records are strictly synthetic for GIE-321 DBMS coursework.
+
+CREATE TABLE departments (department_id INTEGER PRIMARY KEY, department_name TEXT NOT NULL);
+CREATE TABLE students (student_id INTEGER PRIMARY KEY, full_name TEXT NOT NULL, email TEXT NOT NULL, department_id INTEGER NOT NULL);
+CREATE TABLE courses (course_id INTEGER PRIMARY KEY, course_title TEXT NOT NULL, credit_hours INTEGER NOT NULL, department_id INTEGER NOT NULL);
+CREATE TABLE enrollments (enrollment_id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL, course_id INTEGER NOT NULL, semester TEXT NOT NULL, status TEXT NOT NULL);
+
+INSERT INTO departments VALUES (1, 'Geoinformatics Engineering');
+INSERT INTO departments VALUES (2, 'Computer Science');
+INSERT INTO departments VALUES (3, 'Civil Engineering');
+INSERT INTO departments VALUES (4, 'Environmental Sciences');
+
+INSERT INTO students VALUES (101, 'Amina Tariq', 'student101@example.invalid', 1);
+INSERT INTO students VALUES (102, 'Bilal Hassan', 'student102@example.invalid', 1);
+INSERT INTO students VALUES (103, 'Sana Malik', 'student103@example.invalid', 2);
+INSERT INTO students VALUES (104, 'Usman Qureshi', 'student104@example.invalid', 2);
+INSERT INTO students VALUES (105, 'Hira Siddiqui', 'student105@example.invalid', 3);
+INSERT INTO students VALUES (106, 'Zainab Farrukh', 'student106@example.invalid', 3);
+INSERT INTO students VALUES (107, 'Hamza Javed', 'student107@example.invalid', 4);
+INSERT INTO students VALUES (108, 'Nadia Kamran', 'student108@example.invalid', 1);
+
+INSERT INTO courses VALUES (201, 'Database Management Systems', 3, 1);
+INSERT INTO courses VALUES (202, 'Spatial Data Structures', 3, 1);
+INSERT INTO courses VALUES (203, 'Operating Systems', 4, 2);
+INSERT INTO courses VALUES (204, 'Data Structures and Algorithms', 3, 2);
+INSERT INTO courses VALUES (205, 'Structural Mechanics', 3, 3);
+INSERT INTO courses VALUES (206, 'Environmental Monitoring', 3, 4);
+
+INSERT INTO enrollments VALUES (1001, 101, 201, 'Fall 2026', 'Enrolled');
+INSERT INTO enrollments VALUES (1002, 101, 202, 'Fall 2026', 'Enrolled');
+INSERT INTO enrollments VALUES (1003, 102, 201, 'Fall 2026', 'Enrolled');
+INSERT INTO enrollments VALUES (1004, 103, 203, 'Fall 2026', 'Enrolled');
+INSERT INTO enrollments VALUES (1005, 103, 204, 'Spring 2026', 'Completed');
+INSERT INTO enrollments VALUES (1006, 104, 201, 'Fall 2026', 'Enrolled');
+INSERT INTO enrollments VALUES (1007, 105, 205, 'Fall 2026', 'Enrolled');
+INSERT INTO enrollments VALUES (1008, 106, 205, 'Spring 2026', 'Completed');
+INSERT INTO enrollments VALUES (1009, 107, 206, 'Fall 2026', 'Enrolled');
+INSERT INTO enrollments VALUES (1010, 108, 202, 'Fall 2026', 'Withdrawn');

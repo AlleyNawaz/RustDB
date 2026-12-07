@@ -1,0 +1,10 @@
+-- Quick RustDB Demo Script (CRUD, types, NULLs, and WHERE predicates)
+CREATE TABLE records (id INTEGER PRIMARY KEY, name TEXT NOT NULL, active BOOLEAN, score INTEGER);
+INSERT INTO records VALUES (1, 'Alpha', TRUE, 10);
+INSERT INTO records VALUES (2, 'Beta', FALSE, 20);
+INSERT INTO records VALUES (3, 'Gamma', NULL, NULL);
+SELECT * FROM records;
+SELECT name, score FROM records WHERE score >= 10;
+UPDATE records SET name = 'Beta Updated' WHERE id = 2;
+DELETE FROM records WHERE score IS NULL;
+SELECT * FROM records;
