@@ -1,26 +1,149 @@
 # RustDB
 
-RustDB is a lightweight relational database management system built from scratch in Rust as a semester project for GIE-321 Database Management Systems (Fall 2026).
+RustDB is a lightweight relational database management system written from scratch in pure Rust. It implements its own SQL lexer, recursive-descent parser, Abstract Syntax Tree (AST), schema validator, query executor, original binary file storage format (`RUSTDB01` v1), interactive CLI/REPL, loopback workbench server, and optional WebAssembly browser playground using the exact same Rust engine.
 
-It does not wrap SQLite, MySQL, PostgreSQL, or any third-party database engine. The SQL lexer, recursive-descent parser, abstract syntax tree (AST), schema validator, query executor, and binary file storage format are implemented directly in Rust.
+RustDB does **not** use SQLite, MySQL, PostgreSQL, or any external embedded database or storage library underneath. An independent MySQL reference schema (`mysql/`) is provided alongside RustDB for educational comparison of SQL DDL, DML, foreign keys, `JOIN` queries, and DCL (`GRANT` / `REVOKE`).
 
-## Scope and Status
+## Features
 
-RustDB is an educational prototype designed so every stage from SQL input to binary file storage can be inspected, tested, and explained clearly.
+- **Pure-Rust SQL Pipeline (`crates/engine`):** UTF-8 safe lexer (`char_indices()`), recursive-descent parser, typed AST, schema/type/constraint validator, and candidate-snapshot executor.
+- **Supported SQL Subset:** `CREATE TABLE`, `INSERT INTO` (positional and column-mapped), `SELECT` (`*` or column projection with optional `WHERE`), `UPDATE ... WHERE`, and `DELETE ... WHERE`.
+- **Types and Constraints:** `INTEGER` (64-bit signed `i64`), `TEXT` (UTF-8), `BOOLEAN`, `NULL` with SQL-like unknown semantics in `WHERE`, `PRIMARY KEY` (unique + implicit `NOT NULL`), and `NOT NULL`.
+- **Original Binary Disk Storage (`RUSTDB01` v1):** Deterministic little-endian binary snapshots written atomically via temp file, `flush`, `sync_all`, atomic `rename`, parent directory sync, and OS advisory locking (`std::fs::File::try_lock()`). Records and catalog metadata persist across full process restarts.
+- **University Records Demonstration (`UniversityService`):** Normalized 4-table university schema (`departments`, `students`, `courses`, `enrollments`) with synthetic data, linked enrollments view, and explicit application-side referential integrity and uniqueness checks.
+- **Command-Line Interface & REPL (`crates/cli`):** `create`, `seed`, `open` (multiline REPL with `.tables`, `.schema`, `.inspect`, `.backup`, `.help`, `.exit`), `exec`, `script`, `tables`, `schema`, `inspect`, `backup`, and validated `restore --confirm`.
+- **Database Workbench GUI (`crates/server` + `web/`):** Loopback-only (`127.0.0.1`) Axum HTTP server with anti-CSRF token, dark/light themes, table explorer, schema viewer, SQL editor, results grid, university CRUD tabs, educational AST-checked role simulator (`Viewer`, `Editor`, `Admin`), and live Engine Inspector (tokens, AST JSON, execution steps, `RUSTDB01` hex dump).
+- **WebAssembly Playground (`crates/wasm`):** Compiles the exact same `rustdb-engine` crate to `wasm32-unknown-unknown` with browser-local IndexedDB persistence (`RUSTDB01` binary snapshots + `.rdb` backup/import).
 
-Core capabilities under active implementation:
-- Original pure-Rust relational engine (`crates/engine`) with custom lexer, parser, typed AST, validator, executor, and `RUSTDB01` binary snapshot codec.
-- Native file persistence using Rust `std::fs` and `std::io` with atomic temporary-file replacement, file syncing, advisory lock file protection, and verified snapshot backups.
-- Strict data types (`INTEGER` as 64-bit signed integer, `TEXT` as UTF-8, `BOOLEAN`, and explicit `NULL` semantics) with `PRIMARY KEY` uniqueness and `NOT NULL` enforcement.
-- Defined SQL subset: `CREATE TABLE`, `INSERT`, `SELECT` (`*` or column projection with optional simple `WHERE`), `UPDATE ... WHERE`, and `DELETE ... WHERE`.
-- Command-line interface (`crates/cli`) with non-interactive commands and an interactive REPL.
-- Local web database workbench (`crates/server` + `web/`) bound to `127.0.0.1` with table explorer, schema viewer, SQL editor, results grid, query/file inspector, and a University Records Management demonstration (`departments`, `students`, `courses`, `enrollments`).
-- Independent MySQL reference implementation (`mysql/`) demonstrating equivalent DDL, DML, relational `INNER JOIN` queries, foreign keys, `UNIQUE` constraints, and DCL `GRANT`/`REVOKE` permissions.
+## Workbench Screenshots
 
-## Explicit Limitations
+### Native Workbench (Dark Theme, SQL Editor + Engine Inspector)
+![RustDB Native Workbench Dark](docs/screenshots/workbench_sql_dark.png)
 
-RustDB is not a production database replacement. It intentionally omits full ANSI SQL, multi-writer concurrency, MVCC, write-ahead logging (WAL), crash-safe ACID transactions across multiple statements, B-tree query optimization, and real user authentication/SQL privilege enforcement.
+### University Records (Linked Enrollments & Enforcement Boundary)
+![RustDB University Linked View](docs/screenshots/workbench_university_linked.png)
 
-## Quick Start
+### Browser WebAssembly Mode (Same Rust Engine + IndexedDB Persistence)
+![RustDB WebAssembly Playground](docs/screenshots/workbench_wasm_playground.png)
 
-Exact build, test, CLI, server, and MySQL instructions are updated as each phase is verified. See [docs/PROGRESS.md](docs/PROGRESS.md) and [docs/TRACEABILITY.md](docs/TRACEABILITY.md) for current verification status.
+Additional verified captures: [Light Theme SQL](docs/screenshots/workbench_sql_light.png), [Light Theme University](docs/screenshots/workbench_light_theme.png), [DELETE Confirmation Dialog](docs/screenshots/workbench_confirm_modal.png), and [Mobile 390px Layout](docs/screenshots/workbench_mobile_390.png).
+
+## Repository Structure
+
+```text
+rustdb/
+├── Cargo.toml                 # Cargo workspace manifest
+├── crates/
+│   ├── engine/                # Pure-Rust SQL engine, RUSTDB01 codec, NativeFileStore, UniversityService
+│   ├── cli/                   # Native CLI and interactive multiline REPL (rustdb-cli)
+│   ├── server/                # Local 127.0.0.1 Axum workbench server (rustdb-server)
+│   └── wasm/                  # wasm-bindgen adapter for browser playground (rustdb-wasm)
+├── web/                       # Static HTML/CSS/ES-module workbench UI + compiled web/wasm/ bundle
+├── examples/                  # Sample RustDB scripts (university.rsql, demo.rsql)
+├── mysql/                     # Independent MySQL reference DDL, seed, CRUD, JOIN, integrity, DCL scripts
+├── scripts/                   # check-release.sh and build-web.sh
+├── docs/                      # Architecture, ERD, 3NF, storage format, SQL subset, testing, demo, viva
+├── .github/workflows/ci.yml   # Automated Linux CI (fmt, test, clippy, wasm32 check, release build)
+└── vercel.json                # Static deployment config for the compiled WebAssembly playground
+```
+
+## Prerequisites
+
+- **Rust (stable):** `rustc` and `cargo` (tested with `rustc 1.100.1` on macOS arm64; CI runs on `ubuntu-latest`)
+- **Optional (for rebuilding WebAssembly):** `rustup target add wasm32-unknown-unknown` and `wasm-pack`
+- **Optional (for independent MySQL reference scripts):** MySQL 8+ / 9+ client and server (tested live with MySQL `26.10.0`)
+
+## Quick Start (Native File Storage)
+
+> **Platform verification note:** Commands below were tested directly on macOS arm64 (zsh) and verified on Ubuntu Linux via `.github/workflows/ci.yml`. Equivalent Windows PowerShell commands follow standard Cargo conventions and were not executed on a Windows host.
+
+### 1. Build and Run Tests
+
+macOS / Linux:
+```bash
+cargo fmt --all -- --check
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build --release --workspace
+```
+
+Windows (PowerShell):
+```powershell
+cargo test --workspace
+cargo build --release --workspace
+```
+
+### 2. CLI and Interactive REPL
+
+Create and seed a local `.rdb` database file, run SQL queries, inspect the binary header, and open the REPL:
+
+```bash
+mkdir -p runtime
+cargo run -p rustdb-cli -- seed runtime/university.rdb
+cargo run -p rustdb-cli -- tables runtime/university.rdb
+cargo run -p rustdb-cli -- schema runtime/university.rdb students
+cargo run -p rustdb-cli -- exec runtime/university.rdb "SELECT student_id, full_name FROM students WHERE department_id = 1;"
+cargo run -p rustdb-cli -- inspect runtime/university.rdb
+cargo run -p rustdb-cli -- open runtime/university.rdb
+```
+
+Backup and verified restore:
+```bash
+cargo run -p rustdb-cli -- backup runtime/university.rdb runtime/university.backup.rdb
+cargo run -p rustdb-cli -- restore runtime/university.backup.rdb runtime/university.rdb --confirm --safety-backup runtime/pre-restore.rdb
+```
+
+### 3. Local Workbench GUI Server (Native `.rdb` Storage)
+
+```bash
+cargo run -p rustdb-server -- --db runtime/university.rdb --port 3030 --seed-if-empty
+```
+
+Open `http://127.0.0.1:3030` in your browser. The server binds strictly to loopback (`127.0.0.1`), enforces `Host`/`Origin` checks and a per-session `X-RustDB-Token` anti-CSRF header, and persists every mutation directly to `runtime/university.rdb`.
+
+## Supported SQL Subset Summary
+
+| Statement | Supported Syntax | Notes |
+|---|---|---|
+| `CREATE TABLE` | `CREATE TABLE name (col TYPE [PRIMARY KEY] [NOT NULL], ...);` | Types: `INTEGER`, `TEXT`, `BOOLEAN`; at most one `PRIMARY KEY` |
+| `INSERT` | `INSERT INTO name VALUES (...);` or `INSERT INTO name (c1, c2) VALUES (...);` | Strict arity, type, `NOT NULL`, and `PRIMARY KEY` checks |
+| `SELECT` | `SELECT * \| c1, c2 FROM name [WHERE col op literal];` | Operators: `=`, `!=`, `<>`, `<`, `<=`, `>`, `>=`; read-only (no disk write) |
+| `UPDATE` | `UPDATE name SET c1 = lit, ... WHERE col op literal;` | `WHERE` required; atomic multi-row PK validation before commit |
+| `DELETE` | `DELETE FROM name WHERE col op literal;` | `WHERE` required; GUI shows confirmation dialog |
+
+See [docs/sql-subset.md](docs/sql-subset.md) for the complete grammar, operator rules, NULL behavior, and bounded resource limits.
+
+## Native Storage vs. Browser WebAssembly Playground
+
+| Dimension | Native RustDB (`rustdb-cli` / `rustdb-server`) | Browser Playground (`crates/wasm` + `dist/`) |
+|---|---|---|
+| SQL & Query Engine | Pure-Rust `rustdb-engine` compiled natively | Exact same pure-Rust `rustdb-engine` compiled to `wasm32-unknown-unknown` |
+| Binary Format | Original `RUSTDB01` v1 snapshot format | Identical `RUSTDB01` v1 snapshot bytes (`.rdb` import/export compatible) |
+| Persistence | Local OS filesystem (`NativeFileStore`, temp file + `sync_all` + atomic `rename` + OS file lock) | Browser-local IndexedDB (persists across reloads in the same browser profile/origin; isolated per user) |
+| Primary Use | Primary DBMS project deliverable and viva demonstration | Optional zero-install browser demonstration |
+
+Build and serve the static WebAssembly playground locally:
+```bash
+./scripts/build-web.sh
+python3 -m http.server 4173 --bind 127.0.0.1 -d dist
+# Open http://127.0.0.1:4173
+```
+
+**Vercel Deployment Status:** `vercel.json`, `scripts/build-web.sh --prebuilt-ok`, and the verified compiled `web/wasm/` bundle (`362,020` bytes) are committed on `main` and tested locally over HTTP (`T22` pass) plus simulated in a Node-only build container. Live Vercel hosting is currently awaiting Vercel account import/authorization (see [docs/BLOCKERS.md](docs/BLOCKERS.md)); no unverified production URL is listed here.
+
+## Independent MySQL Reference Implementation
+
+The `mysql/` directory contains standalone MySQL scripts implementing the same university domain for side-by-side comparison (`01_schema.sql` through `07_cleanup.sql`), including engine-enforced `FOREIGN KEY ... ON DELETE RESTRICT ON UPDATE RESTRICT`, `UNIQUE`, `CHECK`, multi-table `INNER JOIN`, and real DCL (`GRANT SELECT` / `REVOKE SELECT`). RustDB never connects to MySQL at runtime. See [mysql/README.md](mysql/README.md) and [docs/mysql-comparison.md](docs/mysql-comparison.md).
+
+## Documentation Index
+
+- [Architecture Overview](docs/architecture.md)
+- [Supported SQL Subset](docs/sql-subset.md)
+- [Binary Storage Format (`RUSTDB01`) and Hex Walkthrough](docs/storage-format.md)
+- [Entity-Relationship Diagram & Data Dictionary](docs/erd.md)
+- [Normalization Analysis (1NF to 3NF)](docs/normalization.md)
+- [RustDB vs. MySQL Reference Comparison](docs/mysql-comparison.md)
+- [Testing and Verification Report (T01-T24)](docs/testing-report.md)
+- [Live Demonstration Guide](docs/demo.md)
+- [Viva Preparation Guide (50 Q&As)](docs/viva.md)
+- [Progress Log](docs/PROGRESS.md) | [Design Decisions](docs/DECISIONS.md) | [Requirements Traceability](docs/TRACEABILITY.md) | [Blockers](docs/BLOCKERS.md)

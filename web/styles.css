@@ -20,6 +20,7 @@
   --accent: #e0702b;
   --accent-hover: #ee7f3b;
   --accent-text: #121519;
+  --accent-label: #f6a066;
   --accent-soft: rgba(224, 112, 43, 0.14);
 
   --danger: #e5534b;
@@ -57,6 +58,7 @@
   --accent: #b84b0f;
   --accent-hover: #9a3e0a;
   --accent-text: #ffffff;
+  --accent-label: #963c0a;
   --accent-soft: rgba(184, 75, 15, 0.1);
 
   --danger: #b42318;
@@ -200,7 +202,7 @@ textarea:disabled {
   padding: 2px 7px;
   border-radius: 2px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-label);
   border: 1px solid var(--accent);
 }
 
@@ -464,7 +466,7 @@ textarea:disabled {
 
 .col-tag-pk {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-label);
   background: var(--accent-soft);
 }
 
@@ -592,6 +594,12 @@ textarea:disabled {
 .shortcut-hint {
   font-size: 11px;
   color: var(--text-muted);
+}
+
+.editor-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .sql-textarea {
@@ -785,7 +793,7 @@ textarea:disabled {
 
 .subtab-btn.active {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-label);
   border-color: var(--accent);
 }
 
