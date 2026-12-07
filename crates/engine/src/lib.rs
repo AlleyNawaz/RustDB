@@ -2,10 +2,13 @@ pub mod ast;
 pub mod catalog;
 pub mod codec;
 pub mod error;
+pub mod executor;
 pub mod lexer;
 pub mod parser;
+pub mod service;
 pub mod storage;
 pub mod types;
+pub mod validate;
 
 pub use ast::{
     Assignment, ColumnDef, CompareOp, CreateTableStmt, DeleteStmt, InsertStmt, Literal, Predicate,
@@ -17,8 +20,14 @@ pub use codec::{
     TableBinarySummary, decode_snapshot, encode_snapshot, inspect_snapshot_bytes,
 };
 pub use error::{DbError, ErrorKind, Span};
+pub use executor::{DemoRole, Engine, QueryResult, QueryTrace, WireQueryResult};
 pub use lexer::{Token, TokenKind, split_sql_statements, tokenize};
 pub use parser::{parse_sql, parse_tokens};
+pub use service::{
+    ALLOWED_ENROLLMENT_STATUSES, CourseRecord, DepartmentRecord, EnrollmentRecord,
+    LinkedEnrollmentView, StudentRecord, UNIVERSITY_SEED_SQL, UNIVERSITY_TEST_FIXTURE_SQL,
+    UniversityService,
+};
 pub use storage::{BackupReport, MemoryStore, RestoreReport, StorageBackend};
 #[cfg(not(target_arch = "wasm32"))]
 pub use storage::{NativeFileStore, WriteFault, resolve_safe_db_path};
