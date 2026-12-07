@@ -438,7 +438,11 @@ textarea:disabled {
   text-align: left;
   padding: 5px 4px;
   border-bottom: 1px solid var(--border);
-  vertical-align: top;
+  vertical-align: middle;
+}
+
+.schema-table td:last-child {
+  white-space: nowrap;
 }
 
 .schema-table th {
@@ -658,9 +662,9 @@ textarea:disabled {
 
 .data-table td.cell-text {
   white-space: normal;
-  min-width: 120px;
-  max-width: 340px;
-  overflow-wrap: anywhere;
+  min-width: 150px;
+  max-width: 360px;
+  overflow-wrap: break-word;
 }
 
 .data-table td.cell-int {
