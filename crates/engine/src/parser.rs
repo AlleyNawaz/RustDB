@@ -1,0 +1,691 @@
+use crate::ast::{
+    Assignment, ColumnDef, CompareOp, CreateTableStmt, DeleteStmt, InsertStmt, Literal, Predicate,
+    Projection, SelectStmt, Statement, UpdateStmt,
+};
+use crate::error::{DbError, ErrorKind};
+use crate::lexer::{Token, TokenKind, tokenize};
+use crate::types::DataType;
+
+/// Parses a single SQL statement from source text into a typed AST.
+pub fn parse_sql(sql: &str) -> Result<Statement, DbError> {
+    let tokens = tokenize(sql)?;
+    parse_tokens(&tokens)
+}
+
+/// Parses a pre-tokenized stream into a typed AST without performing any I/O.
+pub fn parse_tokens(tokens: &[Token]) -> Result<Statement, DbError> {
+    let mut parser = Parser::new(tokens);
+    parser.parse_single_statement()
+}
+
+struct Parser<'a> {
+    tokens: &'a [Token],
+    pos: usize,
+}
+
+impl<'a> Parser<'a> {
+    fn new(tokens: &'a [Token]) -> Self {
+        Self { tokens, pos: 0 }
+    }
+
+    fn peek(&self) -> &'a Token {
+        self.tokens.get(self.pos).unwrap_or_else(|| {
+            self.tokens
+                .last()
+                .expect("token stream always ends with Eof")
+        })
+    }
+
+    fn advance(&mut self) -> &'a Token {
+        let tok = self.peek();
+        if self.pos + 1 < self.tokens.len() {
+            self.pos += 1;
+        }
+        tok
+    }
+
+    fn expect(&mut self, expected: TokenKind) -> Result<&'a Token, DbError> {
+        let tok = self.peek();
+        if tok.kind == expected {
+            Ok(self.advance())
+        } else {
+            Err(DbError::with_span(
+                ErrorKind::ParseError,
+                format!(
+                    "Expected {}, found {}",
+                    expected.description(),
+                    tok.kind.description()
+                ),
+                tok.span,
+            ))
+        }
+    }
+
+    fn parse_single_statement(&mut self) -> Result<Statement, DbError> {
+        if self.peek().kind == TokenKind::Eof {
+            return Err(DbError::new(
+                ErrorKind::EmptyStatement,
+                "SQL input is empty; enter a CREATE TABLE, INSERT, SELECT, UPDATE, or DELETE statement",
+            ));
+        }
+
+        let stmt = match &self.peek().kind {
+            TokenKind::Create => self.parse_create_table()?,
+            TokenKind::Insert => self.parse_insert()?,
+            TokenKind::Select => self.parse_select()?,
+            TokenKind::Update => self.parse_update()?,
+            TokenKind::Delete => self.parse_delete()?,
+            TokenKind::Drop => {
+                let tok = self.peek();
+                return Err(DbError::with_span(
+                    ErrorKind::UnsupportedSyntax,
+                    "DROP statement is not supported in the core RustDB SQL subset",
+                    tok.span,
+                ));
+            }
+            TokenKind::Identifier(word) => {
+                let tok = self.peek();
+                return Err(DbError::with_span(
+                    ErrorKind::UnsupportedSyntax,
+                    format!(
+                        "Unsupported SQL statement starting with '{word}'; supported statements are CREATE TABLE, INSERT, SELECT, UPDATE, and DELETE"
+                    ),
+                    tok.span,
+                ));
+            }
+            other => {
+                let tok = self.peek();
+                return Err(DbError::with_span(
+                    ErrorKind::ParseError,
+                    format!("Unexpected {} at start of statement", other.description()),
+                    tok.span,
+                ));
+            }
+        };
+
+        // Optional single terminal semicolon.
+        if self.peek().kind == TokenKind::Semicolon {
+            self.advance();
+            if self.peek().kind != TokenKind::Eof {
+                let tok = self.peek();
+                return Err(DbError::with_span(
+                    ErrorKind::ParseError,
+                    format!(
+                        "Multiple statements or trailing tokens are not allowed in a single query (found {})",
+                        tok.kind.description()
+                    ),
+                    tok.span,
+                ));
+            }
+        } else if self.peek().kind != TokenKind::Eof {
+            let tok = self.peek();
+            match &tok.kind {
+                TokenKind::And | TokenKind::Or => {
+                    return Err(DbError::with_span(
+                        ErrorKind::UnsupportedSyntax,
+                        format!(
+                            "Compound WHERE conditions using {} are not supported in RustDB P0",
+                            tok.kind.description()
+                        ),
+                        tok.span,
+                    ));
+                }
+                TokenKind::Order | TokenKind::Inner | TokenKind::Join => {
+                    return Err(DbError::with_span(
+                        ErrorKind::UnsupportedSyntax,
+                        format!(
+                            "Clause {} is not supported in the core RustDB SQL subset",
+                            tok.kind.description()
+                        ),
+                        tok.span,
+                    ));
+                }
+                _ => {
+                    return Err(DbError::with_span(
+                        ErrorKind::ParseError,
+                        format!(
+                            "Unexpected trailing {} after statement",
+                            tok.kind.description()
+                        ),
+                        tok.span,
+                    ));
+                }
+            }
+        }
+
+        Ok(stmt)
+    }
+
+    fn parse_ident(&mut self, context: &str) -> Result<String, DbError> {
+        let tok = self.peek().clone();
+        match tok.kind {
+            TokenKind::Identifier(name) => {
+                self.advance();
+                Ok(name)
+            }
+            ref k if k.is_keyword() => Err(DbError::with_span(
+                ErrorKind::ParseError,
+                format!(
+                    "Reserved keyword {} cannot be used as {context}",
+                    k.description()
+                ),
+                tok.span,
+            )),
+            other => Err(DbError::with_span(
+                ErrorKind::ParseError,
+                format!("Expected {context}, found {}", other.description()),
+                tok.span,
+            )),
+        }
+    }
+
+    fn parse_create_table(&mut self) -> Result<Statement, DbError> {
+        self.expect(TokenKind::Create)?;
+        self.expect(TokenKind::Table)?;
+        let table_name = self.parse_ident("table name")?;
+        self.expect(TokenKind::LParen)?;
+
+        if self.peek().kind == TokenKind::RParen {
+            let tok = self.peek();
+            return Err(DbError::with_span(
+                ErrorKind::InvalidSchema,
+                "CREATE TABLE must define at least one column",
+                tok.span,
+            ));
+        }
+
+        let mut columns = Vec::new();
+        loop {
+            columns.push(self.parse_column_definition()?);
+            if self.peek().kind == TokenKind::Comma {
+                self.advance();
+                if self.peek().kind == TokenKind::RParen {
+                    let tok = self.peek();
+                    return Err(DbError::with_span(
+                        ErrorKind::ParseError,
+                        "Trailing comma in CREATE TABLE column list is not allowed",
+                        tok.span,
+                    ));
+                }
+            } else {
+                break;
+            }
+        }
+
+        self.expect(TokenKind::RParen)?;
+        Ok(Statement::CreateTable(CreateTableStmt {
+            table_name,
+            columns,
+        }))
+    }
+
+    fn parse_column_definition(&mut self) -> Result<ColumnDef, DbError> {
+        let name = self.parse_ident("column name")?;
+        let data_type = self.parse_data_type()?;
+        let mut not_null = false;
+        let mut primary_key = false;
+
+        loop {
+            match &self.peek().kind {
+                TokenKind::Not => {
+                    let span = self.peek().span;
+                    if not_null {
+                        return Err(DbError::with_span(
+                            ErrorKind::ParseError,
+                            format!("Duplicate NOT NULL constraint on column '{name}'"),
+                            span,
+                        ));
+                    }
+                    self.advance();
+                    self.expect(TokenKind::Null)?;
+                    not_null = true;
+                }
+                TokenKind::Primary => {
+                    let span = self.peek().span;
+                    if primary_key {
+                        return Err(DbError::with_span(
+                            ErrorKind::ParseError,
+                            format!("Duplicate PRIMARY KEY constraint on column '{name}'"),
+                            span,
+                        ));
+                    }
+                    self.advance();
+                    self.expect(TokenKind::Key)?;
+                    primary_key = true;
+                }
+                TokenKind::Foreign | TokenKind::References => {
+                    let tok = self.peek();
+                    return Err(DbError::with_span(
+                        ErrorKind::UnsupportedSyntax,
+                        format!(
+                            "Column constraint {} is not supported in core RustDB DDL",
+                            tok.kind.description()
+                        ),
+                        tok.span,
+                    ));
+                }
+                TokenKind::Identifier(word) => {
+                    let tok = self.peek();
+                    return Err(DbError::with_span(
+                        ErrorKind::UnsupportedSyntax,
+                        format!(
+                            "Unsupported column constraint '{word}'; supported constraints are NOT NULL and PRIMARY KEY"
+                        ),
+                        tok.span,
+                    ));
+                }
+                _ => break,
+            }
+        }
+
+        Ok(ColumnDef {
+            name,
+            data_type,
+            not_null: not_null || primary_key,
+            primary_key,
+        })
+    }
+
+    fn parse_data_type(&mut self) -> Result<DataType, DbError> {
+        let tok = self.peek().clone();
+        match tok.kind {
+            TokenKind::Integer => {
+                self.advance();
+                Ok(DataType::Integer)
+            }
+            TokenKind::Text => {
+                self.advance();
+                Ok(DataType::Text)
+            }
+            TokenKind::Boolean => {
+                self.advance();
+                Ok(DataType::Boolean)
+            }
+            TokenKind::Identifier(word) => Err(DbError::with_span(
+                ErrorKind::UnsupportedSyntax,
+                format!(
+                    "Unsupported data type '{word}'; supported types are INTEGER, TEXT, and BOOLEAN"
+                ),
+                tok.span,
+            )),
+            other => Err(DbError::with_span(
+                ErrorKind::ParseError,
+                format!(
+                    "Expected column type (INTEGER, TEXT, BOOLEAN), found {}",
+                    other.description()
+                ),
+                tok.span,
+            )),
+        }
+    }
+
+    fn parse_insert(&mut self) -> Result<Statement, DbError> {
+        self.expect(TokenKind::Insert)?;
+        self.expect(TokenKind::Into)?;
+        let table_name = self.parse_ident("table name")?;
+
+        let columns = if self.peek().kind == TokenKind::LParen {
+            self.advance();
+            if self.peek().kind == TokenKind::RParen {
+                let tok = self.peek();
+                return Err(DbError::with_span(
+                    ErrorKind::ParseError,
+                    "INSERT column list cannot be empty",
+                    tok.span,
+                ));
+            }
+            let mut cols = Vec::new();
+            loop {
+                cols.push(self.parse_ident("column name")?);
+                if self.peek().kind == TokenKind::Comma {
+                    self.advance();
+                    if self.peek().kind == TokenKind::RParen {
+                        let tok = self.peek();
+                        return Err(DbError::with_span(
+                            ErrorKind::ParseError,
+                            "Trailing comma in INSERT column list is not allowed",
+                            tok.span,
+                        ));
+                    }
+                } else {
+                    break;
+                }
+            }
+            self.expect(TokenKind::RParen)?;
+            Some(cols)
+        } else {
+            None
+        };
+
+        self.expect(TokenKind::Values)?;
+        self.expect(TokenKind::LParen)?;
+        if self.peek().kind == TokenKind::RParen {
+            let tok = self.peek();
+            return Err(DbError::with_span(
+                ErrorKind::ParseError,
+                "INSERT VALUES list cannot be empty",
+                tok.span,
+            ));
+        }
+
+        let mut values = Vec::new();
+        loop {
+            values.push(self.parse_literal()?);
+            if self.peek().kind == TokenKind::Comma {
+                self.advance();
+                if self.peek().kind == TokenKind::RParen {
+                    let tok = self.peek();
+                    return Err(DbError::with_span(
+                        ErrorKind::ParseError,
+                        "Trailing comma in INSERT VALUES list is not allowed",
+                        tok.span,
+                    ));
+                }
+            } else {
+                break;
+            }
+        }
+        self.expect(TokenKind::RParen)?;
+
+        Ok(Statement::Insert(InsertStmt {
+            table_name,
+            columns,
+            values,
+        }))
+    }
+
+    fn parse_select(&mut self) -> Result<Statement, DbError> {
+        self.expect(TokenKind::Select)?;
+
+        let projection = if self.peek().kind == TokenKind::Star {
+            self.advance();
+            Projection::All
+        } else {
+            let mut cols = Vec::new();
+            loop {
+                cols.push(self.parse_ident("column name")?);
+                if self.peek().kind == TokenKind::Comma {
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+            Projection::Columns(cols)
+        };
+
+        self.expect(TokenKind::From)?;
+        let table_name = self.parse_ident("table name")?;
+
+        let predicate = if self.peek().kind == TokenKind::Where {
+            self.advance();
+            Some(self.parse_predicate()?)
+        } else {
+            None
+        };
+
+        Ok(Statement::Select(SelectStmt {
+            table_name,
+            projection,
+            predicate,
+        }))
+    }
+
+    fn parse_update(&mut self) -> Result<Statement, DbError> {
+        self.expect(TokenKind::Update)?;
+        let table_name = self.parse_ident("table name")?;
+        self.expect(TokenKind::Set)?;
+
+        let mut assignments = Vec::new();
+        loop {
+            let column = self.parse_ident("column name")?;
+            self.expect(TokenKind::Eq)?;
+            let literal = self.parse_literal()?;
+            assignments.push(Assignment { column, literal });
+            if self.peek().kind == TokenKind::Comma {
+                self.advance();
+            } else {
+                break;
+            }
+        }
+
+        if self.peek().kind != TokenKind::Where {
+            let tok = self.peek();
+            return Err(DbError::with_span(
+                ErrorKind::UnsupportedSyntax,
+                "UPDATE without a WHERE clause is not supported to prevent accidental bulk updates",
+                tok.span,
+            ));
+        }
+        self.advance();
+        let predicate = self.parse_predicate()?;
+
+        Ok(Statement::Update(UpdateStmt {
+            table_name,
+            assignments,
+            predicate,
+        }))
+    }
+
+    fn parse_delete(&mut self) -> Result<Statement, DbError> {
+        self.expect(TokenKind::Delete)?;
+        self.expect(TokenKind::From)?;
+        let table_name = self.parse_ident("table name")?;
+
+        if self.peek().kind != TokenKind::Where {
+            let tok = self.peek();
+            return Err(DbError::with_span(
+                ErrorKind::UnsupportedSyntax,
+                "DELETE without a WHERE clause is not supported to prevent accidental bulk deletes",
+                tok.span,
+            ));
+        }
+        self.advance();
+        let predicate = self.parse_predicate()?;
+
+        Ok(Statement::Delete(DeleteStmt {
+            table_name,
+            predicate,
+        }))
+    }
+
+    fn parse_predicate(&mut self) -> Result<Predicate, DbError> {
+        let column = self.parse_ident("column name in WHERE clause")?;
+        let tok = self.peek().clone();
+        match tok.kind {
+            TokenKind::Is => {
+                self.advance();
+                let negated = if self.peek().kind == TokenKind::Not {
+                    self.advance();
+                    true
+                } else {
+                    false
+                };
+                self.expect(TokenKind::Null)?;
+                Ok(Predicate::IsNull { column, negated })
+            }
+            TokenKind::Eq => {
+                self.advance();
+                let literal = self.parse_literal()?;
+                Ok(Predicate::Compare {
+                    column,
+                    op: CompareOp::Eq,
+                    literal,
+                })
+            }
+            TokenKind::NotEq => {
+                self.advance();
+                let literal = self.parse_literal()?;
+                Ok(Predicate::Compare {
+                    column,
+                    op: CompareOp::NotEq,
+                    literal,
+                })
+            }
+            TokenKind::Lt => {
+                self.advance();
+                let literal = self.parse_literal()?;
+                Ok(Predicate::Compare {
+                    column,
+                    op: CompareOp::Lt,
+                    literal,
+                })
+            }
+            TokenKind::LtEq => {
+                self.advance();
+                let literal = self.parse_literal()?;
+                Ok(Predicate::Compare {
+                    column,
+                    op: CompareOp::LtEq,
+                    literal,
+                })
+            }
+            TokenKind::Gt => {
+                self.advance();
+                let literal = self.parse_literal()?;
+                Ok(Predicate::Compare {
+                    column,
+                    op: CompareOp::Gt,
+                    literal,
+                })
+            }
+            TokenKind::GtEq => {
+                self.advance();
+                let literal = self.parse_literal()?;
+                Ok(Predicate::Compare {
+                    column,
+                    op: CompareOp::GtEq,
+                    literal,
+                })
+            }
+            other => Err(DbError::with_span(
+                ErrorKind::ParseError,
+                format!(
+                    "Expected comparison operator (=, !=, <>, <, <=, >, >=) or IS [NOT] NULL, found {}",
+                    other.description()
+                ),
+                tok.span,
+            )),
+        }
+    }
+
+    fn parse_literal(&mut self) -> Result<Literal, DbError> {
+        let tok = self.peek().clone();
+        match tok.kind {
+            TokenKind::IntegerLiteral(n) => {
+                self.advance();
+                Ok(Literal::Integer(n))
+            }
+            TokenKind::StringLiteral(s) => {
+                self.advance();
+                Ok(Literal::Text(s))
+            }
+            TokenKind::True => {
+                self.advance();
+                Ok(Literal::Boolean(true))
+            }
+            TokenKind::False => {
+                self.advance();
+                Ok(Literal::Boolean(false))
+            }
+            TokenKind::Null => {
+                self.advance();
+                Ok(Literal::Null)
+            }
+            other => Err(DbError::with_span(
+                ErrorKind::ParseError,
+                format!("Expected literal value, found {}", other.description()),
+                tok.span,
+            )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_create_insert_select_update_delete() {
+        let create = parse_sql(
+            "CREATE TABLE students (student_id INTEGER PRIMARY KEY, full_name TEXT NOT NULL, active BOOLEAN);",
+        )
+        .unwrap();
+        assert_eq!(create.kind_name(), "CREATE TABLE");
+
+        let insert =
+            parse_sql("INSERT INTO students (student_id, full_name) VALUES (1, 'Amina');").unwrap();
+        assert_eq!(insert.kind_name(), "INSERT");
+
+        let select = parse_sql("SELECT full_name FROM students WHERE student_id = 1").unwrap();
+        assert_eq!(select.kind_name(), "SELECT");
+
+        let update = parse_sql(
+            "UPDATE students SET full_name = 'Bilal', active = TRUE WHERE student_id = 1;",
+        )
+        .unwrap();
+        assert_eq!(update.kind_name(), "UPDATE");
+
+        let delete = parse_sql("DELETE FROM students WHERE active IS NULL;").unwrap();
+        assert_eq!(delete.kind_name(), "DELETE");
+    }
+
+    #[test]
+    fn rejects_invalid_and_unsupported_forms() {
+        assert_eq!(
+            parse_sql("CREATE TABLE notes ();").unwrap_err().kind,
+            ErrorKind::InvalidSchema
+        );
+        assert_eq!(
+            parse_sql("CREATE TABLE select (id INTEGER);")
+                .unwrap_err()
+                .kind,
+            ErrorKind::ParseError
+        );
+        assert_eq!(
+            parse_sql("CREATE TABLE notes (id FLOAT);")
+                .unwrap_err()
+                .kind,
+            ErrorKind::UnsupportedSyntax
+        );
+        assert_eq!(
+            parse_sql("CREATE TABLE notes (id INTEGER,);")
+                .unwrap_err()
+                .kind,
+            ErrorKind::ParseError
+        );
+        assert_eq!(
+            parse_sql("UPDATE records SET name = 'X';")
+                .unwrap_err()
+                .kind,
+            ErrorKind::UnsupportedSyntax
+        );
+        assert_eq!(
+            parse_sql("DELETE FROM records;").unwrap_err().kind,
+            ErrorKind::UnsupportedSyntax
+        );
+        assert_eq!(
+            parse_sql("SELECT * FROM records WHERE id = 1 AND active = TRUE;")
+                .unwrap_err()
+                .kind,
+            ErrorKind::UnsupportedSyntax
+        );
+        assert_eq!(
+            parse_sql(
+                "INSERT INTO records VALUES (1, 'A', TRUE, 1); DELETE FROM records WHERE id = 1;"
+            )
+            .unwrap_err()
+            .kind,
+            ErrorKind::ParseError
+        );
+        assert_eq!(
+            parse_sql("SELECT * FROM records garbage;")
+                .unwrap_err()
+                .kind,
+            ErrorKind::ParseError
+        );
+        assert_eq!(
+            parse_sql("VACUUM records;").unwrap_err().kind,
+            ErrorKind::UnsupportedSyntax
+        );
+    }
+}

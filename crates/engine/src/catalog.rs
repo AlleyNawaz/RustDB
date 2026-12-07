@@ -1,0 +1,405 @@
+use crate::error::{DbError, ErrorKind};
+use crate::types::{
+    DataType, MAX_COLUMNS_PER_TABLE, MAX_ROWS_PER_TABLE, MAX_TABLES, MAX_TEXT_BYTES, Value,
+    canonicalize_identifier,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
+
+/// Definition of a single column within a table schema.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Column {
+    pub name: String,
+    pub data_type: DataType,
+    pub nullable: bool,
+    pub primary_key: bool,
+}
+
+impl Column {
+    pub fn new(
+        name: impl Into<String>,
+        data_type: DataType,
+        nullable: bool,
+        primary_key: bool,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            data_type,
+            nullable: if primary_key { false } else { nullable },
+            primary_key,
+        }
+    }
+}
+
+/// Ordered table metadata stored in the database catalog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableSchema {
+    pub name: String,
+    pub columns: Vec<Column>,
+}
+
+impl TableSchema {
+    pub fn new(name: impl Into<String>, columns: Vec<Column>) -> Self {
+        Self {
+            name: name.into(),
+            columns,
+        }
+    }
+
+    pub fn column_index(&self, canonical_name: &str) -> Option<usize> {
+        self.columns.iter().position(|c| c.name == canonical_name)
+    }
+
+    pub fn primary_key_index(&self) -> Option<usize> {
+        self.columns.iter().position(|c| c.primary_key)
+    }
+
+    /// Validates canonical naming, column uniqueness, single-column PK invariant, and bounds.
+    pub fn validate(&self) -> Result<(), DbError> {
+        let canonical_table = canonicalize_identifier(&self.name)?;
+        if canonical_table != self.name {
+            return Err(DbError::new(
+                ErrorKind::InvalidSchema,
+                format!("Table name '{}' must be canonical lowercase", self.name),
+            ));
+        }
+
+        if self.columns.is_empty() {
+            return Err(DbError::new(
+                ErrorKind::InvalidSchema,
+                format!("Table '{}' must define at least one column", self.name),
+            ));
+        }
+        if self.columns.len() > MAX_COLUMNS_PER_TABLE {
+            return Err(DbError::new(
+                ErrorKind::LimitExceeded,
+                format!(
+                    "Table '{}' exceeds maximum of {MAX_COLUMNS_PER_TABLE} columns",
+                    self.name
+                ),
+            ));
+        }
+
+        let mut seen = HashSet::with_capacity(self.columns.len());
+        let mut pk_count = 0usize;
+
+        for col in &self.columns {
+            let canonical_col = canonicalize_identifier(&col.name)?;
+            if canonical_col != col.name {
+                return Err(DbError::new(
+                    ErrorKind::InvalidSchema,
+                    format!("Column name '{}' must be canonical lowercase", col.name),
+                ));
+            }
+            if !seen.insert(col.name.as_str()) {
+                return Err(DbError::new(
+                    ErrorKind::DuplicateColumn,
+                    format!("Duplicate column '{}' in table '{}'", col.name, self.name),
+                ));
+            }
+            if col.primary_key {
+                if col.nullable {
+                    return Err(DbError::new(
+                        ErrorKind::InvalidSchema,
+                        format!(
+                            "Primary key column '{}' in table '{}' cannot be nullable",
+                            col.name, self.name
+                        ),
+                    ));
+                }
+                pk_count += 1;
+                if pk_count > 1 {
+                    return Err(DbError::new(
+                        ErrorKind::InvalidSchema,
+                        format!(
+                            "Table '{}' cannot define more than one PRIMARY KEY column",
+                            self.name
+                        ),
+                    ));
+                }
+            }
+        }
+
+        Ok(())
+    }
+}
+
+/// Ordered sequence of typed values matching a table's columns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub values: Vec<Value>,
+}
+
+impl Row {
+    pub fn new(values: Vec<Value>) -> Self {
+        Self { values }
+    }
+}
+
+/// In-memory table holding its schema and rows in deterministic insertion order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Table {
+    pub schema: TableSchema,
+    pub rows: Vec<Row>,
+}
+
+impl Table {
+    pub fn new(schema: TableSchema) -> Self {
+        Self {
+            schema,
+            rows: Vec::new(),
+        }
+    }
+
+    /// Validates a single row against this table's column count, types, text limits, and NOT NULL rules.
+    pub fn validate_row_shape(&self, row: &Row) -> Result<(), DbError> {
+        if row.values.len() != self.schema.columns.len() {
+            return Err(DbError::new(
+                ErrorKind::ConstraintViolation,
+                format!(
+                    "Row value count ({}) does not match column count ({}) for table '{}'",
+                    row.values.len(),
+                    self.schema.columns.len(),
+                    self.schema.name
+                ),
+            ));
+        }
+
+        for (col, val) in self.schema.columns.iter().zip(row.values.iter()) {
+            match val {
+                Value::Null => {
+                    if col.primary_key {
+                        return Err(DbError::new(
+                            ErrorKind::NotNullViolation,
+                            format!(
+                                "Primary key column '{}.{}' cannot be NULL",
+                                self.schema.name, col.name
+                            ),
+                        ));
+                    }
+                    if !col.nullable {
+                        return Err(DbError::new(
+                            ErrorKind::NotNullViolation,
+                            format!(
+                                "Column '{}.{}' has NOT NULL constraint and cannot be NULL",
+                                self.schema.name, col.name
+                            ),
+                        ));
+                    }
+                }
+                Value::Text(s) => {
+                    if col.data_type != DataType::Text {
+                        return Err(DbError::new(
+                            ErrorKind::TypeMismatch,
+                            format!(
+                                "Column '{}.{}' expects {}, got TEXT",
+                                self.schema.name, col.name, col.data_type
+                            ),
+                        ));
+                    }
+                    if s.len() > MAX_TEXT_BYTES {
+                        return Err(DbError::new(
+                            ErrorKind::LimitExceeded,
+                            format!(
+                                "Value for '{}.{}' exceeds maximum text length of {MAX_TEXT_BYTES} bytes",
+                                self.schema.name, col.name
+                            ),
+                        ));
+                    }
+                }
+                Value::Integer(_) => {
+                    if col.data_type != DataType::Integer {
+                        return Err(DbError::new(
+                            ErrorKind::TypeMismatch,
+                            format!(
+                                "Column '{}.{}' expects {}, got INTEGER",
+                                self.schema.name, col.name, col.data_type
+                            ),
+                        ));
+                    }
+                }
+                Value::Boolean(_) => {
+                    if col.data_type != DataType::Boolean {
+                        return Err(DbError::new(
+                            ErrorKind::TypeMismatch,
+                            format!(
+                                "Column '{}.{}' expects {}, got BOOLEAN",
+                                self.schema.name, col.name, col.data_type
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Validates schema, row limits, every row's shape/types/nullability, and PK uniqueness.
+    pub fn validate_all_rows(&self) -> Result<(), DbError> {
+        self.schema.validate()?;
+        if self.rows.len() > MAX_ROWS_PER_TABLE {
+            return Err(DbError::new(
+                ErrorKind::LimitExceeded,
+                format!(
+                    "Table '{}' exceeds maximum of {MAX_ROWS_PER_TABLE} rows",
+                    self.schema.name
+                ),
+            ));
+        }
+
+        let pk_idx = self.schema.primary_key_index();
+        let mut seen_pks: HashSet<&Value> = HashSet::with_capacity(self.rows.len());
+
+        for row in &self.rows {
+            self.validate_row_shape(row)?;
+            if let Some(idx) = pk_idx {
+                let pk_val = &row.values[idx];
+                if !seen_pks.insert(pk_val) {
+                    return Err(DbError::new(
+                        ErrorKind::PrimaryKeyViolation,
+                        format!(
+                            "Duplicate PRIMARY KEY value '{}' in table '{}'",
+                            pk_val, self.schema.name
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Complete database catalog and table data stored in deterministic table-name order.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Database {
+    tables: BTreeMap<String, Table>,
+}
+
+impl Database {
+    pub fn new() -> Self {
+        Self {
+            tables: BTreeMap::new(),
+        }
+    }
+
+    pub fn table_count(&self) -> usize {
+        self.tables.len()
+    }
+
+    pub fn table_names(&self) -> Vec<String> {
+        self.tables.keys().cloned().collect()
+    }
+
+    pub fn get_table(&self, canonical_name: &str) -> Option<&Table> {
+        self.tables.get(canonical_name)
+    }
+
+    pub fn get_table_mut(&mut self, canonical_name: &str) -> Option<&mut Table> {
+        self.tables.get_mut(canonical_name)
+    }
+
+    pub fn get_schema(&self, canonical_name: &str) -> Option<&TableSchema> {
+        self.tables.get(canonical_name).map(|t| &t.schema)
+    }
+
+    pub fn tables(&self) -> impl Iterator<Item = &Table> {
+        self.tables.values()
+    }
+
+    pub fn add_table(&mut self, table: Table) -> Result<(), DbError> {
+        if self.tables.len() >= MAX_TABLES {
+            return Err(DbError::new(
+                ErrorKind::LimitExceeded,
+                format!("Database cannot exceed {MAX_TABLES} tables"),
+            ));
+        }
+        if self.tables.contains_key(&table.schema.name) {
+            return Err(DbError::new(
+                ErrorKind::TableAlreadyExists,
+                format!("Table '{}' already exists", table.schema.name),
+            ));
+        }
+        table.validate_all_rows()?;
+        self.tables.insert(table.schema.name.clone(), table);
+        Ok(())
+    }
+
+    pub fn validate_all(&self) -> Result<(), DbError> {
+        if self.tables.len() > MAX_TABLES {
+            return Err(DbError::new(
+                ErrorKind::LimitExceeded,
+                format!("Database cannot exceed {MAX_TABLES} tables"),
+            ));
+        }
+        for (key, table) in &self.tables {
+            if key != &table.schema.name {
+                return Err(DbError::new(
+                    ErrorKind::InvalidSchema,
+                    format!(
+                        "Catalog key '{key}' does not match schema name '{}'",
+                        table.schema.name
+                    ),
+                ));
+            }
+            table.validate_all_rows()?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enforces_single_primary_key_and_unique_columns() {
+        let valid = TableSchema::new(
+            "students",
+            vec![
+                Column::new("student_id", DataType::Integer, false, true),
+                Column::new("full_name", DataType::Text, false, false),
+            ],
+        );
+        assert!(valid.validate().is_ok());
+
+        let dup_pk = TableSchema::new(
+            "bad",
+            vec![
+                Column::new("a", DataType::Integer, false, true),
+                Column::new("b", DataType::Integer, false, true),
+            ],
+        );
+        assert_eq!(
+            dup_pk.validate().unwrap_err().kind,
+            ErrorKind::InvalidSchema
+        );
+
+        let dup_col = TableSchema::new(
+            "bad",
+            vec![
+                Column::new("id", DataType::Integer, true, false),
+                Column::new("id", DataType::Text, true, false),
+            ],
+        );
+        assert_eq!(
+            dup_col.validate().unwrap_err().kind,
+            ErrorKind::DuplicateColumn
+        );
+    }
+
+    #[test]
+    fn deterministic_table_ordering() {
+        let mut db = Database::new();
+        for name in ["students", "courses", "departments", "enrollments"] {
+            let schema = TableSchema::new(
+                name,
+                vec![Column::new("id", DataType::Integer, false, true)],
+            );
+            db.add_table(Table::new(schema)).unwrap();
+        }
+        assert_eq!(
+            db.table_names(),
+            vec!["courses", "departments", "enrollments", "students"]
+        );
+    }
+}
