@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RustDB Workbench</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-workspace">Skip to main workspace</a>
+
+  <header class="topbar" role="banner">
+    <div class="topbar-left">
+      <button
+        type="button"
+        id="explorer-toggle"
+        class="btn btn-ghost mobile-only"
+        aria-expanded="false"
+        aria-controls="explorer-sidebar"
+        aria-label="Toggle table explorer"
+      >
+        Tables
+      </button>
+      <div class="brand">
+        <h1 class="brand-name">RustDB</h1>
+        <span id="mode-indicator" class="mode-tag">Connecting...</span>
+      </div>
+      <div class="db-meta" aria-live="polite">
+        <span id="db-name-label" class="mono">database</span>
+        <span class="meta-sep" aria-hidden="true">/</span>
+        <span id="db-size-label" class="mono">0 B</span>
+      </div>
+    </div>
+
+    <div class="topbar-controls">
+      <div class="role-control">
+        <label for="role-select" class="control-label">Demo Role</label>
+        <select id="role-select" class="select-control" aria-describedby="role-scope-hint">
+          <option value="admin" selected>Admin (DDL + DML)</option>
+          <option value="editor">Editor (DML only)</option>
+          <option value="viewer">Viewer (Read-only)</option>
+        </select>
+      </div>
+
+      <button type="button" id="backup-btn" class="btn btn-secondary">
+        Backup .rdb
+      </button>
+      <button
+        type="button"
+        id="import-btn"
+        class="btn btn-secondary hidden"
+        title="Restore a validated RUSTDB01 snapshot into browser IndexedDB"
+      >
+        Import .rdb
+      </button>
+      <input type="file" id="import-file-input" accept=".rdb,application/octet-stream" class="visually-hidden" aria-label="Choose .rdb snapshot file to import">
+
+      <button
+        type="button"
+        id="inspector-toggle"
+        class="btn btn-secondary"
+        aria-expanded="true"
+        aria-controls="inspector-panel"
+      >
+        Inspector
+      </button>
+      <button
+        type="button"
+        id="theme-toggle"
+        class="btn btn-secondary"
+        aria-label="Switch to light theme"
+      >
+        Light Theme
+      </button>
+    </div>
+  </header>
+
+  <div class="workbench-shell" id="workbench-shell">
+    <!-- Left Navigation: Database Explorer and Schema Viewer -->
+    <aside class="sidebar" id="explorer-sidebar" aria-label="Database explorer">
+      <section class="sidebar-section">
+        <div class="section-head">
+          <h2>Tables</h2>
+          <button type="button" id="refresh-tables-btn" class="btn btn-small btn-ghost">Refresh</button>
+        </div>
+
+        <div id="explorer-status" class="inline-note" aria-live="polite">Loading catalog...</div>
+        <ul id="table-list" class="table-list" role="list"></ul>
+
+        <div id="empty-catalog-actions" class="empty-catalog hidden">
+          <p class="muted-text">This database has no tables yet.</p>
+          <button type="button" id="seed-university-btn" class="btn btn-primary btn-full">
+            Seed University Demo
+          </button>
+        </div>
+      </section>
+
+      <section class="sidebar-section schema-section" aria-label="Selected table schema">
+        <div class="section-head">
+          <h2 id="schema-heading">Schema</h2>
+          <button type="button" id="browse-selected-btn" class="btn btn-small btn-secondary" disabled>
+            Browse Rows
+          </button>
+        </div>
+        <div id="schema-container" class="schema-container">
+          <p class="muted-text">Select a table above to inspect its columns and constraints.</p>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Center Workspace: Primary View Tabs -->
+    <main class="workspace" id="main-workspace" tabindex="-1">
+      <nav class="workspace-nav" aria-label="Workspace views">
+        <div class="tab-strip" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            id="tab-btn-sql"
+            class="tab-btn active"
+            aria-selected="true"
+            aria-controls="view-sql"
+            data-view="sql"
+          >
+            SQL Workbench
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-btn-university"
+            class="tab-btn"
+            aria-selected="false"
+            aria-controls="view-university"
+            data-view="university"
+          >
+            University Records
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-btn-schema"
+            class="tab-btn"
+            aria-selected="false"
+            aria-controls="view-schema"
+            data-view="schema"
+          >
+            Catalog &amp; Limits
+          </button>
+        </div>
+        <p id="role-scope-hint" class="role-hint">
+          Educational role simulation checked on parsed SQL ASTs (not real SQL authentication).
+        </p>
+      </nav>
+
+      <!-- Global Alert Banner -->
+      <div id="global-alert" class="alert-banner hidden" role="alert" aria-live="assertive"></div>
+
+      <!-- VIEW 1: SQL Workbench -->
+      <section id="view-sql" class="view-panel" role="tabpanel" aria-labelledby="tab-btn-sql">
+        <div class="editor-panel">
+          <div class="editor-toolbar">
+            <div class="editor-toolbar-group">
+              <button type="button" id="run-query-btn" class="btn btn-primary">
+                Run Query
+              </button>
+              <button type="button" id="clear-editor-btn" class="btn btn-secondary">
+                Clear Editor
+              </button>
+              <span class="shortcut-hint mono">Ctrl/Cmd + Enter</span>
+            </div>
+
+            <div class="editor-toolbar-group">
+              <label for="sample-query-select" class="control-label">Sample SQL</label>
+              <select id="sample-query-select" class="select-control">
+                <option value="">Insert example into editor...</option>
+                <option value="SELECT * FROM students;">SELECT all students</option>
+                <option value="SELECT student_id, full_name FROM students WHERE department_id = 1;">SELECT students in dept 1</option>
+                <option value="SELECT course_title, credit_hours FROM courses WHERE credit_hours >= 3;">SELECT courses (>= 3 credits)</option>
+                <option value="CREATE TABLE lab_notes (note_id INTEGER PRIMARY KEY, title TEXT NOT NULL, archived BOOLEAN);">CREATE TABLE lab_notes</option>
+                <option value="INSERT INTO departments VALUES (5, 'Data Science');">INSERT valid department</option>
+                <option value="INSERT INTO departments VALUES (1, 'Duplicate Key Test');">Test duplicate PRIMARY KEY error</option>
+                <option value="INSERT INTO students VALUES (199, NULL, 'null@example.invalid', 1);">Test NOT NULL violation</option>
+                <option value="UPDATE students SET full_name = 'Amina Tariq (Updated)' WHERE student_id = 101;">UPDATE student 101 name</option>
+                <option value="DELETE FROM enrollments WHERE enrollment_id = 1010;">DELETE enrollment 1010 (confirms first)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="editor-field">
+            <label for="sql-editor" class="visually-hidden">SQL query input</label>
+            <textarea
+              id="sql-editor"
+              class="sql-textarea mono"
+              rows="6"
+              spellcheck="false"
+              placeholder="Enter one RustDB SQL statement (CREATE TABLE, INSERT, SELECT, UPDATE ... WHERE, DELETE ... WHERE)..."
+            >SELECT * FROM students;</textarea>
+          </div>
+        </div>
+
+        <div class="results-panel" aria-live="polite">
+          <div class="results-header">
+            <h2>Query Output</h2>
+            <div id="result-meta" class="result-meta mono">Ready</div>
+          </div>
+
+          <div id="query-feedback" class="query-feedback hidden" role="status"></div>
+          <div id="results-grid-wrap" class="grid-scroll" tabindex="0" aria-label="Query results table">
+            <div class="empty-state">
+              Run a query or select a table from the explorer to view rows.
+            </div>
+          </div>
+        </div>
+
+        <section class="history-panel" aria-label="Session query history">
+          <div class="section-head">
+            <h2>Session History</h2>
+            <button type="button" id="clear-history-btn" class="btn btn-small btn-ghost">Clear History</button>
+          </div>
+          <ul id="history-list" class="history-list">
+            <li class="muted-text">No queries run in this session yet.</li>
+          </ul>
+        </section>
+      </section>
+
+      <!-- VIEW 2: University Records Management -->
+      <section id="view-university" class="view-panel hidden" role="tabpanel" aria-labelledby="tab-btn-university">
+        <div class="integrity-callout">
+          <p>
+            <strong>Enforcement boundary:</strong>
+            <code>PRIMARY KEY</code>, <code>NOT NULL</code>, and strict column types are enforced inside the RustDB engine.
+            Foreign-key existence, parent delete/ID-update restrictions, unique emails/department names, unique <code>(student_id, course_id, semester)</code> tuples, and status checks are enforced by the Rust <code>UniversityService</code> application layer.
+            Raw SQL queries can bypass application-side foreign keys; any missing reference is flagged in the Linked Enrollments view below.
+          </p>
+        </div>
+
+        <div id="uni-unseeded-banner" class="empty-state hidden">
+          <p>The four university tables (<code>departments</code>, <code>students</code>, <code>courses</code>, <code>enrollments</code>) are not initialized in this database yet.</p>
+          <button type="button" id="uni-seed-btn" class="btn btn-primary">Seed Synthetic University Dataset</button>
+        </div>
+
+        <div id="uni-content">
+          <div class="subtab-strip" role="tablist" aria-label="University tables">
+            <button type="button" role="tab" class="subtab-btn active" aria-selected="true" data-entity="linked">Linked Enrollments</button>
+            <button type="button" role="tab" class="subtab-btn" aria-selected="false" data-entity="departments">Departments</button>
+            <button type="button" role="tab" class="subtab-btn" aria-selected="false" data-entity="students">Students</button>
+            <button type="button" role="tab" class="subtab-btn" aria-selected="false" data-entity="courses">Courses</button>
+            <button type="button" role="tab" class="subtab-btn" aria-selected="false" data-entity="enrollments">Enrollments</button>
+          </div>
+
+          <div id="uni-feedback" class="query-feedback hidden" role="status" aria-live="polite"></div>
+
+          <!-- Linked Enrollments Subpanel -->
+          <div id="entity-panel-linked" class="entity-panel">
+            <div class="panel-bar">
+              <div class="panel-bar-text">
+                <h3>Linked Student &amp; Course Enrollments</h3>
+                <span class="muted-text">Assembled from genuine RustDB SELECT queries (application-side join; compares with MySQL INNER JOIN).</span>
+              </div>
+              <div class="filter-group">
+                <label for="linked-filter" class="control-label">Filter</label>
+                <input type="search" id="linked-filter" class="text-input" placeholder="Student, course, dept, semester...">
+              </div>
+            </div>
+            <div id="linked-table-wrap" class="grid-scroll" tabindex="0"></div>
+          </div>
+
+          <!-- Departments Subpanel -->
+          <div id="entity-panel-departments" class="entity-panel hidden">
+            <div class="crud-grid">
+              <form id="dept-form" class="crud-form" novalidate>
+                <h3 id="dept-form-title">Add Department</h3>
+                <input type="hidden" id="dept-original-id">
+                <div class="form-row">
+                  <label for="dept-id">Department ID (positive integer)</label>
+                  <input type="number" id="dept-id" class="text-input mono" required min="1" step="1">
+                </div>
+                <div class="form-row">
+                  <label for="dept-name">Department Name</label>
+                  <input type="text" id="dept-name" class="text-input" required maxlength="150">
+                </div>
+                <div class="form-actions">
+                  <button type="submit" id="dept-submit-btn" class="btn btn-primary">Save Department</button>
+                  <button type="button" id="dept-cancel-btn" class="btn btn-secondary hidden">Cancel Edit</button>
+                </div>
+              </form>
+              <div class="crud-list">
+                <h3>Departments</h3>
+                <div id="dept-table-wrap" class="grid-scroll" tabindex="0"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Students Subpanel -->
+          <div id="entity-panel-students" class="entity-panel hidden">
+            <div class="crud-grid">
+              <form id="student-form" class="crud-form" novalidate>
+                <h3 id="student-form-title">Add Student (Synthetic Demo Data Only)</h3>
+                <input type="hidden" id="student-original-id">
+                <div class="form-row">
+                  <label for="student-id">Student ID (positive integer)</label>
+                  <input type="number" id="student-id" class="text-input mono" required min="1" step="1">
+                </div>
+                <div class="form-row">
+                  <label for="student-name">Full Name</label>
+                  <input type="text" id="student-name" class="text-input" required maxlength="200">
+                </div>
+                <div class="form-row">
+                  <label for="student-email">Email (synthetic @example.invalid)</label>
+                  <input type="email" id="student-email" class="text-input mono" required maxlength="254" placeholder="student110@example.invalid">
+                </div>
+                <div class="form-row">
+                  <label for="student-dept">Department</label>
+                  <select id="student-dept" class="select-control" required></select>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" id="student-submit-btn" class="btn btn-primary">Save Student</button>
+                  <button type="button" id="student-cancel-btn" class="btn btn-secondary hidden">Cancel Edit</button>
+                </div>
+              </form>
+              <div class="crud-list">
+                <h3>Students</h3>
+                <div id="student-table-wrap" class="grid-scroll" tabindex="0"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Courses Subpanel -->
+          <div id="entity-panel-courses" class="entity-panel hidden">
+            <div class="crud-grid">
+              <form id="course-form" class="crud-form" novalidate>
+                <h3 id="course-form-title">Add Course</h3>
+                <input type="hidden" id="course-original-id">
+                <div class="form-row">
+                  <label for="course-id">Course ID (positive integer)</label>
+                  <input type="number" id="course-id" class="text-input mono" required min="1" step="1">
+                </div>
+                <div class="form-row">
+                  <label for="course-title">Course Title</label>
+                  <input type="text" id="course-title" class="text-input" required maxlength="200">
+                </div>
+                <div class="form-row">
+                  <label for="course-credits">Credit Hours (1 to 6)</label>
+                  <input type="number" id="course-credits" class="text-input mono" required min="1" max="6" step="1" value="3">
+                </div>
+                <div class="form-row">
+                  <label for="course-dept">Department</label>
+                  <select id="course-dept" class="select-control" required></select>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" id="course-submit-btn" class="btn btn-primary">Save Course</button>
+                  <button type="button" id="course-cancel-btn" class="btn btn-secondary hidden">Cancel Edit</button>
+                </div>
+              </form>
+              <div class="crud-list">
+                <h3>Courses</h3>
+                <div id="course-table-wrap" class="grid-scroll" tabindex="0"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Enrollments Subpanel -->
+          <div id="entity-panel-enrollments" class="entity-panel hidden">
+            <div class="crud-grid">
+              <form id="enrollment-form" class="crud-form" novalidate>
+                <h3 id="enrollment-form-title">Add Enrollment</h3>
+                <input type="hidden" id="enrollment-original-id">
+                <div class="form-row">
+                  <label for="enrollment-id">Enrollment ID (positive integer)</label>
+                  <input type="number" id="enrollment-id" class="text-input mono" required min="1" step="1">
+                </div>
+                <div class="form-row">
+                  <label for="enrollment-student">Student</label>
+                  <select id="enrollment-student" class="select-control" required></select>
+                </div>
+                <div class="form-row">
+                  <label for="enrollment-course">Course</label>
+                  <select id="enrollment-course" class="select-control" required></select>
+                </div>
+                <div class="form-row">
+                  <label for="enrollment-semester">Semester</label>
+                  <input type="text" id="enrollment-semester" class="text-input" required value="Fall 2026" maxlength="50">
+                </div>
+                <div class="form-row">
+                  <label for="enrollment-status">Status</label>
+                  <select id="enrollment-status" class="select-control" required>
+                    <option value="Enrolled">Enrolled</option>
+                    <option value="Completed">Completed</option>
+                    <option value="Withdrawn">Withdrawn</option>
+                  </select>
+                </div>
+                <div class="form-actions">
+                  <button type="submit" id="enrollment-submit-btn" class="btn btn-primary">Save Enrollment</button>
+                  <button type="button" id="enrollment-cancel-btn" class="btn btn-secondary hidden">Cancel Edit</button>
+                </div>
+              </form>
+              <div class="crud-list">
+                <h3>Enrollments</h3>
+                <div id="enrollment-table-wrap" class="grid-scroll" tabindex="0"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: Catalog Overview & Engine Boundaries -->
+      <section id="view-schema" class="view-panel hidden" role="tabpanel" aria-labelledby="tab-btn-schema">
+        <div class="catalog-overview">
+          <div class="section-head">
+            <h2>Database Catalog Summary</h2>
+            <button type="button" id="refresh-catalog-btn" class="btn btn-small btn-secondary">Refresh</button>
+          </div>
+          <div id="catalog-cards" class="catalog-list"></div>
+
+          <div class="limits-box">
+            <h3>Engine Limits &amp; Persistence Scope</h3>
+            <dl id="limits-dl" class="limits-dl"></dl>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Right Collapsible Inspector: Real Tokens, AST, and RUSTDB01 Binary Storage -->
+    <aside class="inspector" id="inspector-panel" aria-label="Query and binary storage inspector">
+      <div class="section-head">
+        <h2>Engine Inspector</h2>
+        <button type="button" id="refresh-inspect-btn" class="btn btn-small btn-ghost">Reload</button>
+      </div>
+
+      <section class="inspector-block">
+        <h3>Last Query Pipeline</h3>
+        <div id="trace-view" class="inspector-content">
+          <p class="muted-text">Run any SQL query to inspect its real lexer tokens, parsed AST, and execution steps.</p>
+        </div>
+      </section>
+
+      <section class="inspector-block">
+        <h3>Binary Snapshot (RUSTDB01)</h3>
+        <div id="storage-inspect-view" class="inspector-content">
+          <p class="muted-text">Loading binary snapshot metadata...</p>
+        </div>
+      </section>
+    </aside>
+  </div>
+
+  <footer class="statusbar" role="contentinfo">
+    <span id="footer-storage-note">Storage: loading...</span>
+    <span>Educational prototype: single-writer, no WAL/MVCC, synthetic data only.</span>
+  </footer>
+
+  <!-- Accessible Confirmation Dialog for Destructive Operations -->
+  <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+    <form method="dialog" class="dialog-body">
+      <h2 id="confirm-title">Confirm Action</h2>
+      <p id="confirm-message"></p>
+      <pre id="confirm-detail" class="confirm-detail mono hidden"></pre>
+      <div class="dialog-actions">
+        <button type="button" id="confirm-cancel-btn" class="btn btn-secondary">Cancel</button>
+        <button type="button" id="confirm-ok-btn" class="btn btn-danger">Confirm Delete</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
