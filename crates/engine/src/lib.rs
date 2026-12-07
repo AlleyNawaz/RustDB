@@ -1,8 +1,10 @@
 pub mod ast;
 pub mod catalog;
+pub mod codec;
 pub mod error;
 pub mod lexer;
 pub mod parser;
+pub mod storage;
 pub mod types;
 
 pub use ast::{
@@ -10,9 +12,16 @@ pub use ast::{
     Projection, SelectStmt, Statement, UpdateStmt,
 };
 pub use catalog::{Column, Database, Row, Table, TableSchema};
+pub use codec::{
+    SNAPSHOT_FLAGS_NONE, SNAPSHOT_HEADER_LEN, SNAPSHOT_MAGIC, SNAPSHOT_VERSION, SnapshotInspection,
+    TableBinarySummary, decode_snapshot, encode_snapshot, inspect_snapshot_bytes,
+};
 pub use error::{DbError, ErrorKind, Span};
 pub use lexer::{Token, TokenKind, split_sql_statements, tokenize};
 pub use parser::{parse_sql, parse_tokens};
+pub use storage::{BackupReport, MemoryStore, RestoreReport, StorageBackend};
+#[cfg(not(target_arch = "wasm32"))]
+pub use storage::{NativeFileStore, WriteFault, resolve_safe_db_path};
 pub use types::{
     DataType, MAX_COLUMNS_PER_TABLE, MAX_IDENTIFIER_BYTES, MAX_RESULT_ROWS, MAX_ROWS_PER_TABLE,
     MAX_SNAPSHOT_BYTES, MAX_SQL_BYTES, MAX_TABLES, MAX_TEXT_BYTES, Value, WireValue,
