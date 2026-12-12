@@ -22,21 +22,18 @@ else
   exit 1
 fi
 
-echo "[2/3] Assembling allowlisted static workbench bundle in dist/..."
-rm -rf dist
-mkdir -p dist/wasm
-cp web/index.html dist/index.html
-cp web/styles.css dist/styles.css
-cp web/transport.js dist/transport.js
-cp web/app.js dist/app.js
-cp web/wasm/rustdb_wasm.js dist/wasm/rustdb_wasm.js
-cp web/wasm/rustdb_wasm_bg.wasm dist/wasm/rustdb_wasm_bg.wasm
+echo "[2/3] Building editorial site, documentation portal, and /playground/ into dist/..."
+if ! command -v node >/dev/null 2>&1; then
+  echo "ERROR: node is required to assemble the RustDB static site into dist/."
+  exit 1
+fi
+node "$ROOT/site/build.mjs"
 
 echo "[3/3] Auditing dist/ allowlist (no .rdb, .env, private prompts, or Cargo artifacts)..."
-ls -la dist dist/wasm
-if find dist -type f \( -name '*.rdb' -o -name '*.env*' -o -name '*.pdf' -o -name '*Prompt*' -o -name '*.rs' \) | grep -q .; then
+ls -la dist dist/playground dist/playground/wasm
+if find dist -type f \( -name '*.rdb' -o -name '*.env*' -o -name '*.pdf' -o -name '*Prompt*' -o -name '*.rs' -o -name '*.zip' \) | grep -q .; then
   echo "ERROR: Disallowed file found in dist/!"
   exit 1
 fi
 
-echo "Static RustDB WebAssembly playground ready in dist/."
+echo "Static RustDB product site, docs portal, and WebAssembly playground ready in dist/."

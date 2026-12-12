@@ -419,11 +419,11 @@ async function executeSqlStatement(sql) {
     if (res.result_type === "select") {
       el["result-meta"].textContent = `${res.row_count} row(s) returned, ${res.rows_scanned} scanned${elapsed ? `, ${elapsed}` : ""}`;
       renderWireResultGrid(res);
-      showFeedback(
-        el["query-feedback"],
-        `SELECT on '${res.table}' succeeded (${res.row_count} row(s)).`,
-        "success"
-      );
+      const okMsg =
+        res.table === "explain"
+          ? `EXPLAIN plan generated (${res.row_count} step(s)).`
+          : `SELECT on '${res.table}' succeeded (${res.row_count} row(s)).`;
+      showFeedback(el["query-feedback"], okMsg, "success");
     } else {
       el["result-meta"].textContent = `${res.command}: ${res.affected_rows} row(s) affected${elapsed ? `, ${elapsed}` : ""}`;
       renderCommandResult(res);

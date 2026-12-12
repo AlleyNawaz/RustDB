@@ -136,7 +136,7 @@ class NativeHttpTransport {
   }
 
   async executeQuery(sql, role) {
-    const isMutation = !/^\s*(--[^\n]*\n\s*)*select\b/i.test(sql);
+    const isMutation = !/^\s*(--[^\n]*\n\s*)*(select|explain)\b/i.test(sql);
     return this._request("/api/query", {
       method: "POST",
       body: { sql, role },
@@ -338,7 +338,7 @@ class WasmIndexedDbTransport {
   }
 
   async executeQuery(sql, role) {
-    const isReadOnly = /^\s*(--[^\n]*\n\s*)*select\b/i.test(sql);
+    const isReadOnly = /^\s*(--[^\n]*\n\s*)*(select|explain)\b/i.test(sql);
     if (isReadOnly) {
       return this._parseJsonResult(this.engine.execute_query_json(sql, role));
     }

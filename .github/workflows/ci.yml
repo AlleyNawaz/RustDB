@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   rust-check:
-    name: Format, Clippy, Test, and Release Build
+    name: Format, Clippy, Test, Docs, and Release Build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -35,8 +35,11 @@ jobs:
       - name: Verify WebAssembly target compilation
         run: cargo clippy -p rustdb-wasm --target wasm32-unknown-unknown -- -D warnings
 
-      - name: Build release binaries
-        run: cargo build --release --workspace
+      - name: Verify Rustdoc builds cleanly
+        run: cargo doc --workspace --no-deps
 
-      - name: Verify static web bundle assembly
+      - name: Build release binaries
+        run: cargo build --release --workspace --locked
+
+      - name: Verify static editorial site, docs portal, and playground assembly
         run: bash scripts/build-web.sh --prebuilt-ok

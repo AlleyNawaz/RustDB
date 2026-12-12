@@ -1,9 +1,24 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
+  "cleanUrls": true,
+  "trailingSlash": true,
   "buildCommand": "bash scripts/build-web.sh --prebuilt-ok",
   "outputDirectory": "dist",
   "headers": [
+    {
+      "source": "/playground/wasm/(.*)\\.wasm",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/wasm"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=3600"
+        }
+      ]
+    },
     {
       "source": "/wasm/(.*)\\.wasm",
       "headers": [

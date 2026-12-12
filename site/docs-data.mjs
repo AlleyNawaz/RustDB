@@ -755,7 +755,8 @@ EXPLAIN SELECT id, label FROM items WHERE active = TRUE ORDER BY score DESC LIMI
 <ul>
   <li><code>WasmRustDb.new_empty()</code> / <code>WasmRustDb.new_seeded_university()</code></li>
   <li><code>WasmRustDb.from_snapshot_bytes(bytes: Uint8Array)</code> (validates <code>RUSTDB01</code> v1 strictly)</li>
-  <li><code>execute_sql_json(sql: string, role: string) -&gt; string</code> (returns lossless JSON result + <code>QueryTrace</code>)</li>
+  <li><code>status_json()</code> / <code>tables_json()</code> / <code>table_schema_json(name: string)</code></li>
+  <li><code>execute_query_json(sql: string, role: string) -&gt; string</code> (returns lossless JSON result + <code>QueryTrace</code>)</li>
   <li><code>inspect_json() -&gt; string</code> (live header, tables, prefix hex, last trace)</li>
   <li><code>export_snapshot_bytes() -&gt; Uint8Array</code> (native-compatible <code>.rdb</code> bytes)</li>
 </ul>
