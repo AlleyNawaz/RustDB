@@ -1,0 +1,343 @@
+#!/usr/bin/env node
+// Zero-dependency static site builder & verifier for RustDB Developer Preview.
+// Assembles editorial pages, searchable documentation portal, benchmark artifacts, and
+// the compiled WebAssembly Playground into dist/.
+
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { DOC_GROUPS, DOC_PAGES } from "./docs-data.mjs";
+import {
+  renderBenchmarksPage,
+  renderChangelogPage,
+  renderDocPage,
+  renderDocsIndexPage,
+  renderDownloadsPage,
+  renderHomePage,
+  renderNotFoundPage,
+  renderRoadmapPage,
+  renderStudioPage,
+  stripHtml,
+} from "./pages.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, "..");
+const DIST = path.join(ROOT, "dist");
+
+function ensureDir(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+}
+
+function writeOut(relPath, content) {
+  const full = path.join(DIST, relPath);
+  ensureDir(path.dirname(full));
+  fs.writeFileSync(full, content, "utf8");
+}
+
+function copyFileSafe(src, dest) {
+  ensureDir(path.dirname(dest));
+  fs.copyFileSync(src, dest);
+}
+
+function readJson(relPath) {
+  return JSON.parse(fs.readFileSync(path.join(ROOT, relPath), "utf8"));
+}
+
+function main() {
+  const wasmBinaryPath = path.join(ROOT, "web/wasm/rustdb_wasm_bg.wasm");
+  const wasmJsPath = path.join(ROOT, "web/wasm/rustdb_wasm.js");
+  if (!fs.existsSync(wasmBinaryPath) || !fs.existsSync(wasmJsPath)) {
+    throw new Error(
+      "Missing compiled WebAssembly bundle in web/wasm/. Run ./scripts/build-web.sh first."
+    );
+  }
+
+  const wasmBytes = fs.statSync(wasmBinaryPath).size;
+  const wasmSizeKb = `${Math.round(wasmBytes / 1024)} KB`;
+
+  const manifest = readJson("benchmarks/results/latest/manifest.json");
+  const metrics = readJson("benchmarks/results/latest/metrics.json");
+  const correctness = readJson("benchmarks/results/latest/correctness.json");
+  if (!correctness.all_passed) {
+    throw new Error("Refusing to publish benchmark results with correctness.all_passed !== true.");
+  }
+
+  const ctx = { manifest, metrics, correctness, wasmBytes, wasmSizeKb };
+
+  fs.rmSync(DIST, { recursive: true, force: true });
+  ensureDir(DIST);
+
+  // 1. Copy static site assets
+  const assetDir = path.join(ROOT, "site/assets");
+  for (const name of fs.readdirSync(assetDir)) {
+    copyFileSafe(path.join(assetDir, name), path.join(DIST, "assets", name));
+  }
+
+  // 2. Copy verified screenshots
+  const screenshotNames = [
+    "workbench_sql_dark.png",
+    "workbench_sql_light.png",
+    "workbench_wasm_playground.png",
+  ];
+  for (const name of screenshotNames) {
+    const src = path.join(ROOT, "site/screenshots", name);
+    if (!fs.existsSync(src)) {
+      throw new Error(`Missing required verified screenshot: ${src}`);
+    }
+    copyFileSafe(src, path.join(DIST, "assets/screenshots", name));
+  }
+
+  // 3. Copy raw benchmark JSON artifacts
+  for (const file of ["manifest.json", "metrics.json", "correctness.json"]) {
+    copyFileSafe(
+      path.join(ROOT, "benchmarks/results/latest", file),
+      path.join(DIST, "benchmarks/raw", file)
+    );
+  }
+
+  // 4. Render primary editorial pages
+  writeOut("index.html", renderHomePage(ctx));
+  writeOut("docs/index.html", renderDocsIndexPage());
+  writeOut("benchmarks/index.html", renderBenchmarksPage(ctx));
+  writeOut("downloads/index.html", renderDownloadsPage(ctx));
+  writeOut("studio/index.html", renderStudioPage(ctx));
+  writeOut("roadmap/index.html", renderRoadmapPage());
+  writeOut("changelog/index.html", renderChangelogPage(ctx));
+  writeOut("404.html", renderNotFoundPage());
+
+  // 5. Render all documentation portal pages in canonical sidebar order
+  const pageMap = new Map(DOC_PAGES.map((p) => [p.slug, p]));
+  const orderedSlugs = DOC_GROUPS.flatMap((g) => g.slugs);
+  const orderedPages = orderedSlugs.map((slug) => {
+    const p = pageMap.get(slug);
+    if (!p) throw new Error(`DOC_GROUPS references missing page slug: ${slug}`);
+    return p;
+  });
+  if (orderedPages.length !== DOC_PAGES.length) {
+    throw new Error("DOC_GROUPS slug count does not match DOC_PAGES count.");
+  }
+
+  const searchIndex = [];
+  for (let i = 0; i < orderedPages.length; i++) {
+    const page = orderedPages[i];
+    const prev = i > 0 ? orderedPages[i - 1] : null;
+    const next = i + 1 < orderedPages.length ? orderedPages[i + 1] : null;
+    const renderedBody = page.body.replaceAll("{{WASM_SIZE_KB}}", wasmSizeKb);
+    writeOut(`docs/${page.slug}/index.html`, renderDocPage(page, prev, next, renderedBody));
+
+    const headings = [];
+    const h2Re = /<h2[^>]*>([\s\S]*?)<\/h2>/gi;
+    let m;
+    while ((m = h2Re.exec(renderedBody)) !== null) {
+      headings.push(stripHtml(m[1]));
+    }
+    searchIndex.push({
+      title: page.title,
+      section: page.section,
+      description: page.description,
+      url: `/docs/${page.slug}/`,
+      headings,
+      body: stripHtml(renderedBody).slice(0, 2400),
+    });
+  }
+
+  // Add top-level product pages to docs search so users searching for benchmarks/downloads/playground find them
+  searchIndex.push(
+    {
+      title: "Browser Playground (WebAssembly)",
+      section: "Product",
+      description: `Interactive SQL workbench powered by compiled pure-Rust rustdb-engine (${wasmSizeKb}) + IndexedDB.`,
+      url: "/playground/",
+      headings: ["SQL Workbench", "University Records", "Live Engine Inspector"],
+      body: "Try SQL in your browser with EXPLAIN, PrimaryKeyIndexScan, ORDER BY, LIMIT, compound WHERE, and .rdb backup/import.",
+    },
+    {
+      title: "Benchmarks & Raw JSON Results",
+      section: "Product",
+      description: "Reproducible release benchmark measurements, hardware manifest, and honest write costs.",
+      url: "/benchmarks/",
+      headings: ["Throughput Overview", "Full Workload Metrics", "Hardware Manifest", "Reproduce Locally"],
+      body: "PrimaryKeyIndexScan SeqScan ORDER BY LIMIT MemoryStore NativeFileStore reopen benchmark harness.",
+    },
+    {
+      title: "Downloads & Source Build",
+      section: "Product",
+      description: "Build rustdb-cli and rustdb-server from source with Cargo or package SHA-256 archives.",
+      url: "/downloads/",
+      headings: ["Build from Source", "SHA-256 Release Archive", "Verified Platform Matrix"],
+      body: "cargo build release workspace locked macOS arm64 Linux Ubuntu package-release.sh.",
+    },
+    {
+      title: "Roadmap",
+      section: "Project",
+      description: "Now (Verified), Next (Planned), and Later (Proposed) engineering milestones.",
+      url: "/roadmap/",
+      headings: ["Now", "Next", "Later"],
+      body: "WAL write-ahead logging foreign keys transactions JOIN aggregates B+ tree.",
+    },
+    {
+      title: "Changelog",
+      section: "Project",
+      description: "Release history for RustDB Developer Preview.",
+      url: "/changelog/",
+      headings: ["v0.2.0-dev", "v0.1.0"],
+      body: "Developer preview release notes commits EXPLAIN doctor primary key index.",
+    }
+  );
+
+  writeOut("search-index.json", JSON.stringify(searchIndex));
+
+  // 6. Assemble /playground/ wrapping the real web/ Workbench + compiled web/wasm/
+  copyFileSafe(path.join(ROOT, "web/styles.css"), path.join(DIST, "playground/styles.css"));
+  copyFileSafe(path.join(ROOT, "web/app.js"), path.join(DIST, "playground/app.js"));
+  copyFileSafe(path.join(ROOT, "web/transport.js"), path.join(DIST, "playground/transport.js"));
+  copyFileSafe(wasmJsPath, path.join(DIST, "playground/wasm/rustdb_wasm.js"));
+  copyFileSafe(wasmBinaryPath, path.join(DIST, "playground/wasm/rustdb_wasm_bg.wasm"));
+
+  const rawWorkbenchHtml = fs.readFileSync(path.join(ROOT, "web/index.html"), "utf8");
+  const portalHeadInject = `  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="/assets/playground-chrome.css">
+  <script src="/assets/playground-mode.js"></script>`;
+  const portalBarHtml = `  <nav class="portal-nav-strip" aria-label="RustDB portal navigation">
+    <div class="portal-nav-links">
+      <a class="portal-nav-brand" href="/">RustDB</a>
+      <a href="/docs/">Docs</a>
+      <a href="/benchmarks/">Benchmarks</a>
+      <a href="/downloads/">Downloads</a>
+      <a href="/roadmap/">Roadmap</a>
+      <a href="/studio/">Local Studio</a>
+    </div>
+    <div class="portal-sandbox-note">
+      <strong>Browser sandbox (${wasmSizeKb} pure-Rust WASM):</strong> data stays locally in this browser's IndexedDB. Export <code>.rdb</code> anytime.
+    </div>
+  </nav>
+
+  <header class="topbar" role="banner">`;
+
+  let playgroundHtml = rawWorkbenchHtml
+    .replace("<title>RustDB Workbench</title>", "<title>Playground | RustDB</title>")
+    .replace('  <link rel="stylesheet" href="./styles.css">', portalHeadInject)
+    .replace('  <header class="topbar" role="banner">', portalBarHtml);
+
+  if (!playgroundHtml.includes("portal-nav-strip") || !playgroundHtml.includes("playground-mode.js")) {
+    throw new Error("Failed to transform web/index.html into dist/playground/index.html.");
+  }
+  writeOut("playground/index.html", playgroundHtml);
+
+  // 7. Sitemap & robots.txt
+  const canonicalUrls = [
+    "/",
+    "/docs/",
+    "/playground/",
+    "/benchmarks/",
+    "/downloads/",
+    "/studio/",
+    "/roadmap/",
+    "/changelog/",
+    ...orderedPages.map((p) => `/docs/${p.slug}/`),
+  ];
+  const sitemapXml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${canonicalUrls.map((u) => `  <url><loc>https://rustdb.vercel.app${u}</loc></url>`).join("\n")}
+</urlset>
+`;
+  writeOut("sitemap.xml", sitemapXml);
+  writeOut("robots.txt", "User-agent: *\nAllow: /\nSitemap: https://rustdb.vercel.app/sitemap.xml\n");
+
+  // 8. Build-time Automated Integrity, Link, CSP, Em-Dash & Privacy Audits
+  verifyDist(DIST);
+
+  console.log(
+    `Built RustDB site + ${orderedPages.length}-page docs portal + /playground/ (${wasmSizeKb} WASM) into dist/.`
+  );
+}
+
+function walkFiles(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walkFiles(full, out);
+    else out.push(full);
+  }
+  return out;
+}
+
+function verifyDist(distDir) {
+  const files = walkFiles(distDir);
+  const htmlFiles = files.filter((f) => f.endsWith(".html"));
+  const textFiles = files.filter(
+    (f) => f.endsWith(".html") || f.endsWith(".json") || f.endsWith(".css") || f.endsWith(".js")
+  );
+
+  // Privacy & forbidden file check
+  const forbiddenNames = /\.(rdb|env|pdf|zip|rs)$/i;
+  const privatePattern =
+    /CMS\s*ID|DBMS Project Proposal|@nust\.edu\.pk|RustDB_Master_Prompt|RustDB_Enterprise/i;
+
+  for (const f of files) {
+    if (forbiddenNames.test(f)) {
+      throw new Error(`Disallowed artifact file in dist/: ${path.relative(distDir, f)}`);
+    }
+  }
+
+  for (const f of textFiles) {
+    // Skip generated wasm-bindgen glue from em-dash/style checks
+    if (f.endsWith("rustdb_wasm.js")) continue;
+    const text = fs.readFileSync(f, "utf8");
+    const rel = path.relative(distDir, f);
+    if (privatePattern.test(text)) {
+      throw new Error(`Private or academic identifier leaked into dist/${rel}`);
+    }
+    if (text.includes("\u2014")) {
+      throw new Error(`Forbidden em dash found in dist/${rel}`);
+    }
+  }
+
+  // Strict CSP & internal link/asset verification for all HTML files
+  const attrRe = /\s(?:href|src)="([^"]+)"/g;
+  const inlineStyleRe = /\sstyle="/i;
+  const inlineScriptRe = /<script(?![^>]*\bsrc=)[^>]*>/i;
+
+  for (const htmlFile of htmlFiles) {
+    const html = fs.readFileSync(htmlFile, "utf8");
+    const rel = path.relative(distDir, htmlFile);
+
+    if (inlineStyleRe.test(html)) {
+      throw new Error(`Inline style attribute violates strict CSP in dist/${rel}`);
+    }
+    if (inlineScriptRe.test(html)) {
+      throw new Error(`Inline <script> tag violates strict CSP in dist/${rel}`);
+    }
+
+    let m;
+    while ((m = attrRe.exec(html)) !== null) {
+      const target = m[1];
+      if (
+        target.startsWith("http://") ||
+        target.startsWith("https://") ||
+        target.startsWith("#") ||
+        target.startsWith("mailto:")
+      ) {
+        continue;
+      }
+      const clean = target.split("#")[0].split("?")[0];
+      if (!clean) continue;
+
+      let resolved;
+      if (clean.startsWith("/")) {
+        resolved = path.join(distDir, clean.slice(1));
+      } else {
+        resolved = path.resolve(path.dirname(htmlFile), clean);
+      }
+
+      const exists =
+        (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) ||
+        fs.existsSync(path.join(resolved, "index.html"));
+      if (!exists) {
+        throw new Error(`Broken internal link/asset "${target}" referenced in dist/${rel}`);
+      }
+    }
+  }
+}
+
+main();

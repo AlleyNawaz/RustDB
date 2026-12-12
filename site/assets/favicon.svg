@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="RustDB mark">
+  <rect x="2" y="2" width="28" height="28" rx="5" fill="#181B1E"/>
+  <rect x="6" y="7" width="20" height="4.5" rx="1.5" fill="#A34324"/>
+  <rect x="6" y="13.75" width="20" height="4.5" rx="1.5" fill="#F8F7F4"/>
+  <rect x="6" y="20.5" width="13" height="4.5" rx="1.5" fill="#F8F7F4"/>
+  <rect x="21" y="20.5" width="5" height="4.5" rx="1.5" fill="#E78B62"/>
+</svg>

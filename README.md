@@ -6,14 +6,15 @@ RustDB does **not** use SQLite, MySQL, PostgreSQL, or any external embedded data
 
 ## Features
 
-- **Pure-Rust SQL Pipeline (`crates/engine`):** UTF-8 safe lexer (`char_indices()`), recursive-descent parser, typed AST, schema/type/constraint validator, and candidate-snapshot executor.
-- **Supported SQL Subset:** `CREATE TABLE`, `INSERT INTO` (positional and column-mapped), `SELECT` (`*` or column projection with optional `WHERE`), `UPDATE ... WHERE`, and `DELETE ... WHERE`.
-- **Types and Constraints:** `INTEGER` (64-bit signed `i64`), `TEXT` (UTF-8), `BOOLEAN`, `NULL` with SQL-like unknown semantics in `WHERE`, `PRIMARY KEY` (unique + implicit `NOT NULL`), and `NOT NULL`.
+- **Pure-Rust SQL Pipeline (`crates/engine`):** UTF-8 safe lexer (`char_indices()`), recursive-descent parser, typed AST, schema/type/constraint validator, in-memory primary-key hash index (`PrimaryKeyIndexScan`), and candidate-snapshot executor.
+- **Supported SQL Subset:** `CREATE TABLE`, `INSERT INTO` (positional and column-mapped), `SELECT` (`*` or column projection with compound `WHERE` (`AND`, `OR`, `NOT`, parentheses, `IS [NOT] NULL`), `ORDER BY` (`NULLS LAST`), `LIMIT`/`OFFSET`), `UPDATE ... WHERE`, `DELETE ... WHERE`, and real `EXPLAIN` plans.
+- **Types and Constraints:** `INTEGER` (64-bit signed `i64`), `TEXT` (UTF-8), `BOOLEAN`, `NULL` with SQL three-valued logic in `WHERE`, `PRIMARY KEY` (unique + implicit `NOT NULL` + O(1) hash lookup), and `NOT NULL`.
 - **Original Binary Disk Storage (`RUSTDB01` v1):** Deterministic little-endian binary snapshots written atomically via temp file, `flush`, `sync_all`, atomic `rename`, parent directory sync, and OS advisory locking (`std::fs::File::try_lock()`). Records and catalog metadata persist across full process restarts.
 - **University Records Demonstration (`UniversityService`):** Normalized 4-table university schema (`departments`, `students`, `courses`, `enrollments`) with synthetic data, linked enrollments view, and explicit application-side referential integrity and uniqueness checks.
-- **Command-Line Interface & REPL (`crates/cli`):** `create`, `seed`, `open` (multiline REPL with `.tables`, `.schema`, `.inspect`, `.backup`, `.help`, `.exit`), `exec`, `script`, `tables`, `schema`, `inspect`, `backup`, and validated `restore --confirm`.
+- **Command-Line Interface & REPL (`crates/cli`):** `create`, `seed`, `open` (multiline REPL with `.tables`, `.schema`, `.inspect`, `.backup`, `.help`, `.exit`), `exec`, `script`, `tables`, `schema`, `inspect`, read-only `doctor [db_path]`, `backup`, validated `restore --confirm`, `--version`, and structured exit codes (`0`/`2`/`3`/`4`).
 - **Database Workbench GUI (`crates/server` + `web/`):** Loopback-only (`127.0.0.1`) Axum HTTP server with anti-CSRF token, dark/light themes, table explorer, schema viewer, SQL editor, results grid, university CRUD tabs, educational AST-checked role simulator (`Viewer`, `Editor`, `Admin`), and live Engine Inspector (tokens, AST JSON, execution steps, `RUSTDB01` hex dump).
-- **WebAssembly Playground (`crates/wasm`):** Compiles the exact same `rustdb-engine` crate to `wasm32-unknown-unknown` with browser-local IndexedDB persistence (`RUSTDB01` binary snapshots + `.rdb` backup/import).
+- **Public Product Site, 32-Page Docs Portal & WebAssembly Playground (`site/` + `crates/wasm`):** Zero-dependency static builder assembling the editorial homepage (`/`), searchable documentation portal (`/docs/`), open benchmark report (`/benchmarks/`), source build guide (`/downloads/`), roadmap (`/roadmap/`), and browser playground (`/playground/`, compiled `396 KB` `rustdb_wasm_bg.wasm` + IndexedDB persistence).
+- **Reproducible Release Benchmarks (`benchmarks/`):** Seeded release harness measuring PK hash lookup (`467k ops/s`), `SeqScan` (`112k ops/s`), compound `WHERE + ORDER BY LIMIT` (`44k ops/s`), ephemeral insert, whole-snapshot atomic disk insert (`111.6 ops/s`), and database reopen with raw JSON artifacts.
 
 ## Workbench Screenshots
 
@@ -39,12 +40,14 @@ rustdb/
 │   ├── server/                # Local 127.0.0.1 Axum workbench server (rustdb-server)
 │   └── wasm/                  # wasm-bindgen adapter for browser playground (rustdb-wasm)
 ├── web/                       # Static HTML/CSS/ES-module workbench UI + compiled web/wasm/ bundle
+├── site/                      # Zero-dependency editorial site & 32-page searchable docs builder -> dist/
+├── benchmarks/                # Reproducible release benchmark runner and raw JSON results
 ├── examples/                  # Sample RustDB scripts (university.rsql, demo.rsql)
 ├── mysql/                     # Independent MySQL reference DDL, seed, CRUD, JOIN, integrity, DCL scripts
-├── scripts/                   # check-release.sh and build-web.sh
+├── scripts/                   # check-release.sh, build-web.sh, and package-release.sh
 ├── docs/                      # Architecture, ERD, 3NF, storage format, SQL subset, testing, demo, viva
-├── .github/workflows/ci.yml   # Automated Linux CI (fmt, test, clippy, wasm32 check, release build)
-└── vercel.json                # Static deployment config for the compiled WebAssembly playground
+├── .github/workflows/ci.yml   # Automated Linux CI (fmt, test, clippy, rustdoc, wasm32 check, release build)
+└── vercel.json                # Static deployment config for the site, docs portal, and /playground/
 ```
 
 ## Prerequisites
@@ -107,9 +110,10 @@ Open `http://127.0.0.1:3030` in your browser. The server binds strictly to loopb
 |---|---|---|
 | `CREATE TABLE` | `CREATE TABLE name (col TYPE [PRIMARY KEY] [NOT NULL], ...);` | Types: `INTEGER`, `TEXT`, `BOOLEAN`; at most one `PRIMARY KEY` |
 | `INSERT` | `INSERT INTO name VALUES (...);` or `INSERT INTO name (c1, c2) VALUES (...);` | Strict arity, type, `NOT NULL`, and `PRIMARY KEY` checks |
-| `SELECT` | `SELECT * \| c1, c2 FROM name [WHERE col op literal];` | Operators: `=`, `!=`, `<>`, `<`, `<=`, `>`, `>=`; read-only (no disk write) |
-| `UPDATE` | `UPDATE name SET c1 = lit, ... WHERE col op literal;` | `WHERE` required; atomic multi-row PK validation before commit |
-| `DELETE` | `DELETE FROM name WHERE col op literal;` | `WHERE` required; GUI shows confirmation dialog |
+| `SELECT` | `SELECT * \| c1, c2 FROM name [WHERE expr] [ORDER BY col [ASC\|DESC], ...] [LIMIT n] [OFFSET n];` | Supports `AND`, `OR`, `NOT`, parentheses, `IS [NOT] NULL`, `=`, `!=`, `<>`, `<`, `<=`, `>`, `>=`; uses O(1) `PrimaryKeyIndexScan` for PK equality |
+| `EXPLAIN` | `EXPLAIN <statement>;` | Returns actual execution operators (`PrimaryKeyIndexScan` vs `SeqScan`, `Filter`, `Sort`, `LimitOffset`, `Project`) without mutating state |
+| `UPDATE` | `UPDATE name SET c1 = lit, ... WHERE expr;` | `WHERE` required; atomic multi-row PK validation before commit |
+| `DELETE` | `DELETE FROM name WHERE expr;` | `WHERE` required; GUI shows confirmation dialog |
 
 See [docs/sql-subset.md](docs/sql-subset.md) for the complete grammar, operator rules, NULL behavior, and bounded resource limits.
 
@@ -129,7 +133,7 @@ python3 -m http.server 4173 --bind 127.0.0.1 -d dist
 # Open http://127.0.0.1:4173
 ```
 
-**Live Vercel Demo:** [https://rustdb.vercel.app](https://rustdb.vercel.app) (auto-deployed from `main` via `vercel.json` and `scripts/build-web.sh --prebuilt-ok`; verified live with HTTP `200`, `0` console/page errors, `362,020`-byte compiled `rustdb_wasm_bg.wasm`, and browser IndexedDB reload persistence; see [docs/testing-report.md](docs/testing-report.md)).
+**Live Vercel Site & Playground:** [https://rustdb.vercel.app](https://rustdb.vercel.app) (editorial homepage at `/`, 32-page searchable docs at `/docs/`, open benchmarks at `/benchmarks/`, downloads at `/downloads/`, roadmap at `/roadmap/`, and live WebAssembly playground at `/playground/` with `405,640`-byte / `396 KB` compiled `rustdb_wasm_bg.wasm`, auto-deployed from `main` via `vercel.json` and `scripts/build-web.sh --prebuilt-ok`).
 
 ## Independent MySQL Reference Implementation
 

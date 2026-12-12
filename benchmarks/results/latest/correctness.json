@@ -1,0 +1,11 @@
+{
+  "all_passed": true,
+  "checks": [
+    {"id": "B02-indexed", "passed": true, "detail": "plan=PrimaryKeyIndexScan, matched=10000/10000, max_rows_scanned=1"},
+    {"id": "B02-seqscan", "passed": true, "detail": "plan=SeqScan, matched=10000/10000, min_rows_scanned=1000"},
+    {"id": "B09-ordered", "passed": true, "detail": "returned_20_and_top_score_7000=true"},
+    {"id": "B04-insert-memory", "passed": true, "detail": "verified_500_rows_each_repeat=true"},
+    {"id": "B04-insert-disk", "passed": true, "detail": "reopened_exact_50_rows_each_repeat=true, final_bytes=2873"},
+    {"id": "B14-reopen", "passed": true, "detail": "decoded_exact_1000_rows_each_repeat=true, file_bytes=56083"}
+  ]
+}

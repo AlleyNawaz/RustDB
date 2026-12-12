@@ -1,10 +1,44 @@
 use crate::ast::{
-    CompareOp, CreateTableStmt, InsertStmt, Literal, Predicate, Projection, UpdateStmt,
+    CompareOp, CreateTableStmt, InsertStmt, Literal, OrderByItem, Predicate, Projection, UpdateStmt,
 };
 use crate::catalog::{Column, Database, Row, Table, TableSchema};
 use crate::error::{DbError, ErrorKind};
 use crate::types::{DataType, MAX_ROWS_PER_TABLE, MAX_TABLES, MAX_TEXT_BYTES, Value};
 use std::collections::HashSet;
+
+/// SQL three-valued truth table result for predicate evaluation with NULL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TriBool {
+    True,
+    False,
+    Unknown,
+}
+
+impl TriBool {
+    pub fn negate(self) -> Self {
+        match self {
+            Self::True => Self::False,
+            Self::False => Self::True,
+            Self::Unknown => Self::Unknown,
+        }
+    }
+
+    pub fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::False, _) | (_, Self::False) => Self::False,
+            (Self::True, Self::True) => Self::True,
+            _ => Self::Unknown,
+        }
+    }
+
+    pub fn or(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::True, _) | (_, Self::True) => Self::True,
+            (Self::False, Self::False) => Self::False,
+            _ => Self::Unknown,
+        }
+    }
+}
 
 /// Schema-resolved predicate ready for fast row evaluation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +52,9 @@ pub enum BoundPredicate {
         col_idx: usize,
         negated: bool,
     },
+    And(Box<BoundPredicate>, Box<BoundPredicate>),
+    Or(Box<BoundPredicate>, Box<BoundPredicate>),
+    Not(Box<BoundPredicate>),
 }
 
 /// Validates a CREATE TABLE AST against the current catalog and builds its `TableSchema`.
@@ -141,11 +178,15 @@ pub fn validate_and_build_insert_row(table: &Table, stmt: &InsertStmt) -> Result
 
     if let Some(pk_idx) = table.schema.primary_key_index() {
         let new_pk = &row.values[pk_idx];
-        if table
-            .rows
-            .iter()
-            .any(|existing| &existing.values[pk_idx] == new_pk)
-        {
+        let exists = if table.has_primary_key_index() {
+            table.contains_primary_key(new_pk)
+        } else {
+            table
+                .rows
+                .iter()
+                .any(|existing| &existing.values[pk_idx] == new_pk)
+        };
+        if exists {
             return Err(DbError::new(
                 ErrorKind::PrimaryKeyViolation,
                 format!(
@@ -253,6 +294,64 @@ pub fn validate_predicate(
                 value: val,
             })
         }
+        Predicate::And { left, right } => Ok(BoundPredicate::And(
+            Box::new(validate_predicate(schema, left)?),
+            Box::new(validate_predicate(schema, right)?),
+        )),
+        Predicate::Or { left, right } => Ok(BoundPredicate::Or(
+            Box::new(validate_predicate(schema, left)?),
+            Box::new(validate_predicate(schema, right)?),
+        )),
+        Predicate::Not { expr } => Ok(BoundPredicate::Not(Box::new(validate_predicate(
+            schema, expr,
+        )?))),
+    }
+}
+
+/// Resolves `ORDER BY` columns against the table schema.
+pub fn validate_order_by(
+    schema: &TableSchema,
+    items: &[OrderByItem],
+) -> Result<Vec<(usize, bool)>, DbError> {
+    let mut resolved = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(idx) = schema.column_index(&item.column) else {
+            return Err(DbError::new(
+                ErrorKind::ColumnNotFound,
+                format!(
+                    "Column '{}' in ORDER BY clause does not exist in table '{}'",
+                    item.column, schema.name
+                ),
+            ));
+        };
+        resolved.push((idx, item.descending));
+    }
+    Ok(resolved)
+}
+
+/// Extracts an exact non-null primary-key equality probe `(key, needs_residual_filter)`
+/// when a bound predicate can safely use the table's in-memory primary-key hash index.
+pub fn extract_pk_point_lookup(
+    schema: &TableSchema,
+    predicate: &BoundPredicate,
+) -> Option<(Value, bool)> {
+    let pk_idx = schema.primary_key_index()?;
+    match predicate {
+        BoundPredicate::Compare {
+            col_idx,
+            op: CompareOp::Eq,
+            value,
+        } if *col_idx == pk_idx && !value.is_null() => Some((value.clone(), false)),
+        BoundPredicate::And(left, right) => {
+            if let Some((key, _)) = extract_pk_point_lookup(schema, left) {
+                Some((key, true))
+            } else if let Some((key, _)) = extract_pk_point_lookup(schema, right) {
+                Some((key, true))
+            } else {
+                None
+            }
+        }
+        _ => None,
     }
 }
 
@@ -359,17 +458,21 @@ pub fn validate_update(
     Ok((bound, predicate))
 }
 
-/// Evaluates a schema-bound predicate against a row using SQL-like NULL unknown semantics.
-pub fn eval_predicate(row: &Row, predicate: &BoundPredicate) -> bool {
+/// Evaluates a schema-bound predicate against a row using SQL three-valued logic.
+pub fn eval_predicate_tri(row: &Row, predicate: &BoundPredicate) -> TriBool {
     match predicate {
         BoundPredicate::IsNull { col_idx, negated } => {
             let is_null = row.values[*col_idx].is_null();
-            if *negated { !is_null } else { is_null }
+            if if *negated { !is_null } else { is_null } {
+                TriBool::True
+            } else {
+                TriBool::False
+            }
         }
         BoundPredicate::Compare { col_idx, op, value } => {
             let cell = &row.values[*col_idx];
-            match (cell, value) {
-                (Value::Null, _) | (_, Value::Null) => false,
+            let matched = match (cell, value) {
+                (Value::Null, _) | (_, Value::Null) => return TriBool::Unknown,
                 (Value::Integer(a), Value::Integer(b)) => match op {
                     CompareOp::Eq => a == b,
                     CompareOp::NotEq => a != b,
@@ -392,7 +495,24 @@ pub fn eval_predicate(row: &Row, predicate: &BoundPredicate) -> bool {
                     CompareOp::Lt | CompareOp::LtEq | CompareOp::Gt | CompareOp::GtEq => false,
                 },
                 _ => false,
+            };
+            if matched {
+                TriBool::True
+            } else {
+                TriBool::False
             }
         }
+        BoundPredicate::And(left, right) => {
+            eval_predicate_tri(row, left).and(eval_predicate_tri(row, right))
+        }
+        BoundPredicate::Or(left, right) => {
+            eval_predicate_tri(row, left).or(eval_predicate_tri(row, right))
+        }
+        BoundPredicate::Not(inner) => eval_predicate_tri(row, inner).negate(),
     }
+}
+
+/// Evaluates a schema-bound predicate against a row; returns true only for SQL TRUE (not UNKNOWN).
+pub fn eval_predicate(row: &Row, predicate: &BoundPredicate) -> bool {
+    eval_predicate_tri(row, predicate) == TriBool::True
 }

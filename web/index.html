@@ -173,8 +173,11 @@
               <select id="sample-query-select" class="select-control">
                 <option value="">Insert example into editor...</option>
                 <option value="SELECT * FROM students;">SELECT all students</option>
+                <option value="EXPLAIN SELECT student_id, full_name FROM students WHERE student_id = 101;">EXPLAIN PK index lookup (student 101)</option>
+                <option value="SELECT student_id, full_name, department_id FROM students WHERE department_id = 1 OR department_id = 2 ORDER BY student_id DESC LIMIT 4;">Compound WHERE + ORDER BY DESC LIMIT 4</option>
                 <option value="SELECT student_id, full_name FROM students WHERE department_id = 1;">SELECT students in dept 1</option>
-                <option value="SELECT course_title, credit_hours FROM courses WHERE credit_hours >= 3;">SELECT courses (>= 3 credits)</option>
+                <option value="SELECT course_title, credit_hours FROM courses WHERE credit_hours >= 3 ORDER BY course_id DESC LIMIT 4;">SELECT courses (>= 3 credits, ordered)</option>
+                <option value="EXPLAIN SELECT course_title, credit_hours FROM courses WHERE credit_hours >= 3 ORDER BY course_id DESC LIMIT 4;">EXPLAIN SeqScan + Sort + Limit</option>
                 <option value="CREATE TABLE lab_notes (note_id INTEGER PRIMARY KEY, title TEXT NOT NULL, archived BOOLEAN);">CREATE TABLE lab_notes</option>
                 <option value="INSERT INTO departments VALUES (5, 'Data Science');">INSERT valid department</option>
                 <option value="INSERT INTO departments VALUES (1, 'Duplicate Key Test');">Test duplicate PRIMARY KEY error</option>

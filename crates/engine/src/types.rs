@@ -11,6 +11,7 @@ pub const MAX_ROWS_PER_TABLE: usize = 10_000;
 pub const MAX_TEXT_BYTES: usize = 64 * 1024;
 pub const MAX_SNAPSHOT_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_RESULT_ROWS: usize = 10_000;
+pub const MAX_PREDICATE_DEPTH: usize = 32;
 
 /// Supported column data types in RustDB.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -58,6 +59,38 @@ impl Value {
 
     pub fn is_null(&self) -> bool {
         matches!(self, Self::Null)
+    }
+
+    /// Deterministic ordering for `ORDER BY` using explicit `NULLS LAST` semantics.
+    pub fn compare_for_order(&self, other: &Self, descending: bool) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        match (self, other) {
+            (Self::Null, Self::Null) => Ordering::Equal,
+            (Self::Null, _) => Ordering::Greater,
+            (_, Self::Null) => Ordering::Less,
+            (Self::Integer(a), Self::Integer(b)) => {
+                if descending {
+                    b.cmp(a)
+                } else {
+                    a.cmp(b)
+                }
+            }
+            (Self::Text(a), Self::Text(b)) => {
+                if descending {
+                    b.cmp(a)
+                } else {
+                    a.cmp(b)
+                }
+            }
+            (Self::Boolean(a), Self::Boolean(b)) => {
+                if descending {
+                    b.cmp(a)
+                } else {
+                    a.cmp(b)
+                }
+            }
+            _ => Ordering::Equal,
+        }
     }
 
     pub fn display_text(&self) -> String {
@@ -158,6 +191,9 @@ pub fn is_reserved_keyword(ident: &str) -> bool {
             | "by"
             | "asc"
             | "desc"
+            | "limit"
+            | "offset"
+            | "explain"
             | "inner"
             | "join"
             | "on"

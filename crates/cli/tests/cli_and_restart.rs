@@ -233,3 +233,80 @@ fn cli_seed_does_not_overwrite_existing_nonempty_database() {
         .unwrap();
     assert!(!second.status.success());
 }
+
+#[test]
+fn cli_version_doctor_and_structured_exit_codes() {
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("doctor_ok.rdb");
+    let missing_path = dir.path().join("never_created.rdb");
+    let corrupt_path = dir.path().join("corrupt.rdb");
+
+    // --version prints version and storage format metadata (exit 0)
+    let ver = Command::new(cli_bin())
+        .args(["--version"])
+        .output()
+        .unwrap();
+    assert_eq!(ver.status.code(), Some(0));
+    let ver_out = String::from_utf8_lossy(&ver.stdout);
+    assert!(ver_out.contains("rustdb-cli"));
+    assert!(ver_out.contains("RUSTDB01 v1"));
+
+    // Usage error returns exit code 2
+    let usage = Command::new(cli_bin())
+        .args(["nonexistent-subcommand"])
+        .output()
+        .unwrap();
+    assert_eq!(usage.status.code(), Some(2));
+
+    // doctor without path succeeds (exit 0)
+    let doc_env = Command::new(cli_bin()).args(["doctor"]).output().unwrap();
+    assert_eq!(doc_env.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&doc_env.stdout).contains("Status: OK"));
+
+    // doctor on missing file returns storage exit code 4 and never creates file
+    let doc_missing = Command::new(cli_bin())
+        .args(["doctor", missing_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(doc_missing.status.code(), Some(4));
+    assert!(!missing_path.exists());
+
+    // doctor on corrupt snapshot returns storage exit code 4
+    std::fs::write(&corrupt_path, b"NOT_RUSTDB_BYTES").unwrap();
+    let doc_corrupt = Command::new(cli_bin())
+        .args(["doctor", corrupt_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(doc_corrupt.status.code(), Some(4));
+
+    // Seed valid DB, verify doctor succeeds without altering file bytes
+    assert!(
+        Command::new(cli_bin())
+            .args(["seed", db_path.to_str().unwrap()])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let before_bytes = std::fs::read(&db_path).unwrap();
+    let doc_ok = Command::new(cli_bin())
+        .args(["doctor", db_path.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(doc_ok.status.code(), Some(0));
+    let doc_out = String::from_utf8_lossy(&doc_ok.stdout);
+    assert!(doc_out.contains("4 table(s), 28 total row(s) validated"));
+    assert!(doc_out.contains("Status: OK"));
+    assert_eq!(before_bytes, std::fs::read(&db_path).unwrap());
+
+    // SQL / constraint error returns exit code 3
+    let sql_err = Command::new(cli_bin())
+        .args([
+            "exec",
+            db_path.to_str().unwrap(),
+            "INSERT INTO departments VALUES (1, 'Duplicate');",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(sql_err.status.code(), Some(3));
+}

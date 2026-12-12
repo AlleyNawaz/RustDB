@@ -4,7 +4,7 @@ use crate::types::{
     canonicalize_identifier,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Definition of a single column within a table schema.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,19 +136,80 @@ impl Row {
     }
 }
 
-/// In-memory table holding its schema and rows in deterministic insertion order.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// In-memory table holding its schema, rows in deterministic insertion order,
+/// and an optional in-memory hash index over the primary-key column (rebuilt on load).
+#[derive(Debug, Clone)]
 pub struct Table {
     pub schema: TableSchema,
     pub rows: Vec<Row>,
+    pk_index: HashMap<Value, usize>,
 }
+
+impl PartialEq for Table {
+    fn eq(&self, other: &Self) -> bool {
+        self.schema == other.schema && self.rows == other.rows
+    }
+}
+
+impl Eq for Table {}
 
 impl Table {
     pub fn new(schema: TableSchema) -> Self {
         Self {
             schema,
             rows: Vec::new(),
+            pk_index: HashMap::new(),
         }
+    }
+
+    pub fn from_parts(schema: TableSchema, rows: Vec<Row>) -> Self {
+        let mut table = Self {
+            schema,
+            rows,
+            pk_index: HashMap::new(),
+        };
+        table.rebuild_pk_index();
+        table
+    }
+
+    /// Rebuilds the in-memory primary-key lookup hash index from `self.rows`.
+    /// Note: this index lives in memory only and is rebuilt deterministically when opening a `.rdb` file.
+    pub fn rebuild_pk_index(&mut self) {
+        self.pk_index.clear();
+        let Some(pk_idx) = self.schema.primary_key_index() else {
+            return;
+        };
+        self.pk_index.reserve(self.rows.len());
+        for (row_idx, row) in self.rows.iter().enumerate() {
+            if let Some(key) = row.values.get(pk_idx) {
+                self.pk_index.insert(key.clone(), row_idx);
+            }
+        }
+    }
+
+    pub fn has_primary_key_index(&self) -> bool {
+        self.schema.primary_key_index().is_some()
+    }
+
+    pub fn contains_primary_key(&self, key: &Value) -> bool {
+        self.pk_index.contains_key(key)
+    }
+
+    /// O(1) in-memory primary-key point lookup. Returns `None` if no PK exists or key is absent.
+    pub fn lookup_by_primary_key(&self, key: &Value) -> Option<&Row> {
+        let &row_idx = self.pk_index.get(key)?;
+        self.rows.get(row_idx)
+    }
+
+    /// Appends a pre-validated row and maintains the in-memory primary-key index in O(1).
+    pub fn push_validated_row(&mut self, row: Row) {
+        let row_idx = self.rows.len();
+        if let Some(pk_idx) = self.schema.primary_key_index()
+            && let Some(key) = row.values.get(pk_idx)
+        {
+            self.pk_index.insert(key.clone(), row_idx);
+        }
+        self.rows.push(row);
     }
 
     /// Validates a single row against this table's column count, types, text limits, and NOT NULL rules.
@@ -320,7 +381,9 @@ impl Database {
             ));
         }
         table.validate_all_rows()?;
-        self.tables.insert(table.schema.name.clone(), table);
+        let mut indexed = table;
+        indexed.rebuild_pk_index();
+        self.tables.insert(indexed.schema.name.clone(), indexed);
         Ok(())
     }
 
