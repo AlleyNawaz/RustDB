@@ -1,4 +1,4 @@
-use rustdb_engine::{Engine, NativeFileStore, UniversityService};
+use rustdb_engine::{Engine, NativeFileStore, SNAPSHOT_MAGIC, SNAPSHOT_VERSION, UniversityService};
 use rustdb_server::{AppState, build_router};
 use std::env;
 use std::net::SocketAddr;
@@ -26,6 +26,18 @@ fn parse_args() -> Result<Option<ServerConfig>, String> {
                 print_help();
                 return Ok(None);
             }
+            "-V" | "--version" => {
+                let magic = std::str::from_utf8(&SNAPSHOT_MAGIC).unwrap_or("RUSTDB01");
+                println!(
+                    "rustdb-server {} (format {} v{}, {}/{})",
+                    env!("CARGO_PKG_VERSION"),
+                    magic,
+                    SNAPSHOT_VERSION,
+                    env::consts::OS,
+                    env::consts::ARCH
+                );
+                return Ok(None);
+            }
             "--db" => {
                 let val = args
                     .get(i + 1)
@@ -49,7 +61,7 @@ fn parse_args() -> Result<Option<ServerConfig>, String> {
                 web_dir = PathBuf::from(val);
                 i += 2;
             }
-            "--seed-if-missing" => {
+            "--seed-if-missing" | "--seed-if-empty" => {
                 seed_if_missing = true;
                 i += 1;
             }
@@ -92,7 +104,9 @@ fn print_help() {
            --port <port>       Loopback port on 127.0.0.1 (default: 3030)\n\
            --web-dir <dir>     Directory containing web workbench assets (default: ./web)\n\
            --seed-if-missing   If --db does not exist yet, create and seed synthetic university data\n\
-                               (never overwrites an existing database file)"
+                               (never overwrites an existing database file)\n\
+           -V, --version       Print server version and storage format metadata\n\
+           -h, --help          Print this help message"
     );
 }
 
