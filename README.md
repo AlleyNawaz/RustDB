@@ -129,7 +129,7 @@ python3 -m http.server 4173 --bind 127.0.0.1 -d dist
 # Open http://127.0.0.1:4173
 ```
 
-**Vercel Deployment Status:** `vercel.json`, `scripts/build-web.sh --prebuilt-ok`, and the verified compiled `web/wasm/` bundle (`362,020` bytes) are committed on `main` and tested locally over HTTP (`T22` pass) plus simulated in a Node-only build container. Live Vercel hosting is currently awaiting Vercel account import/authorization (see [docs/BLOCKERS.md](docs/BLOCKERS.md)); no unverified production URL is listed here.
+**Live Vercel Demo:** [https://rustdb.vercel.app](https://rustdb.vercel.app) (auto-deployed from `main` via `vercel.json` and `scripts/build-web.sh --prebuilt-ok`; verified live with HTTP `200`, `0` console/page errors, `362,020`-byte compiled `rustdb_wasm_bg.wasm`, and browser IndexedDB reload persistence; see [docs/testing-report.md](docs/testing-report.md)).
 
 ## Independent MySQL Reference Implementation
 
