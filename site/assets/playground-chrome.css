@@ -1,0 +1,49 @@
+/* Compact editorial portal bar layered cleanly above the RustDB Workbench on /playground/ */
+.portal-nav-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 18px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+
+.portal-nav-links {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.portal-nav-links a {
+  color: var(--text-secondary);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.portal-nav-links a:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+
+.portal-nav-brand {
+  color: var(--text-primary) !important;
+  font-weight: 700 !important;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.portal-sandbox-note {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.portal-sandbox-note strong {
+  color: var(--accent-label);
+  font-weight: 600;
+}
