@@ -2,13 +2,14 @@
 
 All notable changes to RustDB are documented in this file based on actual verified Git commits. RustDB is currently a **Developer Preview**; SQL extensions and internal APIs may evolve between minor preview releases while `RUSTDB01` v1 reader compatibility is preserved.
 
-## [Unreleased] - Developer Preview (`v0.2.0-dev`)
+## [0.2.0-dev] - 2026-12-12 (Developer Preview Upgrade)
 
-### Planned & In-Progress (Branch `feat/developer-preview-v0.2`)
-- Public editorial product homepage (`/`), searchable documentation portal (`/docs/`), compatibility matrix, `/benchmarks/`, `/downloads/`, `/changelog/`, `/roadmap/`, and integrated `/playground/`.
-- CLI `--version`, structured exit codes, and read-only `doctor` diagnostic subcommand.
-- In-memory primary-key lookup index, compound `WHERE` (`AND`/`OR`/`NOT`/parentheses), `ORDER BY`, `LIMIT`/`OFFSET`, and real `EXPLAIN` plan inspection.
-- Reproducible native Rust benchmark harness (`benchmarks/`) with raw JSON manifests and published results.
+### Verified Highlights
+- **Engine SQL & In-Memory PK Hash Index (`crates/engine`):** Added O(1) `PrimaryKeyIndexScan` (`HashMap<Value, usize>` rebuilt on reopen), compound `WHERE` (`AND`, `OR`, `NOT`, parentheses, SQL 3-valued `NULL`, `MAX_PREDICATE_DEPTH = 32`), `ORDER BY` (`NULLS LAST`), `LIMIT`/`OFFSET`, and real `EXPLAIN` execution plans while keeping 100% `RUSTDB01` v1 file compatibility (`36` passing automated Rust test suites).
+- **Developer CLI & Server UX (`crates/cli`, `crates/server`):** Added `--version`/`-V`, read-only `rustdb-cli doctor [db_path]`, structured exit codes (`0`/`2`/`3`/`4`), and `--seed-if-empty` alias.
+- **Reproducible Benchmarks (`benchmarks/`):** Added seeded release benchmark harness (`crates/engine/examples/bench_harness.rs`, `./benchmarks/run.sh`) capturing `467,167 ops/s` PK hash lookups vs `112,108 ops/s` `SeqScan` (`4.17x` speedup) and publishing honest whole-snapshot atomic disk insert throughput (`111.6 ops/s`) alongside raw JSON artifacts (`benchmarks/results/latest/`).
+- **Editorial Site, 32-Page Docs Portal & Integrated Playground (`site/`):** Added zero-dependency static site builder producing `/`, `/docs/` (32 source-verified pages + live `/` full-text search), `/benchmarks/`, `/downloads/`, `/studio/`, `/roadmap/`, `/changelog/`, `/404.html`, and `/playground/` (`405,640`-byte / `396 KB` pure-Rust WebAssembly bundle) under strict CSP headers (`0` inline styles/scripts).
+- **Governance & Packaging:** Added MIT `LICENSE`, `ROADMAP.md`, `SECURITY.md`, `CONTRIBUTING.md`, `THIRD_PARTY_NOTICES.md`, `scripts/package-release.sh` (SHA-256 native release archive), and expanded CI + release checks.
 
 ## [0.1.0] - 2026-12-12 (Initial Developer Preview)
 

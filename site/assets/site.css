@@ -246,6 +246,7 @@ a:hover {
   font-family: var(--font-sans);
   font-size: 0.85rem;
   font-weight: 500;
+  text-decoration: none;
   cursor: pointer;
   transition: border-color 140ms ease, background-color 140ms ease;
 }
@@ -674,7 +675,7 @@ a:hover {
     padding: 56px 0 52px;
   }
   .hero-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 36px;
   }
   .hero-lead {
@@ -697,15 +698,21 @@ a:hover {
   align-items: start;
 }
 
+.two-col > *,
+.hero-grid > * {
+  min-width: 0;
+}
+
 @media (max-width: 960px) {
   .two-col {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 28px;
   }
 }
 
 .code-block {
   position: relative;
+  max-width: 100%;
   background: var(--code-bg);
   color: var(--code-ink);
   border-radius: var(--radius-md);
