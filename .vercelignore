@@ -4,7 +4,7 @@
 /tests/
 /examples/
 /docs/
-/scripts/
+/scripts/check-release.sh
 /runtime/
 /backups/
 /.github/

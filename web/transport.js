@@ -28,8 +28,12 @@ export class TransportError extends Error {
  * Creates the appropriate transport (Native loopback server or Browser WASM + IndexedDB).
  */
 export async function createTransport() {
-  // Probe native local server first unless explicitly running static WASM build.
-  if (window.RUSTDB_FORCE_WASM !== true) {
+  // Probe native local server only on loopback origins (rustdb-server binds 127.0.0.1 only).
+  const isLoopback =
+    window.location.hostname === "127.0.0.1" ||
+    window.location.hostname === "localhost" ||
+    window.location.hostname === "[::1]";
+  if (window.RUSTDB_FORCE_WASM !== true && isLoopback) {
     try {
       const resp = await fetch("/api/status", {
         method: "GET",
