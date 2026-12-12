@@ -387,7 +387,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Database, DbError> {
             rows.push(Row::new(values));
         }
 
-        let table = Table { schema, rows };
+        let table = Table::from_parts(schema, rows);
         db.add_table(table).map_err(|err| {
             DbError::new(
                 ErrorKind::StorageCorrupt,

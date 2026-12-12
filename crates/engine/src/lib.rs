@@ -11,8 +11,8 @@ pub mod types;
 pub mod validate;
 
 pub use ast::{
-    Assignment, ColumnDef, CompareOp, CreateTableStmt, DeleteStmt, InsertStmt, Literal, Predicate,
-    Projection, SelectStmt, Statement, UpdateStmt,
+    Assignment, ColumnDef, CompareOp, CreateTableStmt, DeleteStmt, ExplainStmt, InsertStmt,
+    Literal, OrderByItem, Predicate, Projection, SelectStmt, Statement, UpdateStmt,
 };
 pub use catalog::{Column, Database, Row, Table, TableSchema};
 pub use codec::{
@@ -32,7 +32,7 @@ pub use storage::{BackupReport, MemoryStore, RestoreReport, StorageBackend};
 #[cfg(not(target_arch = "wasm32"))]
 pub use storage::{NativeFileStore, WriteFault, resolve_safe_db_path};
 pub use types::{
-    DataType, MAX_COLUMNS_PER_TABLE, MAX_IDENTIFIER_BYTES, MAX_RESULT_ROWS, MAX_ROWS_PER_TABLE,
-    MAX_SNAPSHOT_BYTES, MAX_SQL_BYTES, MAX_TABLES, MAX_TEXT_BYTES, Value, WireValue,
-    canonicalize_identifier, is_reserved_keyword, sql_quote_text,
+    DataType, MAX_COLUMNS_PER_TABLE, MAX_IDENTIFIER_BYTES, MAX_PREDICATE_DEPTH, MAX_RESULT_ROWS,
+    MAX_ROWS_PER_TABLE, MAX_SNAPSHOT_BYTES, MAX_SQL_BYTES, MAX_TABLES, MAX_TEXT_BYTES, Value,
+    WireValue, canonicalize_identifier, is_reserved_keyword, sql_quote_text,
 };

@@ -505,7 +505,7 @@ fn run_matrix_on<S: StorageBackend, F: Fn() -> Engine<S>>(make_engine: F) {
             ("SELECT * FROM records garbage;", ErrorKind::ParseError),
             ("SELECT name FROM;", ErrorKind::ParseError),
             (
-                "SELECT * FROM records WHERE id = 1 AND active = TRUE;",
+                "SELECT * FROM records INNER JOIN other ON id = 1;",
                 ErrorKind::UnsupportedSyntax,
             ),
             ("VACUUM records;", ErrorKind::UnsupportedSyntax),

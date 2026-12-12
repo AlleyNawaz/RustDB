@@ -37,6 +37,9 @@ pub enum TokenKind {
     By,
     Asc,
     Desc,
+    Limit,
+    Offset,
+    Explain,
     Inner,
     Join,
     On,
@@ -98,6 +101,9 @@ impl TokenKind {
                 | Self::By
                 | Self::Asc
                 | Self::Desc
+                | Self::Limit
+                | Self::Offset
+                | Self::Explain
                 | Self::Inner
                 | Self::Join
                 | Self::On
@@ -136,6 +142,9 @@ impl TokenKind {
             Self::By => "BY".to_string(),
             Self::Asc => "ASC".to_string(),
             Self::Desc => "DESC".to_string(),
+            Self::Limit => "LIMIT".to_string(),
+            Self::Offset => "OFFSET".to_string(),
+            Self::Explain => "EXPLAIN".to_string(),
             Self::Inner => "INNER".to_string(),
             Self::Join => "JOIN".to_string(),
             Self::On => "ON".to_string(),
@@ -468,6 +477,9 @@ pub fn tokenize(input: &str) -> Result<Vec<Token>, DbError> {
                     "by" => TokenKind::By,
                     "asc" => TokenKind::Asc,
                     "desc" => TokenKind::Desc,
+                    "limit" => TokenKind::Limit,
+                    "offset" => TokenKind::Offset,
+                    "explain" => TokenKind::Explain,
                     "inner" => TokenKind::Inner,
                     "join" => TokenKind::Join,
                     "on" => TokenKind::On,

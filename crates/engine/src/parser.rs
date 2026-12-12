@@ -1,10 +1,10 @@
 use crate::ast::{
-    Assignment, ColumnDef, CompareOp, CreateTableStmt, DeleteStmt, InsertStmt, Literal, Predicate,
-    Projection, SelectStmt, Statement, UpdateStmt,
+    Assignment, ColumnDef, CompareOp, CreateTableStmt, DeleteStmt, ExplainStmt, InsertStmt,
+    Literal, OrderByItem, Predicate, Projection, SelectStmt, Statement, UpdateStmt,
 };
 use crate::error::{DbError, ErrorKind};
 use crate::lexer::{Token, TokenKind, tokenize};
-use crate::types::DataType;
+use crate::types::{DataType, MAX_PREDICATE_DEPTH};
 
 /// Parses a single SQL statement from source text into a typed AST.
 pub fn parse_sql(sql: &str) -> Result<Statement, DbError> {
@@ -70,37 +70,22 @@ impl<'a> Parser<'a> {
         }
 
         let stmt = match &self.peek().kind {
-            TokenKind::Create => self.parse_create_table()?,
-            TokenKind::Insert => self.parse_insert()?,
-            TokenKind::Select => self.parse_select()?,
-            TokenKind::Update => self.parse_update()?,
-            TokenKind::Delete => self.parse_delete()?,
-            TokenKind::Drop => {
-                let tok = self.peek();
-                return Err(DbError::with_span(
-                    ErrorKind::UnsupportedSyntax,
-                    "DROP statement is not supported in the core RustDB SQL subset",
-                    tok.span,
-                ));
+            TokenKind::Explain => {
+                self.advance();
+                if self.peek().kind == TokenKind::Explain {
+                    let tok = self.peek();
+                    return Err(DbError::with_span(
+                        ErrorKind::ParseError,
+                        "Nested EXPLAIN EXPLAIN is not allowed",
+                        tok.span,
+                    ));
+                }
+                let inner = self.parse_executable_statement()?;
+                Statement::Explain(ExplainStmt {
+                    inner: Box::new(inner),
+                })
             }
-            TokenKind::Identifier(word) => {
-                let tok = self.peek();
-                return Err(DbError::with_span(
-                    ErrorKind::UnsupportedSyntax,
-                    format!(
-                        "Unsupported SQL statement starting with '{word}'; supported statements are CREATE TABLE, INSERT, SELECT, UPDATE, and DELETE"
-                    ),
-                    tok.span,
-                ));
-            }
-            other => {
-                let tok = self.peek();
-                return Err(DbError::with_span(
-                    ErrorKind::ParseError,
-                    format!("Unexpected {} at start of statement", other.description()),
-                    tok.span,
-                ));
-            }
+            _ => self.parse_executable_statement()?,
         };
 
         // Optional single terminal semicolon.
@@ -120,17 +105,7 @@ impl<'a> Parser<'a> {
         } else if self.peek().kind != TokenKind::Eof {
             let tok = self.peek();
             match &tok.kind {
-                TokenKind::And | TokenKind::Or => {
-                    return Err(DbError::with_span(
-                        ErrorKind::UnsupportedSyntax,
-                        format!(
-                            "Compound WHERE conditions using {} are not supported in RustDB P0",
-                            tok.kind.description()
-                        ),
-                        tok.span,
-                    ));
-                }
-                TokenKind::Order | TokenKind::Inner | TokenKind::Join => {
+                TokenKind::Inner | TokenKind::Join => {
                     return Err(DbError::with_span(
                         ErrorKind::UnsupportedSyntax,
                         format!(
@@ -154,6 +129,42 @@ impl<'a> Parser<'a> {
         }
 
         Ok(stmt)
+    }
+
+    fn parse_executable_statement(&mut self) -> Result<Statement, DbError> {
+        match &self.peek().kind {
+            TokenKind::Create => self.parse_create_table(),
+            TokenKind::Insert => self.parse_insert(),
+            TokenKind::Select => self.parse_select(),
+            TokenKind::Update => self.parse_update(),
+            TokenKind::Delete => self.parse_delete(),
+            TokenKind::Drop => {
+                let tok = self.peek();
+                Err(DbError::with_span(
+                    ErrorKind::UnsupportedSyntax,
+                    "DROP statement is not supported in the core RustDB SQL subset",
+                    tok.span,
+                ))
+            }
+            TokenKind::Identifier(word) => {
+                let tok = self.peek();
+                Err(DbError::with_span(
+                    ErrorKind::UnsupportedSyntax,
+                    format!(
+                        "Unsupported SQL statement starting with '{word}'; supported statements are CREATE TABLE, INSERT, SELECT, UPDATE, DELETE, and EXPLAIN"
+                    ),
+                    tok.span,
+                ))
+            }
+            other => {
+                let tok = self.peek();
+                Err(DbError::with_span(
+                    ErrorKind::ParseError,
+                    format!("Unexpected {} at start of statement", other.description()),
+                    tok.span,
+                ))
+            }
+        }
     }
 
     fn parse_ident(&mut self, context: &str) -> Result<String, DbError> {
@@ -423,11 +434,86 @@ impl<'a> Parser<'a> {
             None
         };
 
+        let order_by = if self.peek().kind == TokenKind::Order {
+            self.advance();
+            self.expect(TokenKind::By)?;
+            let mut items = Vec::new();
+            loop {
+                let column = self.parse_ident("column name in ORDER BY")?;
+                let descending = match self.peek().kind {
+                    TokenKind::Asc => {
+                        self.advance();
+                        false
+                    }
+                    TokenKind::Desc => {
+                        self.advance();
+                        true
+                    }
+                    _ => false,
+                };
+                items.push(OrderByItem { column, descending });
+                if self.peek().kind == TokenKind::Comma {
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+            items
+        } else {
+            Vec::new()
+        };
+
+        let limit = if self.peek().kind == TokenKind::Limit {
+            self.advance();
+            Some(self.parse_non_negative_usize("LIMIT")?)
+        } else {
+            None
+        };
+
+        let offset = if self.peek().kind == TokenKind::Offset {
+            self.advance();
+            Some(self.parse_non_negative_usize("OFFSET")?)
+        } else {
+            None
+        };
+
         Ok(Statement::Select(SelectStmt {
             table_name,
             projection,
             predicate,
+            order_by,
+            limit,
+            offset,
         }))
+    }
+
+    fn parse_non_negative_usize(&mut self, clause: &str) -> Result<usize, DbError> {
+        let tok = self.peek().clone();
+        match tok.kind {
+            TokenKind::IntegerLiteral(n) if n >= 0 => {
+                self.advance();
+                usize::try_from(n).map_err(|_| {
+                    DbError::with_span(
+                        ErrorKind::LimitExceeded,
+                        format!("{clause} value '{n}' exceeds platform range"),
+                        tok.span,
+                    )
+                })
+            }
+            TokenKind::IntegerLiteral(n) => Err(DbError::with_span(
+                ErrorKind::ParseError,
+                format!("{clause} requires a non-negative integer, found '{n}'"),
+                tok.span,
+            )),
+            other => Err(DbError::with_span(
+                ErrorKind::ParseError,
+                format!(
+                    "Expected non-negative integer after {clause}, found {}",
+                    other.description()
+                ),
+                tok.span,
+            )),
+        }
     }
 
     fn parse_update(&mut self) -> Result<Statement, DbError> {
@@ -489,6 +575,58 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_predicate(&mut self) -> Result<Predicate, DbError> {
+        self.parse_or_predicate(0)
+    }
+
+    fn parse_or_predicate(&mut self, depth: usize) -> Result<Predicate, DbError> {
+        self.check_predicate_depth(depth)?;
+        let mut left = self.parse_and_predicate(depth + 1)?;
+        while self.peek().kind == TokenKind::Or {
+            self.advance();
+            let right = self.parse_and_predicate(depth + 1)?;
+            left = Predicate::Or {
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_and_predicate(&mut self, depth: usize) -> Result<Predicate, DbError> {
+        self.check_predicate_depth(depth)?;
+        let mut left = self.parse_not_predicate(depth + 1)?;
+        while self.peek().kind == TokenKind::And {
+            self.advance();
+            let right = self.parse_not_predicate(depth + 1)?;
+            left = Predicate::And {
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_not_predicate(&mut self, depth: usize) -> Result<Predicate, DbError> {
+        self.check_predicate_depth(depth)?;
+        if self.peek().kind == TokenKind::Not {
+            self.advance();
+            let inner = self.parse_not_predicate(depth + 1)?;
+            return Ok(Predicate::Not {
+                expr: Box::new(inner),
+            });
+        }
+        self.parse_primary_predicate(depth + 1)
+    }
+
+    fn parse_primary_predicate(&mut self, depth: usize) -> Result<Predicate, DbError> {
+        self.check_predicate_depth(depth)?;
+        if self.peek().kind == TokenKind::LParen {
+            self.advance();
+            let inner = self.parse_or_predicate(depth + 1)?;
+            self.expect(TokenKind::RParen)?;
+            return Ok(inner);
+        }
+
         let column = self.parse_ident("column name in WHERE clause")?;
         let tok = self.peek().clone();
         match tok.kind {
@@ -566,6 +704,17 @@ impl<'a> Parser<'a> {
                 tok.span,
             )),
         }
+    }
+
+    fn check_predicate_depth(&self, depth: usize) -> Result<(), DbError> {
+        if depth > MAX_PREDICATE_DEPTH {
+            return Err(DbError::with_span(
+                ErrorKind::LimitExceeded,
+                format!("WHERE predicate exceeds maximum nesting depth of {MAX_PREDICATE_DEPTH}"),
+                self.peek().span,
+            ));
+        }
+        Ok(())
     }
 
     fn parse_literal(&mut self) -> Result<Literal, DbError> {
@@ -664,7 +813,7 @@ mod tests {
             ErrorKind::UnsupportedSyntax
         );
         assert_eq!(
-            parse_sql("SELECT * FROM records WHERE id = 1 AND active = TRUE;")
+            parse_sql("SELECT * FROM records INNER JOIN other ON id = 1;")
                 .unwrap_err()
                 .kind,
             ErrorKind::UnsupportedSyntax
