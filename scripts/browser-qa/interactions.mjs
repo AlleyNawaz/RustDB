@@ -155,6 +155,24 @@ async function main() {
     await page.click('#item-signed-release details summary');
     check("disclosure expands item scope and evidence", await page.eval(`document.querySelector("#item-signed-release details").open`));
 
+    // --- Benchmarks metric switch, group filter, disclosure, URL reload ---
+    await page.viewport(1440, 900);
+    await page.goto(`${BASE}/benchmarks/`);
+    check("benchmarks shows 3 separated workload panels", (await page.eval(`document.querySelectorAll("[data-bench-panel]").length`)) === 3);
+    check("default metric shows Higher is better", /Higher is better/.test(await page.eval(`document.querySelector("[data-panel-dir]").textContent`)));
+    await page.click('[data-bench-metric="latency_p99"]');
+    await sleep(350);
+    check("switching to p99 updates direction to Lower is better", /Lower is better/.test(await page.eval(`document.querySelector("[data-panel-dir]").textContent`)));
+    check("p99 value updates with us unit", /us$/.test(await page.eval(`document.querySelector('[data-bench-row="B02-indexed"] [data-row-median]').textContent.trim()`)));
+    check("URL reflects ?metric=latency_p99", (await page.eval(`location.search`)) === "?metric=latency_p99");
+    await page.goto(`${BASE}/benchmarks/?metric=latency_p50&group=writes`);
+    await sleep(350);
+    const visPanels = await page.eval(`[...document.querySelectorAll("[data-bench-panel]")].filter(p => !p.hidden).map(p => p.dataset.benchPanel)`);
+    check("URL restores group=writes", visPanels.length === 1 && visPanels[0] === "writes", visPanels.join(","));
+    check("URL restores metric=latency_p50", (await page.eval(`document.querySelector('[data-bench-metric="latency_p50"]').getAttribute("aria-pressed")`)) === "true");
+    await page.click('[data-bench-row="B04-insert-disk"] details summary');
+    check("per-repetition details disclosure opens", await page.eval(`document.querySelector('[data-bench-row="B04-insert-disk"] details').open`));
+
     check("no console errors on visited pages", page.consoleErrors.length === 0, page.consoleErrors.slice(0, 2).join(" | "));
   } finally {
     await close();
