@@ -15,6 +15,9 @@ wasm-pkg/
 # JS tooling if used locally
 node_modules/
 
+# Local browser QA captures (scripts/browser-qa/capture.mjs default output)
+qa-captures/
+
 # OS metadata
 .DS_Store
 Thumbs.db
