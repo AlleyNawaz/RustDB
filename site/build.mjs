@@ -12,13 +12,14 @@ import {
   renderBenchmarksPage,
   renderChangelogPage,
   renderDownloadsPage,
-  renderRoadmapPage,
   renderStudioPage,
   stripHtml,
 } from "./pages.mjs";
 import { renderDocPage, renderDocsIndex } from "./pages/docs.mjs";
 import { renderHome } from "./pages/home.mjs";
+import { renderRoadmap } from "./pages/roadmap.mjs";
 import { loadBenchmarks } from "./lib/bench.mjs";
+import { loadRoadmap } from "./lib/roadmap.mjs";
 import { renderNotFound } from "./pages/not-found.mjs";
 import { ROUTES } from "./lib/routes.mjs";
 
@@ -100,7 +101,8 @@ function main() {
 
   const site = siteFacts();
   const bench = loadBenchmarks();
-  const ctx = { manifest, metrics, correctness, wasmBytes, wasmSizeKb, site, bench };
+  const roadmap = loadRoadmap();
+  const ctx = { manifest, metrics, correctness, wasmBytes, wasmSizeKb, site, bench, roadmap };
 
   fs.rmSync(DIST, { recursive: true, force: true });
   ensureDir(DIST);
@@ -135,7 +137,7 @@ function main() {
   writeOut("benchmarks/index.html", renderBenchmarksPage(ctx));
   writeOut("downloads/index.html", renderDownloadsPage(ctx));
   writeOut("studio/index.html", renderStudioPage(ctx));
-  writeOut("roadmap/index.html", renderRoadmapPage());
+  writeOut("roadmap/index.html", renderRoadmap(ctx));
   writeOut("changelog/index.html", renderChangelogPage(ctx));
   writeOut("404.html", renderNotFound({ site }));
 
