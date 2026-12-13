@@ -270,9 +270,14 @@ export async function launchBrowser({ port = 9333 } = {}) {
   }
 
   async function close() {
+    const exited = new Promise((resolve) => proc.once("exit", resolve));
     proc.kill();
-    await sleep(200);
-    fs.rmSync(profile, { recursive: true, force: true });
+    await Promise.race([exited, sleep(3000)]);
+    try {
+      fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch {
+      /* the browser may still hold profile files briefly; the OS temp dir is cleaned later */
+    }
   }
 
   return { newPage, close, browser: version.Browser };

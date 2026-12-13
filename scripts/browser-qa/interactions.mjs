@@ -123,6 +123,18 @@ async function main() {
     const header = await page.eval(`document.querySelector(".site-header").getBoundingClientRect().bottom`);
     check("anchored heading is not under the sticky header", top >= header, `heading ${Math.round(top)} vs header ${Math.round(header)}`);
 
+    // --- Home demo tabs ---
+    await page.viewport(1440, 900);
+    await page.goto(`${BASE}/`);
+    check("home demo shows one panel after enhancement", (await page.eval(`[...document.querySelectorAll(".demo-panel")].filter(p => !p.hidden).length`)) === 1);
+    await page.click("#demo-tab-query");
+    await page.key("ArrowRight");
+    check("ArrowRight moves to the Plan tab", (await page.eval(`document.activeElement.id`)) === "demo-tab-plan");
+    check("Plan panel is shown", (await page.eval(`!document.getElementById("demo-panel-plan").hidden`)));
+    check("Plan panel contains real EXPLAIN output", /PrimaryKeyIndexScan/.test(await page.eval(`document.getElementById("demo-panel-plan").textContent`)));
+    await page.key("End");
+    check("End moves to the last tab", (await page.eval(`document.activeElement.id`)) === "demo-tab-error");
+
     check("no console errors on visited pages", page.consoleErrors.length === 0, page.consoleErrors.slice(0, 2).join(" | "));
   } finally {
     await close();

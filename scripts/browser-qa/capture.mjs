@@ -30,6 +30,7 @@ const ROUTES = opt(
 const WIDTHS = opt("widths", "390,1440").split(",").map(Number);
 const THEMES = opt("themes", "light").split(",");
 const REDUCED = flag("reduced-motion");
+const VIEWPORT_ONLY = flag("viewport");
 
 const AUDIT = `(() => {
   const doc = document.documentElement;
@@ -97,8 +98,8 @@ async function main() {
           await page.goto(BASE + route);
           const audit = await page.eval(AUDIT);
           const slug = route.replace(/^\/|\/$/g, "").replace(/[/?=&]+/g, "_") || "home";
-          const file = path.join(OUT, `${slug}-${width}-${theme}.png`);
-          await page.screenshot(file);
+          const file = path.join(OUT, `${slug}-${width}-${theme}${VIEWPORT_ONLY ? "-fold" : ""}.png`);
+          await page.screenshot(file, { fullPage: !VIEWPORT_ONLY });
           const issues = [];
           if (audit.overflowX > 1) issues.push(`horizontal overflow ${audit.overflowX}px (${audit.overflowOffenders.join(", ")})`);
           if (audit.imgsNoAlt.length) issues.push(`images without alt: ${audit.imgsNoAlt.length}`);
