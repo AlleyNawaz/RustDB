@@ -10,7 +10,11 @@
   const themeButtons = document.querySelectorAll("[data-theme-toggle]");
   function syncThemeButtons() {
     const dark = root.getAttribute("data-theme") === "dark";
-    themeButtons.forEach((btn) => btn.setAttribute("aria-pressed", String(dark)));
+    themeButtons.forEach((btn) => {
+      btn.setAttribute("aria-pressed", String(dark));
+      const lbl = btn.querySelector("[data-theme-label]");
+      if (lbl) lbl.textContent = dark ? "Dark" : "Light";
+    });
   }
   themeButtons.forEach((btn) =>
     btn.addEventListener("click", () => {
@@ -22,9 +26,25 @@
         /* storage unavailable: choice lasts for this page view only */
       }
       syncThemeButtons();
+      window.dispatchEvent(new CustomEvent("rustdb:themechange", { detail: { theme: next } }));
     })
   );
   syncThemeButtons();
+
+  /* ---------- Sticky header elevation on scroll ---------- */
+  const header = document.querySelector("[data-site-header]");
+  if (header) {
+    let scrolled = false;
+    const onScroll = () => {
+      const next = window.scrollY > 12;
+      if (next !== scrolled) {
+        scrolled = next;
+        header.classList.toggle("is-scrolled", scrolled);
+      }
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    onScroll();
+  }
 
   /* ---------- Mobile menu ---------- */
   const menuBtn = document.querySelector("[data-menu-toggle]");
@@ -80,6 +100,28 @@
     });
   }
 
+  /* ---------- Active TOC highlighting on docs pages ---------- */
+  const tocLinks = [...document.querySelectorAll(".docs-toc a[href^='#']")];
+  if (tocLinks.length > 1 && "IntersectionObserver" in window) {
+    const byId = new Map(tocLinks.map((a) => [a.getAttribute("href").slice(1), a]));
+    const headings = [...byId.keys()].map((id) => document.getElementById(id)).filter(Boolean);
+    const setTocActive = (id) => {
+      tocLinks.forEach((a) => a.classList.toggle("is-active", a.getAttribute("href") === `#${id}`));
+    };
+    const tocObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            setTocActive(entry.target.id);
+            break;
+          }
+        }
+      },
+      { rootMargin: "-84px 0px -70% 0px", threshold: 0 }
+    );
+    headings.forEach((h) => tocObserver.observe(h));
+  }
+
   /* ---------- Copy buttons ---------- */
   async function copyText(text) {
     if (navigator.clipboard && window.isSecureContext) {
@@ -118,7 +160,7 @@
     }, 2200);
   });
 
-  /* ---------- Search ---------- */
+  /* ---------- Global Search ---------- */
   const dialog = document.getElementById("search-dialog");
   const input = document.getElementById("search-input");
   const list = document.getElementById("search-results");
@@ -167,7 +209,7 @@
     }
     if (pos < 0) return escapeHtml(doc.description);
     const start = Math.max(0, pos - 60);
-    let text = (start > 0 ? "…" : "") + body.slice(start, start + 170) + "…";
+    let text = (start > 0 ? "..." : "") + body.slice(start, start + 170) + "...";
     text = escapeHtml(text);
     for (const t of terms) {
       const re = new RegExp(`(${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi");
@@ -220,7 +262,7 @@
     }
     const results = search(q);
     if (!results.length) {
-      status.textContent = `No pages match "${q.trim()}". Try a SQL keyword, a CLI command, or "install".`;
+      status.textContent = `No pages match "${q.trim()}". Try "CREATE TABLE", "duplicate primary key", "install", or "backup".`;
       input.setAttribute("aria-expanded", "false");
       return;
     }
@@ -236,21 +278,24 @@
     input.setAttribute("aria-expanded", "true");
   }
 
-  function openSearch(opener) {
+  function openSearch(opener, prefill = "") {
     if (!dialog || dialog.open) return;
     lastOpener = opener || document.activeElement;
     if (typeof dialog.showModal === "function") dialog.showModal();
     else dialog.setAttribute("open", "");
-    input.value = "";
-    render("");
+    input.value = prefill;
     input.focus();
-    loadIndex().catch(() => {
-      status.textContent = "Search is unavailable right now. Browse the documentation index instead.";
-    });
+    loadIndex()
+      .then(() => render(prefill))
+      .catch(() => {
+        status.textContent = "Search is unavailable right now. Browse the documentation index instead.";
+      });
   }
 
   if (dialog && input) {
-    openers.forEach((b) => b.addEventListener("click", () => openSearch(b)));
+    openers.forEach((b) =>
+      b.addEventListener("click", () => openSearch(b, b.dataset.searchQuery || ""))
+    );
     dialog.addEventListener("close", () => {
       if (lastOpener && typeof lastOpener.focus === "function") lastOpener.focus();
     });

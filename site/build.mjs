@@ -115,8 +115,8 @@ function main() {
   // 1. Copy static site assets (including fonts and their licenses)
   copyDir(path.join(ROOT, "site/assets"), path.join(DIST, "assets"));
   buildSync({
-    entryPoints: [path.join(ROOT, "site/graphics/query-scene.mjs")],
-    outfile: path.join(DIST, "assets/query-scene.js"),
+    entryPoints: [path.join(ROOT, "site/graphics/data-core-scene.mjs")],
+    outfile: path.join(DIST, "assets/data-core-scene.js"),
     bundle: true,
     format: "esm",
     minify: true,
@@ -201,7 +201,7 @@ function main() {
       description: page.description,
       url: `/docs/${page.slug}/`,
       headings,
-      body: stripHtml(renderedBody).slice(0, 2400),
+      body: stripHtml(renderedBody).slice(0, 3200),
     });
   }
 
@@ -267,6 +267,7 @@ function main() {
   const portalHeadInject = `  <meta name="description" content="Run RustDB SQL in a browser with WebAssembly and browser-local database storage.">
   <link rel="canonical" href="${ORIGIN}/playground/">
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+  <script src="/assets/theme-init.js"></script>
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="/assets/playground-chrome.css">
   <script src="/assets/playground-mode.js"></script>`;

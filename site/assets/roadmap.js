@@ -13,6 +13,8 @@
   const emptyEl = document.querySelector("[data-roadmap-empty]");
   const emptyTitle = document.querySelector("[data-roadmap-empty-title]");
   const emptyDesc = document.querySelector("[data-roadmap-empty-desc]");
+  const stagesWrap = document.querySelector("[data-roadmap-stages]");
+  const viewButtons = [...controls.querySelectorAll("[data-roadmap-view]")];
   const stages = [...document.querySelectorAll("[data-roadmap-stage]")];
   const items = [...document.querySelectorAll("[data-roadmap-item]")];
 
@@ -113,6 +115,14 @@
       apply();
       target.scrollIntoView();
     }
+  });
+
+  viewButtons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const next = btn.dataset.roadmapView === "list" ? "list" : "grid";
+      if (stagesWrap) stagesWrap.dataset.view = next;
+      viewButtons.forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+    });
   });
 
   readQuery();

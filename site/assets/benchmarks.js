@@ -10,6 +10,7 @@
 
   const metricButtons = [...controls.querySelectorAll("[data-bench-metric]")];
   const groupSelect = controls.querySelector("[data-bench-group]");
+  const csvBtn = controls.querySelector("[data-bench-csv]");
   const statusEl = controls.querySelector("[data-bench-status]");
   const errorEl = document.querySelector("[data-bench-error]");
   const errorMsgEl = document.querySelector("[data-bench-error-msg]");
@@ -233,6 +234,49 @@
     applyGroup();
     syncUrl();
   });
+
+  if (csvBtn) {
+    const csvSafe = (val) => {
+      const s = String(val ?? "");
+      const guarded = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+      return `"${guarded.replaceAll('"', '""')}"`;
+    };
+    csvBtn.addEventListener("click", async () => {
+      const ok = await ensureLoaded();
+      if (!ok || !summary) return;
+      const visibleIds = new Set(
+        panels
+          .filter((p) => !p.hidden)
+          .flatMap((p) => [...p.querySelectorAll("[data-bench-row]")].map((r) => r.dataset.benchRow))
+      );
+      const header = ["id", "title", "durability", "samples", "throughput_median_ops_s", "p50_us", "p95_us", "p99_us", "failed_ops"];
+      const lines = [header.join(",")];
+      for (const w of summary.workloads) {
+        if (!visibleIds.has(w.id)) continue;
+        const m = (k) => w.metrics.find((x) => x.key === k)?.median ?? "";
+        lines.push([
+          w.id,
+          w.title,
+          w.durability,
+          w.sample_counts?.total ?? "",
+          m("throughput"),
+          m("latency_p50"),
+          m("latency_p95"),
+          m("latency_p99"),
+          w.failed_ops_total ?? 0,
+        ].map(csvSafe).join(","));
+      }
+      const blob = new Blob([`${lines.join("\n")}\n`], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `rustdb-benchmarks-${state.group}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+  }
 
   readQuery();
   applyGroup();

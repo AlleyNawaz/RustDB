@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="RustDB mark">
-  <rect x="2" y="2" width="28" height="28" rx="5" fill="#181B1E"/>
-  <rect x="6" y="7" width="20" height="4.5" rx="1.5" fill="#A34324"/>
-  <rect x="6" y="13.75" width="20" height="4.5" rx="1.5" fill="#F8F7F4"/>
-  <rect x="6" y="20.5" width="13" height="4.5" rx="1.5" fill="#F8F7F4"/>
-  <rect x="21" y="20.5" width="5" height="4.5" rx="1.5" fill="#E78B62"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="RustDB Data Foundry mark">
+  <rect x="2" y="2" width="28" height="28" rx="6" fill="#090A0C" stroke="#292E36" stroke-width="1.5"/>
+  <path d="M7.5 9.5h17l-2.2 3.6H7.5z" fill="#F4F3EF"/>
+  <path d="M7.5 14.8h12.2l-1.9 3.4H7.5z" fill="#FF7849"/>
+  <rect x="21.4" y="14.8" width="3.1" height="3.4" rx="0.8" fill="#62C7D5"/>
+  <path d="M7.5 20.1h17v3.4h-17z" fill="#A4ADB9"/>
 </svg>

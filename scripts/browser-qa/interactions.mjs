@@ -156,35 +156,46 @@ async function main() {
     const header = await page.eval(`document.querySelector(".site-header").getBoundingClientRect().bottom`);
     check("anchored heading is not under the sticky header", top >= header, `heading ${Math.round(top)} vs header ${Math.round(header)}`);
 
-    // --- Home demo tabs ---
+    // --- Home 3D Data Core, Live WASM SQL Lab, and Environment tabs ---
     await page.viewport(1440, 900);
     await page.goto(`${BASE}/`);
-    check("home demo shows one panel after enhancement", (await page.eval(`[...document.querySelectorAll(".demo-panel")].filter(p => !p.hidden).length`)) === 1);
-    const animated = await until(page, `document.querySelector("[data-query-scene]").dataset.renderer === "webgl"`);
-    check("home shows the WebGL illustration or its static fallback", animated || await page.eval(`getComputedStyle(document.querySelector(".query-scene-static")).visibility === "visible"`));
-    if (process.env.BROWSER_SOFTWARE_WEBGL === "1") check("the CI software renderer runs the Three.js scene", animated);
+    const animated = await until(page, `document.querySelector("[data-core-stage]").dataset.renderer === "webgl"`);
+    check("home shows the 3D Data Core or its static SVG poster", animated || await page.eval(`Boolean(document.querySelector(".core-poster svg"))`));
+    if (process.env.BROWSER_SOFTWARE_WEBGL === "1") check("the CI software renderer runs the Three.js Data Core", animated);
     if (animated) {
-      await page.click("[data-scene-pause]");
-      check("the Three.js animation can be paused", (await page.eval(`document.querySelector("[data-scene-pause]").textContent`)) === "Play motion");
-      await page.click("[data-scene-pause]");
-      check("the Three.js animation can be resumed", (await page.eval(`document.querySelector("[data-scene-pause]").textContent`)) === "Pause motion");
+      await page.click("[data-core-pause]");
+      check("the 3D Data Core motion can be paused", (await page.eval(`document.querySelector("[data-core-pause]").getAttribute("aria-pressed")`)) === "true");
+      await page.click("[data-core-pause]");
+      check("the 3D Data Core motion can be resumed", (await page.eval(`document.querySelector("[data-core-pause]").getAttribute("aria-pressed")`)) === "false");
     }
-    await page.click("#demo-tab-query");
-    await page.key("ArrowRight");
-    check("ArrowRight moves to the Plan tab", (await page.eval(`document.activeElement.id`)) === "demo-tab-plan");
-    check("Plan panel is shown", (await page.eval(`!document.getElementById("demo-panel-plan").hidden`)));
-    check("Plan panel contains real EXPLAIN output", /PrimaryKeyIndexScan/.test(await page.eval(`document.getElementById("demo-panel-plan").textContent`)));
-    check("Plan tab changes the illustration", await page.eval(`document.querySelector("[data-query-scene]").dataset.mode === "plan" && document.querySelector("[data-scene-caption]").textContent.includes("primary-key")`));
-    await page.key("End");
-    check("End moves to the last tab", (await page.eval(`document.activeElement.id`)) === "demo-tab-error");
-    check("Constraint tab changes the illustration", await page.eval(`document.querySelector("[data-query-scene]").dataset.mode === "error"`));
+    await page.click('[data-core-mode="query"]');
+    check("Query mode updates the 3D Data Core and caption", await page.eval(`document.querySelector("[data-core-stage]").dataset.mode === "query" && document.querySelector("[data-core-caption]").textContent.includes("PrimaryKeyIndexScan")`));
+    await page.click('[data-core-mode="storage"]');
+    check("Storage mode updates the 3D Data Core", await page.eval(`document.querySelector("[data-core-stage]").dataset.mode === "storage"`));
+    await page.click('[data-core-mode="integrity"]');
+    check("Integrity mode updates the 3D Data Core", await page.eval(`document.querySelector("[data-core-stage]").dataset.mode === "integrity"`));
 
+    // SQL Lab preset switching & live WebAssembly execution
+    await page.click("#lab-preset-select");
+    await page.key("ArrowDown");
+    check("ArrowDown moves to the EXPLAIN preset", (await page.eval(`document.activeElement.id`)) === "lab-preset-explain");
+    check("EXPLAIN preset shows PrimaryKeyIndexScan output", /PrimaryKeyIndexScan/.test(await page.eval(`document.querySelector("[data-lab-output]").textContent`)));
+    await page.click("[data-lab-run]");
+    check("Run SQL executes live in pure-Rust WebAssembly", await until(page, `document.querySelector("[data-lab-timing]").textContent.includes("browser WASM") && document.querySelector("[data-lab-output]").textContent.includes("PrimaryKeyIndexScan")`));
+    await page.click("#lab-preset-constraint");
+    check("Constraint preset returns real primary_key_violation from WASM", await until(page, `document.querySelector("[data-lab-output]").textContent.includes("primary_key_violation")`));
+
+    // Environment platform switcher tabs
+    await page.click("#env-tab-macos");
+    check("Environment switcher reveals macOS App panel", await page.eval(`!document.getElementById("env-panel-macos").hidden && document.getElementById("env-panel-cli").hidden`));
+
+    // Reduced motion respects preference and skips Three.js bundle
     await page.media({ reducedMotion: "reduce" });
-    check("changing to reduced motion shows the still illustration", await until(page, `getComputedStyle(document.querySelector(".query-scene-static")).visibility === "visible" && getComputedStyle(document.querySelector("[data-scene-pause]")).display === "none"`));
+    check("changing to reduced motion shows static SVG poster and hides pause control", await until(page, `document.querySelector("[data-core-stage]").dataset.renderer === "static" && getComputedStyle(document.querySelector("[data-core-pause]")).display === "none"`));
     await page.viewport(320, 840, { mobile: true });
     await page.goto(`${BASE}/`);
-    check("reduced motion skips loading Three.js", await page.eval(`!performance.getEntriesByType("resource").some((entry) => new URL(entry.name).pathname === "/assets/query-scene.js")`));
-    check("the illustration fits inside the narrow mobile layout", await page.eval(`document.querySelector("[data-query-scene]").getBoundingClientRect().right <= document.documentElement.clientWidth`));
+    check("reduced motion skips loading Three.js Data Core bundle", await page.eval(`!performance.getEntriesByType("resource").some((entry) => new URL(entry.name).pathname === "/assets/data-core-scene.js")`));
+    check("the Data Core stage fits inside the 320px mobile layout", await page.eval(`document.querySelector("[data-core-stage]").getBoundingClientRect().right <= document.documentElement.clientWidth`));
     await page.media({ reducedMotion: "no-preference" });
 
     // --- Roadmap filters, URL query, empty state, reset, disclosure ---
@@ -207,6 +218,8 @@ async function main() {
     check("Reset restores all roadmap items", afterReset === totalRm, `${afterReset}/${totalRm}`);
     await page.click('#item-signed-release details summary');
     check("disclosure expands item scope and evidence", await page.eval(`document.querySelector("#item-signed-release details").open`));
+    await page.click('[data-roadmap-view="list"]');
+    check("roadmap switches between Grid and List view", (await page.eval(`document.querySelector("[data-roadmap-stages]").dataset.view`)) === "list");
 
     // --- Benchmarks metric switch, group filter, disclosure, URL reload ---
     await page.viewport(1440, 900);
@@ -235,7 +248,7 @@ async function main() {
     check("downloads offers a Cargo source build", await page.eval(`document.querySelector("#source-build + p + figure").textContent.includes("cargo build --release --workspace --locked")`));
 
     await page.goto(`${BASE}/changelog/#v0-2-0-dev`);
-    check("historic changelog anchor links to source evidence", await page.eval(`Boolean(document.querySelector(":target")?.parentElement.querySelector("a[href*='/commit/']"))`));
+    check("historic changelog anchor links to source evidence", await page.eval(`Boolean(document.querySelector(":target")?.querySelector("a[href*='/commit/']"))`));
 
     await page.goto(`${BASE}/playground/`);
     check("playground loads the WASM engine", await until(page, `document.querySelector("#mode-indicator").textContent.includes("Browser WASM")`));

@@ -145,6 +145,7 @@ export class Page {
     const res = await this.s.send("Page.navigate", { url });
     if (res.errorText) throw new Error(`Navigation failed: ${res.errorText}`);
     await loaded;
+    await this.eval(`Promise.all([...document.images].filter((img) => getComputedStyle(img).display !== "none").map((img) => img.decode ? img.decode().catch(() => {}) : Promise.resolve()))`).catch(() => {});
     await sleep(settleMs);
   }
 

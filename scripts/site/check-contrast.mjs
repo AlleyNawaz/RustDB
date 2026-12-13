@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Measures WCAG 2 contrast ratios for the colour token pairs the site actually uses,
-// reading the values from site/assets/site.css for both themes. Exits non-zero when a
-// pair falls below its requirement (4.5:1 text, 3:1 large text and UI boundaries).
+// Measures WCAG 2 contrast ratios for every color token pair in site/assets/site.css
+// across both dark (default) and light themes. Exits non-zero if any pair fails
+// its minimum requirement (4.5:1 text, 3:1 large text, boundaries, focus, and chart marks).
 
 import fs from "node:fs";
 import path from "node:path";
@@ -11,16 +11,18 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const css = fs.readFileSync(path.join(ROOT, "site/assets/site.css"), "utf8");
 
 function block(selector) {
-  const start = css.indexOf(`${selector} {`);
-  if (start < 0) throw new Error(`token block ${selector} not found`);
-  const body = css.slice(start, css.indexOf("}", start));
+  const idx = css.indexOf(`${selector} {`);
+  if (idx < 0) throw new Error(`token block "${selector}" not found in site/assets/site.css`);
+  const body = css.slice(idx, css.indexOf("}", idx));
   const tokens = {};
-  for (const m of body.matchAll(/--([a-z0-9-]+):\s*(#[0-9a-f]{6})\s*;/gi)) tokens[m[1]] = m[2];
+  for (const m of body.matchAll(/--([a-z0-9-]+):\s*(#[0-9a-f]{6})\s*;/gi)) {
+    tokens[m[1]] = m[2];
+  }
   return tokens;
 }
 
-const light = block(":root");
-const dark = { ...light, ...block('[data-theme="dark"]') };
+const dark = block(':root,\n[data-theme="dark"]');
+const light = { ...dark, ...block('[data-theme="light"]') };
 
 function lum(hex) {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -32,46 +34,51 @@ function ratio(a, b) {
   return (x + 0.05) / (y + 0.05);
 }
 
-// [foreground, background, minimum, purpose]
 const PAIRS = [
-  ["text", "canvas", 4.5, "body text"],
-  ["text", "surface", 4.5, "text on panels and tables"],
-  ["text", "surface-sunk", 4.5, "text in output blocks and table headers"],
-  ["text-2", "canvas", 4.5, "secondary text and metadata"],
-  ["text-2", "surface", 4.5, "secondary text on panels"],
-  ["text-2", "surface-sunk", 4.5, "secondary text on sunk surfaces"],
-  ["accent", "canvas", 4.5, "links and selected nav"],
+  ["ink", "bg", 4.5, "primary text on page background"],
+  ["ink", "surface", 4.5, "primary text on panels and tables"],
+  ["ink", "surface-2", 4.5, "primary text on secondary surfaces"],
+  ["muted", "bg", 4.5, "secondary copy on page background"],
+  ["muted", "surface", 4.5, "secondary copy on panels"],
+  ["muted", "surface-2", 4.5, "secondary copy on elevated surfaces"],
+  ["subtle", "bg", 4.5, "metadata on page background"],
+  ["subtle", "surface", 4.5, "metadata on panels"],
+  ["subtle", "surface-2", 4.5, "metadata on secondary surfaces"],
+  ["accent", "bg", 4.5, "links and copper accents on page"],
   ["accent", "surface", 4.5, "links on panels"],
-  ["accent-ink", "accent", 4.5, "primary button label"],
-  ["accent-ink", "accent-hover", 4.5, "primary button label on hover"],
-  ["text", "accent-wash", 4.5, "selected search result"],
+  ["accent-ink", "accent", 4.5, "primary CTA button label"],
+  ["accent-ink", "accent-hover", 4.5, "primary CTA button label on hover"],
+  ["ink", "accent-wash", 4.5, "selected item or search match"],
+  ["signal", "bg", 4.5, "cyan telemetry label on page"],
+  ["signal", "surface", 4.5, "cyan telemetry label on panel"],
   ["code-keyword", "surface", 4.5, "SQL keywords"],
   ["code-string", "surface", 4.5, "string literals"],
   ["code-number", "surface", 4.5, "numbers"],
-  ["code-comment", "surface", 4.5, "comments"],
-  ["code-comment", "surface-sunk", 4.5, "comments in output"],
-  ["st-released", "st-released-wash", 4.5, "Released label"],
-  ["st-progress", "st-progress-wash", 4.5, "In progress label"],
-  ["st-next", "st-next-wash", 4.5, "Next label"],
-  ["st-research", "st-research-wash", 4.5, "Research label"],
-  ["st-blocked", "st-blocked-wash", 4.5, "Blocked label"],
-  ["border-strong", "canvas", 3, "secondary button and input boundary"],
-  ["border-strong", "surface", 3, "boundary on panels"],
-  ["focus", "canvas", 3, "focus ring"],
-  ["focus", "surface", 3, "focus ring on panels"],
-  ["chart-primary", "surface", 3, "RustDB chart bars"],
-  ["chart-neutral", "surface", 3, "comparison chart bars"],
-  ["chart-range", "surface", 3, "range whiskers"],
+  ["code-comment", "surface", 4.5, "comments in code"],
+  ["code-comment", "surface-2", 4.5, "comments in output"],
+  ["st-released", "st-released-wash", 4.5, "Released / supported badge"],
+  ["st-progress", "st-progress-wash", 4.5, "In progress badge"],
+  ["st-next", "st-next-wash", 4.5, "Next / preview badge"],
+  ["st-research", "st-research-wash", 4.5, "Research badge"],
+  ["st-blocked", "st-blocked-wash", 4.5, "Blocked / unsupported badge"],
+  ["line-strong", "bg", 3.0, "control and input boundary on page"],
+  ["line-strong", "surface", 3.0, "control boundary on panels"],
+  ["focus", "bg", 3.0, "focus ring on page"],
+  ["focus", "surface", 3.0, "focus ring on panels"],
+  ["chart-primary", "surface", 3.0, "RustDB primary chart bar"],
+  ["chart-secondary", "surface", 3.0, "RustDB secondary chart bar"],
+  ["chart-neutral", "surface", 3.0, "comparison / scan bar"],
+  ["chart-range", "surface", 3.0, "range whisker & median mark"],
 ];
 
 let failed = 0;
 const rows = [];
 for (const [themeName, tokens] of [
-  ["light", light],
   ["dark", dark],
+  ["light", light],
 ]) {
   for (const [fg, bg, min, purpose] of PAIRS) {
-    if (!tokens[fg] || !tokens[bg]) throw new Error(`missing token ${fg} or ${bg} in ${themeName}`);
+    if (!tokens[fg] || !tokens[bg]) throw new Error(`missing token --${fg} or --${bg} in ${themeName}`);
     const r = ratio(tokens[fg], tokens[bg]);
     const ok = r >= min;
     if (!ok) failed++;
