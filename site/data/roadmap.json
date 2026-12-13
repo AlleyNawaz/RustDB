@@ -201,7 +201,7 @@
       "title": "Validated benchmark schema and raw evidence",
       "category": "Benchmarks",
       "status": "in-progress",
-      "stage_note": "On overhaul branch",
+      "stage_note": "Merged on main, unreleased",
       "description": "Versioned result schema with provenance, raw per-operation samples, rotated repetitions, correctness verification, and a validator that rejects incomplete, inconsistent, or synthetic data.",
       "acceptance": [
         "49 validator and summary tests pass",
@@ -232,8 +232,8 @@
       "title": "macOS launcher app and DMG installer",
       "category": "Distribution",
       "status": "in-progress",
-      "stage_note": "On overhaul branch (unsigned preview built)",
-      "description": "Native Swift/AppKit RustDB.app launcher supervising the bundled rustdb-server and opening Studio, with bundled rustdb-cli. CI builds unsigned developer-preview DMGs for Apple Silicon and Intel.",
+      "stage_note": "Unsigned preview built (44/44 checks)",
+      "description": "Native Swift/AppKit RustDB.app launcher with Data Foundry AppIcon supervising the bundled rustdb-server and opening Studio, with bundled rustdb-cli. CI builds unsigned developer-preview DMGs for Apple Silicon and Intel.",
       "acceptance": [
         "Local arm64 install, launch, persistence, quit, port-conflict, and lock-conflict checks pass",
         "GitHub Actions builds and verifies unsigned DMGs on both arm64 and x86_64 runners",
@@ -260,11 +260,11 @@
     },
     {
       "id": "site-overhaul",
-      "title": "Product website, roadmap, and task-based docs",
+      "title": "Data Foundry product site, roadmap, and docs",
       "category": "Website",
       "status": "in-progress",
-      "stage_note": "On overhaul branch",
-      "description": "Shared design system, self-hosted IBM Plex typography, task-based documentation with CLI-verified examples, evidence-linked roadmap, readable benchmark explorer, and manifest-driven downloads page.",
+      "stage_note": "Active on feature branch",
+      "description": "Data Foundry dark/light design system, precision-machined interactive 3D Data Core, live WebAssembly homepage SQL lab, self-hosted IBM Plex typography, 31-page CLI-verified docs, evidence-linked roadmap, benchmark explorer, and manifest-driven downloads.",
       "acceptance": [
         "All routes verified in desktop and mobile browsers across light and dark themes",
         "Documented CLI examples pass automated drift checks",

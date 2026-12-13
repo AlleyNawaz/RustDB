@@ -189,13 +189,15 @@ function renderPanel({ id, kicker, title, operationNote, configSummary, takeaway
 
   <p class="bench-config-strip meta">${escapeHtml(configSummary)}</p>
 
-  <div class="bench-bars" data-bench-bars="${escapeHtml(id)}"${separated ? ' data-separated="true"' : ""}>
-    ${rowsHtml}
-    ${separated ? "" : renderScaleTicks(scaleMax, "ops/s", id)}
-  </div>
+  <div class="bench-panel-body">
+    <div class="bench-bars" data-bench-bars="${escapeHtml(id)}"${separated ? ' data-separated="true"' : ""}>
+      ${rowsHtml}
+      ${separated ? "" : renderScaleTicks(scaleMax, "ops/s", id)}
+    </div>
 
-  <div class="bench-takeaway">
-    <p>${takeaway}</p>
+    <aside class="bench-takeaway" aria-label="Measured interpretation">
+      <p>${takeaway}</p>
+    </aside>
   </div>
 </section>`;
 }
@@ -399,6 +401,7 @@ BENCH_SMOKE=1 ./benchmarks/run.sh`,
           <option value="startup">3. Startup: database reopen</option>
         </select>
       </label>
+      <button type="button" class="btn btn-secondary btn-sm" data-bench-csv>Download cohort CSV</button>
       <p class="meta rm-count" role="status" aria-live="polite" data-bench-status>Showing Throughput (ops/s). Higher is better. All axes start at 0.</p>
     </div>
   </section>

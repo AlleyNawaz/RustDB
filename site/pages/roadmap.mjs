@@ -179,6 +179,10 @@ export function renderRoadmap({ roadmap, site }) {
           ${categories.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("")}
         </select>
       </label>
+      <div class="rm-view-toggle" role="group" aria-label="Roadmap layout view">
+        <button type="button" data-roadmap-view="grid" aria-pressed="true">Grid</button>
+        <button type="button" data-roadmap-view="list" aria-pressed="false">List</button>
+      </div>
       <button type="button" class="btn btn-secondary btn-sm" data-roadmap-reset hidden>Reset filters</button>
       <p class="meta rm-count" role="status" aria-live="polite" data-roadmap-count>Showing ${data.items.length} of ${data.items.length} items</p>
     </div>
@@ -190,7 +194,7 @@ export function renderRoadmap({ roadmap, site }) {
     <p><button type="button" class="btn btn-secondary btn-sm" data-roadmap-reset>Show all items</button></p>
   </div>
 
-  <div class="rm-stages" data-roadmap-stages>
+  <div class="rm-stages" data-roadmap-stages data-view="grid">
     ${stagesHtml}
   </div>
 

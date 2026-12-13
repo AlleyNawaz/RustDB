@@ -65,7 +65,7 @@ rustdb-server serves the Studio UI on 127.0.0.1 against a local .rdb file with H
 - **Completion criteria:** Loopback server API and CSRF tests pass; WebAssembly build compiles with zero Clippy warnings and loads at /playground/; Published in a tagged release
 - **Evidence:** [Commit 9282fe4 (loopback Axum server)](https://github.com/AlleyNawaz/RustDB/commit/9282fe4), [Commit bb79a69 (WebAssembly adapter)](https://github.com/AlleyNawaz/RustDB/commit/bb79a69), [Live Browser Playground](https://rustdb.vercel.app/playground/)
 
-### Validated benchmark schema and raw evidence [`In progress` (On overhaul branch)]
+### Validated benchmark schema and raw evidence [`In progress` (Merged on main, unreleased)]
 
 Versioned result schema with provenance, raw per-operation samples, rotated repetitions, correctness verification, and a validator that rejects incomplete, inconsistent, or synthetic data.
 
@@ -74,18 +74,18 @@ Versioned result schema with provenance, raw per-operation samples, rotated repe
 - **Completion criteria:** 49 validator and summary tests pass; Clean-tree release baseline recorded and validated; Website charts and accessible tables built strictly from validated summaries
 - **Evidence:** [Commit 7db7272 (result schema v1 harness)](https://github.com/AlleyNawaz/RustDB/commit/7db7272), [Commit 3977c4e (benchmark validator and tests)](https://github.com/AlleyNawaz/RustDB/commit/3977c4e), [Commit 707584b (clean-tree baseline run)](https://github.com/AlleyNawaz/RustDB/commit/707584b)
 
-### macOS launcher app and DMG installer [`In progress` (On overhaul branch (unsigned preview built))]
+### macOS launcher app and DMG installer [`In progress` (Unsigned preview built (44/44 checks))]
 
-Native Swift/AppKit RustDB.app launcher supervising the bundled rustdb-server and opening Studio, with bundled rustdb-cli. CI builds unsigned developer-preview DMGs for Apple Silicon and Intel.
+Native Swift/AppKit RustDB.app launcher with Data Foundry AppIcon supervising the bundled rustdb-server and opening Studio, with bundled rustdb-cli. CI builds unsigned developer-preview DMGs for Apple Silicon and Intel.
 
 - **ID:** `macos-app` | **Category:** Distribution | **Last reviewed:** 2026-12-13
 - **Dependencies:** `studio-playground`, `cli-tooling`
 - **Completion criteria:** Local arm64 install, launch, persistence, quit, port-conflict, and lock-conflict checks pass; GitHub Actions builds and verifies unsigned DMGs on both arm64 and x86_64 runners; Merged to main
 - **Evidence:** [Commit 5b0111f (RustDB.app launcher bundle)](https://github.com/AlleyNawaz/RustDB/commit/5b0111f), [Commit a356241 (DMG build, verify, install tests)](https://github.com/AlleyNawaz/RustDB/commit/a356241), [CI run 49107616929 (arm64 and x86_64 success)](https://github.com/AlleyNawaz/RustDB/actions/runs/49107616929)
 
-### Product website, roadmap, and task-based docs [`In progress` (On overhaul branch)]
+### Data Foundry product site, roadmap, and docs [`In progress` (Active on feature branch)]
 
-Shared design system, self-hosted IBM Plex typography, task-based documentation with CLI-verified examples, evidence-linked roadmap, readable benchmark explorer, and manifest-driven downloads page.
+Data Foundry dark/light design system, precision-machined interactive 3D Data Core, live WebAssembly homepage SQL lab, self-hosted IBM Plex typography, 31-page CLI-verified docs, evidence-linked roadmap, benchmark explorer, and manifest-driven downloads.
 
 - **ID:** `site-overhaul` | **Category:** Website | **Last reviewed:** 2026-12-13
 - **Dependencies:** `bench-v1`, `macos-app`

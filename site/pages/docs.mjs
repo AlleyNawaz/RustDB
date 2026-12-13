@@ -91,18 +91,20 @@ export function renderDocPage({ page, body, prev, next, groups, pageMap, site })
 export function renderDocsIndex({ groups, pageMap, site, intro }) {
   const sections = groups
     .map(
-      (g) => `<h2 id="${escapeHtml(g.id)}">${escapeHtml(g.label)}</h2>
+      (g) => `<section class="docs-group-card" aria-labelledby="doc-group-${escapeHtml(g.id)}">
+      <h2 id="doc-group-${escapeHtml(g.id)}">${escapeHtml(g.label)}</h2>
       <ul class="docs-index-list">${g.slugs
         .map((slug) => {
           const p = pageMap.get(slug);
           return `<li><a href="/docs/${slug}/">${escapeHtml(p.title)}</a><span>${escapeHtml(p.description)}</span></li>`;
         })
-        .join("")}</ul>`
+        .join("")}</ul>
+    </section>`
     )
     .join("");
 
   const content = `<div class="container">
-  <div class="docs-shell">
+  <div class="docs-shell is-docs-index">
     ${renderDocsSidebar(groups, pageMap, "")}
     <article class="docs-main">
       ${docsToggle()}
@@ -112,8 +114,19 @@ export function renderDocsIndex({ groups, pageMap, site, intro }) {
         <span>Applies to <strong>engine ${escapeHtml(site.engineVersion)}</strong>${site.engineReleased ? "" : " (unreleased preview)"}</span>
         <span>Revision: <a href="${REPO_URL}/commit/${escapeHtml(site.commit)}"><code>${escapeHtml(site.commitShort)}</code></a></span>
       </div>
+      <button type="button" class="docs-search-trigger" data-search-open aria-haspopup="dialog" aria-controls="search-dialog">
+        <span>Search SQL reference, CLI commands, error codes...</span>
+        <kbd>/</kbd>
+      </button>
+      <div class="docs-quick-queries" aria-label="Popular documentation searches">
+        <button type="button" class="docs-query-chip" data-search-open data-search-query="CREATE TABLE">CREATE TABLE</button>
+        <button type="button" class="docs-query-chip" data-search-open data-search-query="duplicate primary key">duplicate primary key</button>
+        <button type="button" class="docs-query-chip" data-search-open data-search-query="install">install</button>
+        <button type="button" class="docs-query-chip" data-search-open data-search-query="backup">backup</button>
+        <button type="button" class="docs-query-chip" data-search-open data-search-query="macOS">macOS</button>
+      </div>
       ${intro}
-      <div class="prose docs-index">${sections}</div>
+      <div class="docs-group-grid">${sections}</div>
     </article>
   </div>
 </div>`;
