@@ -90,7 +90,7 @@ Data Foundry dark/light design system, precision-machined interactive 3D Data Co
 - **ID:** `site-overhaul` | **Category:** Website | **Last reviewed:** 2026-12-13
 - **Dependencies:** `bench-v1`, `macos-app`
 - **Completion criteria:** All routes verified in desktop and mobile browsers across light and dark themes; Documented CLI examples pass automated drift checks; Merged to main and deployed on Vercel
-- **Evidence:** [Commit 35ebf0d (design system and page shell)](https://github.com/AlleyNawaz/RustDB/commit/35ebf0d), [Commit 037032d (rebuilt home page)](https://github.com/AlleyNawaz/RustDB/commit/037032d)
+- **Evidence:** [Commit 6a22bdb (machined 3D Data Core)](https://github.com/AlleyNawaz/RustDB/commit/6a22bdb), [Commit 5aa1bd5 (Data Foundry homepage and live WASM SQL lab)](https://github.com/AlleyNawaz/RustDB/commit/5aa1bd5), [Commit eaa5f6e (docs, benchmarks, roadmap, downloads, Studio)](https://github.com/AlleyNawaz/RustDB/commit/eaa5f6e)
 
 ### Signed and notarized macOS GitHub release [`Blocked` (Blocked on Apple credentials)]
 

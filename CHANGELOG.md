@@ -2,8 +2,13 @@
 
 RustDB is a developer preview. Dates below identify development milestones. See [GitHub Releases](https://github.com/AlleyNawaz/RustDB/releases) for published releases.
 
-## [unreleased] - 2026-12-13 (Product experience update)
+## [unreleased] - 2026-12-13 (Data Foundry product experience)
 
+- Replace the stacked-box 3D illustration with a machined five-layer Three.js Data Core (`Overview`, `Query`, `Storage`, `Integrity` modes, raycast picking, pause control, theme lighting, and reduced-motion SVG poster). [6a22bdb](https://github.com/AlleyNawaz/RustDB/commit/6a22bdb)
+- Rebuild the Data Foundry dark/light design system (`68/68` WCAG AA contrast checks) and synchronize theme persistence across the site, Studio, and browser playground. [b85f04b](https://github.com/AlleyNawaz/RustDB/commit/b85f04b)
+- Rebuild the homepage with an eight-section architecture, live WebAssembly SQL lab executing against `rustdb-engine`, real 20-byte `RUSTDB01` hex cutaway, and refreshed dark/light Studio captures. [5aa1bd5](https://github.com/AlleyNawaz/RustDB/commit/5aa1bd5)
+- Redesign documentation, benchmarks (with CSV cohort export), roadmap (with Grid/List toggle), Downloads hub, Studio showcase, and changelog timeline. [eaa5f6e](https://github.com/AlleyNawaz/RustDB/commit/eaa5f6e)
+- Add a CoreGraphics Data Foundry `AppIcon.icns` generator for `RustDB.app` and expand macOS DMG verification to 44 checks. [4fad506](https://github.com/AlleyNawaz/RustDB/commit/4fad506)
 - Add a native macOS launcher for Studio and verify Apple Silicon and Intel DMG builds in CI. Public packages require Apple Developer ID signing and notarization. [75666f6](https://github.com/AlleyNawaz/RustDB/commit/75666f6)
 - Record documentation examples by running the real `rustdb-cli`. [254358e](https://github.com/AlleyNawaz/RustDB/commit/254358e)
 - Rebuild the homepage around installing RustDB and running a first query. [037032d](https://github.com/AlleyNawaz/RustDB/commit/037032d)

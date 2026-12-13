@@ -272,12 +272,16 @@
       ],
       "evidence": [
         {
-          "label": "Commit 35ebf0d (design system and page shell)",
-          "url": "https://github.com/AlleyNawaz/RustDB/commit/35ebf0d"
+          "label": "Commit 6a22bdb (machined 3D Data Core)",
+          "url": "https://github.com/AlleyNawaz/RustDB/commit/6a22bdb"
         },
         {
-          "label": "Commit 037032d (rebuilt home page)",
-          "url": "https://github.com/AlleyNawaz/RustDB/commit/037032d"
+          "label": "Commit 5aa1bd5 (Data Foundry homepage and live WASM SQL lab)",
+          "url": "https://github.com/AlleyNawaz/RustDB/commit/5aa1bd5"
+        },
+        {
+          "label": "Commit eaa5f6e (docs, benchmarks, roadmap, downloads, Studio)",
+          "url": "https://github.com/AlleyNawaz/RustDB/commit/eaa5f6e"
         }
       ],
       "dependencies": ["bench-v1", "macos-app"],
