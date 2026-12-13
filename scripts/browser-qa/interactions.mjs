@@ -19,6 +19,14 @@ function check(name, ok, detail = "") {
 const active = (page) =>
   page.eval(`(() => { const a = document.activeElement; return a ? (a.id || a.getAttribute("data-menu-toggle") !== null && "menu-btn" || a.getAttribute("href") || a.tagName) : null })()`);
 
+async function until(page, expression) {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if (await page.eval(expression)) return true;
+    await sleep(100);
+  }
+  return false;
+}
+
 async function main() {
   const { newPage, close } = await launchBrowser({ port: 9334 });
   const page = await newPage();
@@ -82,7 +90,7 @@ async function main() {
     check("Enter opens the top result", (await page.eval(`location.pathname`)) !== "/docs/", await page.eval(`location.pathname`));
 
     // --- Copy button feedback ---
-    await page.goto(`${BASE}/docs/getting-started/first-query/`);
+    await page.goto(`${BASE}/docs/quickstart/`);
     await page.click(".copy-btn");
     await sleep(150);
     const state = await page.eval(`document.querySelector(".copy-btn").dataset.state || ""`);
@@ -91,6 +99,29 @@ async function main() {
       const clip = await page.eval(`navigator.clipboard.readText()`).catch(() => "");
       check("copied text has no prompt or trailing newline", clip.startsWith("mkdir") && !clip.endsWith("\n"), JSON.stringify(clip.slice(0, 20)));
     }
+
+    // --- Redirects, canonical URLs and response headers ---
+    for (const [slug, destination] of [
+      ["first-query", "/docs/quickstart/"],
+      ["restart", "/docs/quickstart/#persistence"],
+      ["server", "/docs/operations/local-server/"],
+    ]) {
+      const responses = await Promise.all(["", "/"].map((slash) => fetch(
+        `${BASE}/docs/getting-started/${slug}${slash}`,
+        { redirect: "manual" },
+      )));
+      check(`${slug} redirects permanently with and without a trailing slash`, responses.every(
+        (res) => res.status === 308 && res.headers.get("location") === destination,
+      ));
+    }
+    await page.goto(`${BASE}/docs/getting-started/first-query/`);
+    check("old first-query URL redirects to /docs/quickstart/", (await page.eval(`location.pathname`)) === "/docs/quickstart/", await page.eval(`location.pathname`));
+    await page.goto(`${BASE}/docs/getting-started/restart/`);
+    check("old restart URL lands on the persistence heading", await page.eval(`document.querySelector(":target")?.id === "persistence"`));
+    const notFound = await fetch(`${BASE}/missing-rustdb-page/`);
+    check("missing routes serve a noindex 404", notFound.status === 404 && (await notFound.text()).includes('<meta name="robots" content="noindex">'));
+    const wasm = await fetch(`${BASE}/playground/wasm/rustdb_wasm_bg.wasm`, { method: "HEAD" });
+    check("server sends the compiled WASM MIME type and CSP", wasm.ok && wasm.headers.get("content-type") === "application/wasm" && /wasm-unsafe-eval/.test(wasm.headers.get("content-security-policy") ?? ""));
 
     // --- Mobile menu ---
     await page.viewport(390, 844, { mobile: true });
@@ -117,9 +148,9 @@ async function main() {
 
     // --- Direct load of a deep anchor keeps heading below the sticky header ---
     await page.viewport(1440, 900);
-    await page.goto(`${BASE}/docs/getting-started/first-query/#inspect-plan`);
+    await page.goto(`${BASE}/docs/quickstart/#step-4-explain`);
     await sleep(400);
-    const top = await page.eval(`document.getElementById("inspect-plan")?.getBoundingClientRect().top ?? -1`);
+    const top = await page.eval(`document.getElementById("step-4-explain")?.getBoundingClientRect().top ?? -1`);
     const header = await page.eval(`document.querySelector(".site-header").getBoundingClientRect().bottom`);
     check("anchored heading is not under the sticky header", top >= header, `heading ${Math.round(top)} vs header ${Math.round(header)}`);
 
@@ -148,8 +179,9 @@ async function main() {
     const sqlNext = await page.eval(`document.querySelectorAll("[data-roadmap-item]:not([hidden])").length`);
     check("URL query restores status + category filters on reload", sqlNext > 0 && sqlNext <= nextVis, `${sqlNext} visible`);
     await page.click('[data-filter-status="released"]');
-    check("Released filter shows honest empty state", !(await page.eval(`document.querySelector("[data-roadmap-empty]").hidden`)));
-    await page.click('[data-roadmap-empty] [data-roadmap-reset]');
+    const visibleReleased = await page.eval(`document.querySelectorAll("[data-roadmap-item][data-status='released'][data-category='SQL']").length`);
+    check("Released filter shows the empty state only when there are no matches", (await page.eval(`document.querySelector("[data-roadmap-empty]").hidden`)) === (visibleReleased > 0));
+    await page.click(visibleReleased ? "[data-roadmap-controls] [data-roadmap-reset]" : "[data-roadmap-empty] [data-roadmap-reset]");
     const afterReset = await page.eval(`document.querySelectorAll("[data-roadmap-item]:not([hidden])").length`);
     check("Reset restores all roadmap items", afterReset === totalRm, `${afterReset}/${totalRm}`);
     await page.click('#item-signed-release details summary');
@@ -172,6 +204,35 @@ async function main() {
     check("URL restores metric=latency_p50", (await page.eval(`document.querySelector('[data-bench-metric="latency_p50"]').getAttribute("aria-pressed")`)) === "true");
     await page.click('[data-bench-row="B04-insert-disk"] details summary');
     check("per-repetition details disclosure opens", await page.eval(`document.querySelector('[data-bench-row="B04-insert-disk"] details').open`));
+
+    await page.goto(`${BASE}/downloads/`);
+    const manifestResponse = await fetch(`${BASE}/release-manifest.json`);
+    const manifest = await manifestResponse.json();
+    const assetLinks = (await page.eval(`[...document.querySelectorAll("main a[href$='.dmg']")].map(a => a.href)`)).sort();
+    const manifestLinks = manifest.releases.flatMap((release) => release.assets.map((asset) => asset.url)).sort();
+    check("downloads links match the published manifest", manifestResponse.ok && JSON.stringify(assetLinks) === JSON.stringify(manifestLinks));
+    check("downloads offers a Cargo source build", await page.eval(`document.querySelector("#source-build + p + figure").textContent.includes("cargo build --release --workspace --locked")`));
+
+    await page.goto(`${BASE}/changelog/#v0-2-0-dev`);
+    check("historic changelog anchor links to source evidence", await page.eval(`Boolean(document.querySelector(":target")?.parentElement.querySelector("a[href*='/commit/']"))`));
+
+    await page.goto(`${BASE}/playground/`);
+    check("playground loads the WASM engine", await until(page, `document.querySelector("#mode-indicator").textContent.includes("Browser WASM")`));
+    check("playground declares its canonical URL", await page.eval(`document.querySelector('link[rel="canonical"]').href === 'https://rustdb.vercel.app/playground/'`));
+    for (const sql of ["CREATE TABLE qa_check (id INTEGER PRIMARY KEY, name TEXT);", "INSERT INTO qa_check VALUES (1, 'persists after reload');"]) {
+      await page.eval(`document.querySelector("#sql-editor").value = ${JSON.stringify(sql)}`);
+      await page.click("#run-query-btn");
+      if (sql.startsWith("CREATE")) {
+        check("playground creates a table", await until(page, `document.querySelector("#table-list").textContent.includes("qa_check")`));
+      } else {
+        check("playground inserts a row", await until(page, `document.querySelector("#result-meta").textContent.includes("1 row(s) affected")`));
+      }
+    }
+    await page.goto(`${BASE}/playground/`);
+    await until(page, `document.querySelector("#table-list").textContent.includes("qa_check")`);
+    await page.eval(`document.querySelector("#sql-editor").value = "SELECT name FROM qa_check WHERE id = 1;"`);
+    await page.click("#run-query-btn");
+    check("playground persists and queries rows across reloads", await until(page, `document.querySelector("#results-grid-wrap").textContent.includes("persists after reload")`));
 
     check("no console errors on visited pages", page.consoleErrors.length === 0, page.consoleErrors.slice(0, 2).join(" | "));
   } finally {

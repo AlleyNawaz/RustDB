@@ -67,21 +67,21 @@ function performanceSection(bench, site) {
   </div>`;
 }
 
-export function renderHome({ site, bench }) {
+export function renderHome({ site, bench, hasSignedRelease }) {
   const content = `
 <section class="hero">
   <div class="container hero-grid">
     <div class="hero-copy">
       <p class="hero-status"><span class="status" data-status="preview">Developer preview</span><span>Engine ${escapeHtml(
         site.engineVersion
-      )}, unreleased. <a href="/changelog/">What changed</a></span></p>
+      )}${site.engineReleased ? "" : ", unreleased"}. <a href="/changelog/">What changed</a></span></p>
       <h1>A single-file SQL database engine, written in Rust and small enough to read.</h1>
       <p class="hero-lead">RustDB keeps your tables in one <code>.rdb</code> file and runs a deliberately small SQL subset: typed tables, primary keys, filtered and sorted queries, and <code>EXPLAIN</code>. Use it from the command line, a local Studio, Rust code, or the browser.</p>
       <div class="btn-row">
-        <a class="btn btn-primary" href="${ROUTES.install}">Install RustDB</a>
+        <a class="btn btn-primary" href="${hasSignedRelease ? "/downloads/" : ROUTES.install}">Install RustDB</a>
         <a class="btn btn-secondary" href="${ROUTES.quickstart}">Run your first query</a>
       </div>
-      <p class="hero-note">No release has been published yet, so installing means building from source with Cargo. An unsigned macOS preview app is described on <a href="/downloads/">Downloads</a>. Prefer not to install anything? <a href="/playground/">Try the browser playground</a>.</p>
+      <p class="hero-note">${hasSignedRelease ? "Install on macOS or build from source with Cargo." : `Build from source with Cargo. See <a href="/downloads/">Downloads</a> for macOS installer status.`} Or <a href="/playground/">try the browser playground</a>.</p>
     </div>
     <div class="hero-demo">
       ${demoPanel()}

@@ -26,9 +26,12 @@ if command -v node >/dev/null 2>&1; then
   node --check site/assets/theme-init.js
   node --check site/assets/playground-mode.js
   node --check site/build.mjs
-  node --check site/pages.mjs
   node --check site/docs-data.mjs
   bash scripts/build-web.sh --prebuilt-ok
+  node --test scripts/bench/*.test.mjs scripts/site/*.test.mjs
+  node scripts/site/sync-roadmap.mjs --check
+  node scripts/site/check-contrast.mjs
+  node scripts/docs/examples.mjs --check
 fi
 
 echo "[6/6] Scanning tracked files for private leaks..."

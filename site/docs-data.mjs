@@ -1,24 +1,27 @@
-// Verified documentation portal pages for RustDB Developer Preview (v0.1.0 / v0.2.0-dev).
-// Every command, flag, SQL form, error code, and limitation reflects audited source code.
+// Task-based, source-verified documentation for RustDB Developer Preview.
+// Executable CLI commands and outputs are pulled directly from site/examples/recorded.json,
+// which scripts/docs/examples.mjs verifies against the built rustdb-cli binary.
+
+import { codeBlock, notice, statusLabel, tableScroll } from "./lib/html.mjs";
+import { REPO_URL } from "./lib/layout.mjs";
+import { commandBlock, outputBlock, recordingNote, step, stepWithOutput } from "./lib/examples.mjs";
 
 export const DOC_GROUPS = [
   {
-    id: "getting-started",
-    label: "Getting Started",
+    id: "start",
+    label: "Start",
     slugs: [
       "getting-started/overview",
       "getting-started/install",
-      "getting-started/first-query",
-      "getting-started/restart",
-      "getting-started/embedded",
-      "getting-started/server",
-      "getting-started/playground",
+      "quickstart",
       "getting-started/studio",
+      "getting-started/playground",
+      "getting-started/embedded",
     ],
   },
   {
     id: "concepts",
-    label: "Core Concepts",
+    label: "Concepts",
     slugs: [
       "concepts/architecture",
       "concepts/storage",
@@ -28,7 +31,7 @@ export const DOC_GROUPS = [
   },
   {
     id: "sql",
-    label: "SQL Reference",
+    label: "SQL",
     slugs: [
       "sql/overview",
       "sql/types",
@@ -42,8 +45,17 @@ export const DOC_GROUPS = [
     ],
   },
   {
+    id: "guides",
+    label: "Guides",
+    slugs: [
+      "guides/backup-restore",
+      "guides/university-demo",
+      "guides/from-mysql",
+    ],
+  },
+  {
     id: "reference",
-    label: "Reference & Compatibility",
+    label: "Reference",
     slugs: [
       "compatibility",
       "reference/cli",
@@ -53,820 +65,1020 @@ export const DOC_GROUPS = [
     ],
   },
   {
-    id: "guides",
-    label: "Guides & Operations",
+    id: "operations",
+    label: "Operations",
     slugs: [
-      "guides/university-demo",
-      "guides/backup-restore",
-      "guides/from-mysql",
+      "operations/troubleshooting",
       "operations/local-server",
       "operations/security",
-      "contributing/development",
     ],
+  },
+  {
+    id: "project",
+    label: "Project",
+    slugs: ["contributing/development"],
   },
 ];
 
 export const DOC_PAGES = [
+  /* ============================== START ============================== */
   {
     slug: "getting-started/overview",
-    section: "Getting Started",
+    section: "Start",
     title: "Overview",
-    description: "Understand what RustDB implements today and pick the right execution mode.",
-    audience: "New developers",
-    status: "Verified (Developer Preview)",
+    description: "What RustDB implements today, how to run it, and where its boundaries are.",
     body: `
-<p>RustDB is a developer-preview relational database engine written from scratch in pure Rust. It implements its own UTF-8 SQL lexer, recursive-descent parser, typed AST, validator, executor, in-memory primary-key hash index, and original binary snapshot storage format (<code>RUSTDB01</code> v1) without wrapping SQLite, MySQL, PostgreSQL, or an embedded key-value crate.</p>
+<p>RustDB is a developer-preview relational database engine written in Rust. Its lexer, recursive-descent parser, validator, executor, in-memory primary-key hash index, and <code>RUSTDB01</code> v1 single-file binary format live in one library crate (<code>crates/engine</code>) with zero external database dependencies.</p>
 
-<div class="callout"><strong>Maturity notice:</strong> RustDB is a <strong>Developer Preview</strong>. It is suitable for learning database internals, local embedded prototyping, and synthetic SQL experiments. It is not certified for production financial or multi-tenant workloads.</div>
+${notice({
+  kind: "info",
+  title: "Maturity status: Developer preview",
+  html: `<p>RustDB is built for learning database internals, local embedded experiments, and testing a strict SQL subset. It is not ready for production workloads or multi-user network access. Review <a href="/docs/compatibility/">Supported SQL &amp; Compatibility</a> before depending on it.</p>`,
+})}
 
-<h2 id="modes">Choose an Execution Mode</h2>
-<div class="table-wrap"><table class="data-table">
-<thead><tr><th>Mode</th><th>Binary / Package</th><th>Storage Backend</th><th>Best For</th></tr></thead>
-<tbody>
-<tr><td><strong>Native CLI &amp; REPL</strong></td><td><code>rustdb-cli</code></td><td>Local <code>.rdb</code> file (<code>NativeFileStore</code>)</td><td>Scripting, inspection, backup/restore, restart verification</td></tr>
-<tr><td><strong>Embedded Rust Library</strong></td><td><code>rustdb-engine</code></td><td><code>NativeFileStore</code> or <code>MemoryStore</code></td><td>Calling SQL directly inside a Rust application or test</td></tr>
-<tr><td><strong>Local Studio Server</strong></td><td><code>rustdb-server</code></td><td>Local <code>.rdb</code> file via <code>127.0.0.1</code> HTTP</td><td>Visual schema explorer, SQL editor, Live Engine Inspector</td></tr>
-<tr><td><strong>Browser Playground</strong></td><td><code>rustdb-wasm</code> (<code>{{WASM_SIZE_KB}}</code>)</td><td>Browser-local IndexedDB (isolated per browser)</td><td>Zero-install evaluation at <a href="/playground/">/playground/</a></td></tr>
-</tbody>
-</table></div>
+<h2 id="modes">Choose how to run RustDB</h2>
+${tableScroll(
+  "RustDB execution modes",
+  `<table class="data">
+    <thead><tr><th scope="col">Mode</th><th scope="col">Artifact</th><th scope="col">Storage</th><th scope="col">Use it for</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Native CLI &amp; REPL</th><td><code>rustdb-cli</code></td><td>Local <code>.rdb</code> file</td><td>Scripting, inspection, backup/restore, quickstart</td></tr>
+      <tr><th scope="row">Local Studio</th><td><code>rustdb-server</code> / <code>RustDB.app</code></td><td>Local <code>.rdb</code> file on <code>127.0.0.1</code></td><td>Visual schema browser, SQL editor, Live Engine Inspector</td></tr>
+      <tr><th scope="row">Embedded Rust API</th><td><code>rustdb-engine</code> crate</td><td><code>NativeFileStore</code> or <code>MemoryStore</code></td><td>Calling SQL directly inside Rust code or unit tests</td></tr>
+      <tr><th scope="row">Browser Playground</th><td><code>rustdb-wasm</code> (<code>{{WASM_SIZE_KB}}</code>)</td><td>Browser-local IndexedDB</td><td>Zero-install evaluation at <a href="/playground/">/playground/</a></td></tr>
+    </tbody>
+  </table>`
+)}
 
-<h2 id="what-is-verified">What Is Verified Today</h2>
+<h2 id="scope">Verified capabilities vs. current gaps</h2>
 <ul>
-  <li><strong>SQL Subset:</strong> <code>CREATE TABLE</code>, <code>INSERT INTO</code>, <code>SELECT</code>, <code>UPDATE ... WHERE</code>, <code>DELETE ... WHERE</code>, compound <code>WHERE</code> (<code>AND</code>, <code>OR</code>, <code>NOT</code>, parentheses, <code>IS [NOT] NULL</code>), <code>ORDER BY</code>, <code>LIMIT</code>/<code>OFFSET</code>, and real <code>EXPLAIN</code> plans.</li>
-  <li><strong>Data Types &amp; Constraints:</strong> <code>INTEGER</code> (64-bit signed <code>i64</code>), <code>TEXT</code> (UTF-8), <code>BOOLEAN</code>, <code>NULL</code> (SQL three-valued logic), <code>PRIMARY KEY</code>, and <code>NOT NULL</code>.</li>
-  <li><strong>Indexing:</strong> In-memory primary-key hash lookup index (O(1) point reads, rebuilt on reopen).</li>
-  <li><strong>Persistence:</strong> Atomic whole-snapshot <code>RUSTDB01</code> v1 binary files with OS advisory locking (<code>.lock</code>) and verified backup/restore.</li>
+  <li><strong>Supported today:</strong> <code>CREATE TABLE</code>, single-row <code>INSERT</code>, single-table <code>SELECT</code> with compound <code>WHERE</code> (<code>AND</code>, <code>OR</code>, <code>NOT</code>, parentheses, <code>IS [NOT] NULL</code>), <code>ORDER BY</code> (<code>NULLS LAST</code>), <code>LIMIT</code>/<code>OFFSET</code>, <code>UPDATE ... WHERE</code>, <code>DELETE ... WHERE</code>, and <code>EXPLAIN</code>.</li>
+  <li><strong>Data types &amp; constraints:</strong> <code>INTEGER</code> (64-bit signed <code>i64</code>), <code>TEXT</code> (UTF-8), <code>BOOLEAN</code>, <code>NULL</code>, single-column <code>PRIMARY KEY</code>, and <code>NOT NULL</code>.</li>
+  <li><strong>Not yet implemented:</strong> <code>JOIN</code>, <code>GROUP BY</code>, aggregates (<code>COUNT</code>, <code>SUM</code>, etc.), <code>LIKE</code>, <code>ALTER</code>, <code>DROP</code>, engine-level <code>FOREIGN KEY</code>/<code>UNIQUE</code>, multi-statement transactions, write-ahead logging (WAL), and authenticated remote networking.</li>
 </ul>
 
-<h2 id="explicit-non-goals">Current Limitations</h2>
-<p>RustDB does not yet implement multi-table SQL <code>JOIN</code>, <code>GROUP BY</code>, aggregates, engine-level <code>FOREIGN KEY</code> or <code>UNIQUE</code> constraints, multi-statement <code>BEGIN</code>/<code>COMMIT</code> transactions, write-ahead logging (WAL), or authenticated remote networking. See the <a href="/docs/compatibility/">Compatibility Matrix</a> for full details.</p>
+<h2 id="next">Next</h2>
+<p>Continue to <a href="/docs/getting-started/install/">Installation</a> to build or package RustDB, or jump directly to the <a href="/playground/">Browser Playground</a>.</p>
 `,
   },
+
   {
     slug: "getting-started/install",
-    section: "Getting Started",
+    section: "Start",
     title: "Installation",
-    description: "Build RustDB from source using Cargo on macOS, Linux, or Windows.",
-    audience: "New developers",
-    status: "Verified (macOS arm64 & Ubuntu Linux CI)",
+    description: "Install RustDB on macOS, Linux, or Windows, check CPU architecture, and verify the CLI.",
     body: `
-<p>RustDB is currently distributed via verified source builds using Cargo. No crates.io package, Homebrew tap, apt repository, or Docker image is published yet.</p>
+<p><strong>Task:</strong> Install the RustDB CLI and local Studio server, verify your CPU architecture, and confirm <code>rustdb-cli doctor</code> succeeds.</p>
 
-<h2 id="prerequisites">Prerequisites</h2>
+<h2 id="macos-dmg">macOS DMG installer status</h2>
+${notice({
+  kind: "warning",
+  title: "Check installer availability",
+  html: `<p><a href="/downloads/">Downloads</a> lists published macOS installers and their signing, notarization, and checksum information. The packaging workflow also verifies unsigned developer-preview DMGs in CI.</p>`,
+})}
+
+<p>The DMG installs <code>RustDB.app</code> by dragging it into Applications. The app bundles <code>rustdb-server</code> and <code>rustdb-cli</code>.</p>
 <ul>
-  <li><strong>Rust toolchain (stable):</strong> <code>rustc</code> and <code>cargo</code> supporting Rust edition <code>2024</code> (verified with <code>rustc 1.100.1</code> on macOS arm64 and <code>ubuntu-latest</code> in GitHub Actions).</li>
-  <li><strong>Git:</strong> Required to clone the repository.</li>
-  <li><strong>Optional:</strong> <code>rustup target add wasm32-unknown-unknown</code> and <code>wasm-pack</code> only if rebuilding the browser WebAssembly bundle.</li>
+  <li><strong>Architectures:</strong> Separate DMGs for Apple Silicon (<code>arm64</code>) and Intel (<code>x86_64</code>). Never guess architecture from a browser user agent. Check your Mac via <strong>Apple menu &gt; About This Mac</strong> (Chip: Apple M-series = <code>arm64</code>; Processor: Intel = <code>x86_64</code>), or run <code>uname -m</code> in Terminal (<code>arm64</code> vs <code>x86_64</code>).</li>
+  <li><strong>Minimum OS build target:</strong> macOS 12.0 (locally launch-tested on macOS 27.2.1 arm64; Intel builds are compiled on GitHub's <code>macos-15-intel</code> runner).</li>
+  <li><strong>Install &amp; data locations:</strong> App installs to <code>/Applications/RustDB.app</code>. First launch creates an empty database at <code>~/Library/Application Support/RustDB/studio.rdb</code> and logs under <code>~/Library/Logs/RustDB/</code>. Linking <code>rustdb-cli</code> into <code>~/.local/bin</code> is an explicit opt-in action inside the app and never edits shell config files automatically.</li>
 </ul>
 
-<h2 id="source-build">Clone and Build Release Binaries</h2>
-<p><strong>macOS and Linux (bash / zsh):</strong></p>
-<div class="code-block"><div class="code-block-head"><span>bash</span><button class="copy-btn" data-copy-code>Copy</button></div><pre>git clone https://github.com/AlleyNawaz/RustDB.git
+<h2 id="source-build">Install from source with Cargo (working path today)</h2>
+<p><strong>Prerequisites:</strong> Git and a stable Rust toolchain supporting Rust edition 2024 (<code>rustc</code> 1.85 or newer; verified with <code>rustc 1.100.1</code> on macOS arm64 and Ubuntu x86_64). No <code>curl | sh</code> installer is used, and RustDB is not yet published to <code>crates.io</code>, Homebrew, apt, or Docker Hub.</p>
+
+${codeBlock({
+  lang: "bash",
+  label: "macOS / Linux (bash or zsh)",
+  code: `git clone ${REPO_URL}.git
+cd RustDB
+cargo build --release --workspace --locked`,
+})}
+
+<p>To use <code>rustdb-cli</code> without typing <code>./target/release/</code> during this terminal session (leaves your shell profile untouched):</p>
+
+${codeBlock({
+  lang: "bash",
+  label: "Add to PATH for this session only",
+  code: `export PATH="$PWD/target/release:$PATH"`,
+})}
+
+<p><strong>Windows (PowerShell):</strong> Standard Cargo build conventions apply (not directly executed on a Windows host in this project yet):</p>
+
+${codeBlock({
+  lang: "powershell",
+  label: "Windows PowerShell (illustrative; not tested on Windows)",
+  code: `git clone ${REPO_URL}.git
 cd RustDB
 cargo build --release --workspace --locked
-./target/release/rustdb-cli --version
-./target/release/rustdb-cli doctor</pre></div>
+.\\target\\release\\rustdb-cli.exe --version`,
+})}
 
-<p><strong>Windows (PowerShell, standard Cargo conventions; not directly executed on a Windows host):</strong></p>
-<div class="code-block"><div class="code-block-head"><span>powershell</span><button class="copy-btn" data-copy-code>Copy</button></div><pre>git clone https://github.com/AlleyNawaz/RustDB.git
-cd RustDB
-cargo build --release --workspace --locked
-.\\target\\release\\rustdb-cli.exe --version</pre></div>
+<h2 id="verify">Verify the installation</h2>
+<p>Run <code>--version</code> and the read-only <code>doctor</code> check. <code>doctor</code> never creates or modifies database files.</p>
 
-<h2 id="expected-output">Expected Output</h2>
-<div class="code-block"><div class="code-block-head"><span>output</span></div><pre>rustdb-cli 0.1.0 (format RUSTDB01 v1, macos/aarch64)
-RustDB Doctor (read-only diagnostic)
-  CLI version:     0.1.0
-  Platform:        macos/aarch64
-  Storage format:  RUSTDB01 v1
-  Database check:  skipped (pass a .rdb path to validate a file)
-Status: OK</pre></div>
+${stepWithOutput("install", "version")}
+${stepWithOutput("install", "doctor")}
+${recordingNote()}
 
-<h2 id="troubleshooting">Common Build Error</h2>
-<p>If Cargo fails with an edition <code>2024</code> error, update your stable toolchain via <code>rustup update stable</code> and confirm <code>rustc --version</code> reports Rust 1.85 or newer.</p>
+<h2 id="local-dmg">Build an unsigned macOS preview DMG locally (contributors)</h2>
+<p>On an Apple Silicon Mac with Xcode Command Line Tools installed, you can assemble and verify an ad-hoc signed developer-preview DMG locally. It is labelled <strong>unsigned developer preview</strong> and is not Developer ID signed or notarized.</p>
+${codeBlock({
+  lang: "bash",
+  label: "macOS contributor preview build",
+  code: `scripts/macos/build-app.sh arm64
+scripts/macos/sign.sh arm64
+scripts/macos/build-dmg.sh arm64
+scripts/macos/verify.sh arm64`,
+})}
+
+<h2 id="failures">Common installation failures</h2>
+<ul>
+  <li><strong>Edition 2024 compiler error:</strong> Run <code>rustup update stable</code> and confirm <code>rustc --version</code> is 1.85 or newer.</li>
+  <li><strong><code>rustdb-cli: command not found</code>:</strong> Run <code>export PATH="$PWD/target/release:$PATH"</code> or invoke <code>./target/release/rustdb-cli</code> directly.</li>
+  <li><strong>More errors:</strong> See <a href="/docs/operations/troubleshooting/">Troubleshooting</a>.</li>
+</ul>
+
+<h2 id="next">Next</h2>
+<p>Run your first database session in <a href="/docs/quickstart/">Quickstart</a>.</p>
 `,
   },
+
   {
-    slug: "getting-started/first-query",
-    section: "Getting Started",
-    title: "First Query",
-    description: "Create a disposable .rdb file, define a table, insert rows, and inspect EXPLAIN output.",
-    audience: "New developers",
-    status: "Verified",
+    slug: "quickstart",
+    section: "Start",
+    title: "Quickstart: First Query & Persistence",
+    description: "Create a scratch .rdb file, define a table, write and query rows, inspect EXPLAIN, and verify persistence across restarts.",
     body: `
-<p>This guide uses a disposable temporary file under <code>./runtime/</code> so you can experiment without touching any existing database.</p>
+<p><strong>Task:</strong> Create a disposable database file in a scratch folder, run your first SQL statements, inspect the query plan, confirm data persists after closing, and know where your files live.</p>
+<p><strong>Prerequisites:</strong> <code>rustdb-cli</code> available on <code>PATH</code> from <a href="/docs/getting-started/install/">Installation</a> (or prefix each command with <code>./target/release/</code>).</p>
+<p><strong>Expected result:</strong> A 179-byte <code>notes.rdb</code> file with 1 table and 3 rows that survives reopening in a fresh process, verified by <code>rustdb-cli doctor</code>.</p>
 
-<h2 id="create-and-query">Create, Insert, and Query</h2>
-<div class="code-block"><div class="code-block-head"><span>bash</span><button class="copy-btn" data-copy-code>Copy</button></div><pre>mkdir -p ./runtime
-./target/release/rustdb-cli create ./runtime/quickstart.rdb
-./target/release/rustdb-cli exec ./runtime/quickstart.rdb "CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done BOOLEAN);"
-./target/release/rustdb-cli exec ./runtime/quickstart.rdb "INSERT INTO notes VALUES (1, 'Read storage format', FALSE);"
-./target/release/rustdb-cli exec ./runtime/quickstart.rdb "INSERT INTO notes VALUES (2, 'Test EXPLAIN plan', TRUE);"
-./target/release/rustdb-cli exec ./runtime/quickstart.rdb "SELECT id, title FROM notes WHERE done = FALSE ORDER BY id ASC;"</pre></div>
+<h2 id="step-1-scratch">1. Create a scratch directory and database file</h2>
+<p>Always experiment in a disposable folder so you never overwrite an existing database.</p>
+${codeBlock({
+  lang: "bash",
+  label: "Terminal",
+  code: `mkdir -p /tmp/rustdb-quickstart
+cd /tmp/rustdb-quickstart`,
+})}
+${stepWithOutput("first-session", "create")}
 
-<h2 id="inspect-plan">Inspect the Real Execution Plan</h2>
-<div class="code-block"><div class="code-block-head"><span>bash</span><button class="copy-btn" data-copy-code>Copy</button></div><pre>./target/release/rustdb-cli exec ./runtime/quickstart.rdb "EXPLAIN SELECT id, title FROM notes WHERE id = 1;"</pre></div>
-<div class="code-block"><div class="code-block-head"><span>output</span></div><pre>+------+---------------------+------------------------------------------------------------+
-| step | operator            | details                                                    |
-+------+---------------------+------------------------------------------------------------+
-| 1    | PrimaryKeyIndexScan | table='notes', index='in-memory PK hash (id)', key=1       |
-| 2    | Project             | columns=[id, title]                                        |
-+------+---------------------+------------------------------------------------------------+
-(2 row(s))</pre></div>
+<h2 id="step-2-schema-and-rows">2. Create a table and insert rows</h2>
+<p>Define <code>notes</code> with an <code>INTEGER PRIMARY KEY</code>, a required <code>TEXT</code> column, and a nullable <code>BOOLEAN</code> column, then insert three rows (omitting <code>done</code> on row 3 stores <code>NULL</code>).</p>
+${commandBlock([
+  step("first-session", "create-table"),
+  step("first-session", "insert-1"),
+  step("first-session", "insert-2"),
+  step("first-session", "insert-3"),
+])}
+${outputBlock(step("first-session", "create-table"), { label: "Output (first command)" })}
 
-<h2 id="error-path">Constraint Error Example</h2>
-<p>Attempting to insert a duplicate primary key exits with status code <code>3</code> and leaves the database file untouched:</p>
-<div class="code-block"><div class="code-block-head"><span>bash</span><button class="copy-btn" data-copy-code>Copy</button></div><pre>./target/release/rustdb-cli exec ./runtime/quickstart.rdb "INSERT INTO notes VALUES (1, 'Duplicate', FALSE);"
-# Error: [primary_key_violation] Duplicate PRIMARY KEY value '1' for column 'notes.id'</pre></div>
+<h2 id="step-3-query">3. Query and filter rows</h2>
+<p>Run <code>SELECT</code> with <code>ORDER BY</code>, then update a row and query using both boolean equality and <code>IS NULL</code>.</p>
+${stepWithOutput("first-session", "select-all")}
+${stepWithOutput("first-session", "update")}
+${stepWithOutput("first-session", "select-done")}
+${stepWithOutput("first-session", "select-null")}
+
+<h2 id="step-4-explain">4. Inspect the execution plan</h2>
+<p><code>EXPLAIN</code> shows the actual operator pipeline without touching disk. Equality lookups on the primary key use the in-memory hash index (<code>PrimaryKeyIndexScan</code>).</p>
+${stepWithOutput("first-session", "explain")}
+
+<h2 id="persistence">5. Verify close and reopen persistence</h2>
+<p>Every <code>rustdb-cli exec</code> invocation is a separate OS process that opens <code>notes.rdb</code>, applies the write via a synced temp file and atomic rename, and exits. Reopen the file in the interactive REPL (<code>rustdb-cli open</code>) and run <code>doctor</code> to confirm the saved bytes decode cleanly:</p>
+${stepWithOutput("first-session", "reopen")}
+${stepWithOutput("first-session", "doctor")}
+${notice({
+  kind: "info",
+  title: "Clean restart vs. power-loss durability",
+  html: `<p>This confirms clean process-restart persistence and atomic file replacement. RustDB does not yet ship a write-ahead log (WAL) or physical power-cut certification. Read <a href="/docs/concepts/durability/">Durability &amp; Failure Boundaries</a>.</p>`,
+})}
+
+<h2 id="step-6-errors">6. See how errors behave</h2>
+<p>Constraint violations and unsupported SQL exit with code <code>3</code> and leave <code>notes.rdb</code> untouched:</p>
+${stepWithOutput("first-session", "duplicate")}
+${stepWithOutput("first-session", "unsupported")}
+
+<h2 id="step-7-exit-and-cleanup">7. Safe exit, file location, and cleanup</h2>
+<ul>
+  <li>In the interactive REPL (<code>rustdb-cli open notes.rdb</code>), type <code>.exit</code> or press <code>Ctrl-D</code> to close cleanly.</li>
+  <li>Your data lives in the exact file path you passed (<code>/tmp/rustdb-quickstart/notes.rdb</code>) alongside an empty advisory lock file (<code>notes.rdb.lock</code>).</li>
+  <li>To clean up the scratch database when finished, delete the folder: <code>rm -rf /tmp/rustdb-quickstart</code>.</li>
+</ul>
+
+${recordingNote()}
+
+<h2 id="next">Next</h2>
+<ul>
+  <li>Browse <a href="/docs/compatibility/">Supported SQL &amp; Compatibility</a> to see every accepted and rejected clause.</li>
+  <li>Learn <a href="/docs/guides/backup-restore/">Backup &amp; Restore</a> before storing data you care about.</li>
+  <li>Open <a href="/docs/getting-started/studio/">RustDB Studio</a> to inspect schemas and binary bytes visually.</li>
+</ul>
 `,
   },
+
   {
-    slug: "getting-started/restart",
-    section: "Getting Started",
-    title: "Close & Reopen Persistence",
-    description: "Verify that catalog schemas and rows survive full OS process restarts.",
-    audience: "New developers",
-    status: "Verified",
+    slug: "getting-started/studio",
+    section: "Start",
+    title: "RustDB Studio",
+    description: "Run the three-pane workbench UI locally against a .rdb file or via the macOS launcher app.",
     body: `
-<p>Every mutating CLI command opens the <code>.rdb</code> file, commits via a sibling temp file, flushes with <code>sync_all()</code>, atomically renames over the target, and exits. Running a completely separate OS process verifies persistence cleanly.</p>
+<p>RustDB Studio is the three-pane web workbench shared by the local loopback server (<code>rustdb-server</code>), the macOS launcher app (<code>RustDB.app</code>), and the <a href="/playground/">Browser Playground</a>.</p>
 
-<h2 id="verify-restart">Restart Verification Commands</h2>
-<div class="code-block"><div class="code-block-head"><span>bash</span><button class="copy-btn" data-copy-code>Copy</button></div><pre>./target/release/rustdb-cli exec ./runtime/quickstart.rdb "UPDATE notes SET done = TRUE WHERE id = 1;"
-./target/release/rustdb-cli doctor ./runtime/quickstart.rdb
-./target/release/rustdb-cli inspect ./runtime/quickstart.rdb
-./target/release/rustdb-cli exec ./runtime/quickstart.rdb "SELECT id, title, done FROM notes ORDER BY id ASC;"</pre></div>
+<h2 id="launch">Launch Studio locally</h2>
+<p>Start <code>rustdb-server</code> against a local file (<code>--seed-if-missing</code> creates and populates the synthetic 4-table university demo only when the file does not exist yet):</p>
+${codeBlock({
+  lang: "bash",
+  label: "Terminal",
+  code: `./target/release/rustdb-server --db ./runtime/studio.rdb --port 3030 --web-dir ./web --seed-if-missing
+# Open http://127.0.0.1:3030 in your browser. Press Ctrl-C to stop cleanly.`,
+})}
 
-<h2 id="durability-boundary">Important Distinction</h2>
-<div class="callout"><strong>Clean restart vs. power-loss durability:</strong> This test confirms clean OS process-restart persistence and atomic file replacement. RustDB does not yet include a write-ahead log (WAL) or physical power-cut certification. See <a href="/docs/concepts/durability/">Durability Model</a>.</div>
+<h2 id="panes">What each pane shows</h2>
+<ul>
+  <li><strong>Catalog &amp; Schema (left):</strong> Tables with row counts, column types, and <code>PK</code> / <code>NN</code> constraint badges.</li>
+  <li><strong>SQL Editor &amp; Results (center):</strong> Execute with <code>Ctrl/Cmd+Enter</code>, view byte-offset errors, lossless 64-bit integer rendering, and XSS-safe <code>textContent</code> cells. <code>DELETE</code> opens a native <code>&lt;dialog&gt;</code> confirmation prompt.</li>
+  <li><strong>Live Engine Inspector (right):</strong> Real token counts, rows scanned, disk-write indicator, execution steps, parsed AST JSON, and live <code>RUSTDB01</code> header + prefix hex bytes directly from Rust.</li>
+</ul>
+
+<figure class="doc-figure">
+  <img src="/assets/screenshots/workbench_sql_light.png" alt="RustDB Studio light theme showing table explorer, SQL query editor, query results, and Live Engine Inspector" width="1024" height="640">
+  <figcaption>RustDB Studio running locally on 127.0.0.1:3030 against a native .rdb file.</figcaption>
+</figure>
+
+<h2 id="next">Next</h2>
+<p>Read <a href="/docs/operations/local-server/">Running Local Server &amp; File Locations</a> for flags, lock boundaries, and macOS app data paths.</p>
 `,
   },
-  {
-    slug: "getting-started/embedded",
-    section: "Getting Started",
-    title: "Embedded Rust API",
-    description: "Embed rustdb-engine directly inside a Rust program with NativeFileStore or MemoryStore.",
-    audience: "Rust developers",
-    status: "Verified",
-    body: `
-<p>The core library crate <code>crates/engine</code> (<code>rustdb_engine</code>) has zero GUI, HTTP, or external database dependencies. You can embed it directly via a path dependency in Cargo.</p>
 
-<h2 id="cargo-dep">Cargo Path Dependency</h2>
-<div class="code-block"><div class="code-block-head"><span>toml</span><button class="copy-btn" data-copy-code>Copy</button></div><pre>[dependencies]
-rustdb-engine = { path = "../RustDB/crates/engine" }</pre></div>
-
-<h2 id="minimal-example">Minimal Verified Example</h2>
-<div class="code-block"><div class="code-block-head"><span>rust</span><button class="copy-btn" data-copy-code>Copy</button></div><pre>use rustdb_engine::{Engine, NativeFileStore, QueryResult};
-
-fn main() -&gt; Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
-    let store = NativeFileStore::create("./runtime/embedded_demo.rdb")?;
-    let mut engine = Engine::open(store)?;
-
-    engine.execute("CREATE TABLE kv_items (id INTEGER PRIMARY KEY, label TEXT NOT NULL);")?;
-    engine.execute("INSERT INTO kv_items VALUES (1, 'embedded-row');")?;
-
-    if let QueryResult::Select { rows, rows_scanned, .. } =
-        engine.execute("SELECT id, label FROM kv_items WHERE id = 1;")?
-    {
-        println!("Found {} row(s) after scanning {} row(s)", rows.len(), rows_scanned);
-    }
-    Ok(())
-}</pre></div>
-
-<h2 id="rustdoc">Generate Local Rustdoc</h2>
-<div class="code-block"><div class="code-block-head"><span>bash</span><button class="copy-btn" data-copy-code>Copy</button></div><pre>cargo doc --workspace --no-deps --open</pre></div>
-<p><strong>Limitation:</strong> API signatures are at Developer Preview (<code>0.1.0</code>) and may change before <code>1.0.0</code>. Use <code>MemoryStore::new_empty()</code> for isolated in-memory unit tests.</p>
-`,
-  },
-  {
-    slug: "getting-started/server",
-    section: "Getting Started",
-    title: "Local Server",
-    description: "Start the loopback 127.0.0.1 Axum server backed by a real .rdb file.",
-    audience: "Backend developers",
-    status: "Verified (Loopback Only)",
-    body: `
-<p><code>rustdb-server</code> binds strictly to <code>127.0.0.1</code> and exposes the Studio workbench UI and local JSON API backed by <code>NativeFileStore</code>.</p>
-
-<h2 id="start-server">Start on Loopback</h2>
-<div class="code-block"><div class="code-block-head"><span>bash</span><button class="copy-btn" data-copy-code>Copy</button></div><pre>mkdir -p ./runtime
-./target/release/rustdb-server --db ./runtime/university.rdb --port 3030 --seed-if-missing</pre></div>
-<p>Open <code>http://127.0.0.1:3030</code> in your browser. Press <code>Ctrl-C</code> to shut down cleanly.</p>
-
-<h2 id="security-warning">Do Not Expose Publicly</h2>
-<div class="callout"><strong>Loopback only:</strong> <code>rustdb-server</code> validates loopback <code>Host</code>/<code>Origin</code> headers and requires a per-session <code>X-RustDB-Token</code> anti-CSRF header on writes, but it does NOT implement user authentication, TLS, or real RBAC. Never bind or reverse-proxy it onto the public internet without adding authentication. See <a href="/docs/operations/security/">Security &amp; Threat Model</a>.</div>
-`,
-  },
   {
     slug: "getting-started/playground",
-    section: "Getting Started",
+    section: "Start",
     title: "Browser Playground",
-    description: "Run the exact same Rust engine in your browser via WebAssembly and IndexedDB.",
-    audience: "All developers",
-    status: "Verified (Live at /playground/)",
+    description: "Evaluate the compiled pure-Rust WebAssembly engine directly in your browser tab.",
     body: `
-<p>The <a href="/playground/">RustDB Browser Playground</a> runs the exact same <code>rustdb-engine</code> Rust crate compiled to <code>wasm32-unknown-unknown</code> (<code>{{WASM_SIZE_KB}}</code>). Zero SQL parsing or execution is rewritten in JavaScript.</p>
+<p>The <a href="/playground/">Browser Playground</a> compiles <code>crates/engine</code> directly to <code>wasm32-unknown-unknown</code> (<code>{{WASM_SIZE_KB}}</code>). No JavaScript SQL emulator is involved; parsing, validation, planning, and binary encoding run in the same Rust code as the native CLI.</p>
 
-<h2 id="how-it-works">How Browser Mode Differs from Native Mode</h2>
+<h2 id="differences">How browser mode differs from native mode</h2>
 <ul>
-  <li><strong>Engine parity:</strong> Same lexer, parser, validator, PK hash index, compound <code>WHERE</code>, <code>ORDER BY</code>, <code>LIMIT</code>, <code>EXPLAIN</code>, and <code>RUSTDB01</code> binary codec.</li>
-  <li><strong>Storage:</strong> Snapshots are saved locally in your browser's IndexedDB with Web Locks and CAS revision conflict detection. Clearing browser site data removes saved rows.</li>
-  <li><strong>Portability:</strong> Click <strong>Backup .rdb</strong> to download a genuine <code>RUSTDB01</code> v1 file that opens directly in native <code>rustdb-cli</code>, or use <strong>Import .rdb</strong> to load a native file into the browser sandbox.</li>
+  <li><strong>Same engine:</strong> Same SQL subset, <code>PrimaryKeyIndexScan</code>, <code>ORDER BY</code>, <code>LIMIT</code>, <code>EXPLAIN</code>, and <code>RUSTDB01</code> v1 bytes.</li>
+  <li><strong>Local browser storage only:</strong> Data stays in your browser's IndexedDB (never sent to a server). Clearing browser site data deletes it.</li>
+  <li><strong>Portable files:</strong> Use <strong>Backup .rdb</strong> to download a native-compatible <code>.rdb</code> file and open it with <code>rustdb-cli</code>, or <strong>Import .rdb</strong> to inspect a native file in your browser.</li>
 </ul>
 
 <p><a class="btn btn-primary" href="/playground/">Open Browser Playground</a></p>
 `,
   },
+
   {
-    slug: "getting-started/studio",
-    section: "Getting Started",
-    title: "RustDB Studio",
-    description: "Explore schemas, run SQL, inspect live AST and RUSTDB01 hex dumps, and confirm destructive queries.",
-    audience: "All developers",
-    status: "Verified",
+    slug: "getting-started/embedded",
+    section: "Start",
+    title: "Embedded Rust API",
+    description: "Call rustdb-engine directly inside a Rust program with NativeFileStore or MemoryStore.",
     body: `
-<p>RustDB Studio is the three-pane workbench UI shared by both local native mode (<code>rustdb-server</code>) and the browser sandbox (<a href="/playground/">/playground/</a>).</p>
+<p><code>crates/engine</code> (<code>rustdb_engine</code>) has zero HTTP, GUI, or external database dependencies. Because RustDB is not yet published to <code>crates.io</code>, add it as a local path or Git dependency.</p>
 
-<h2 id="panes">Three-Pane Layout</h2>
-<ul>
-  <li><strong>Left Pane (Catalog &amp; Schema):</strong> Live table list with row counts, column data types, and <code>PK</code> / <code>NN</code> constraint badges.</li>
-  <li><strong>Center Pane (SQL Editor &amp; Typed Results):</strong> Keyboard shortcut <code>Ctrl/Cmd+Enter</code>, structured error banners with byte offsets, lossless 64-bit integer display, and XSS-safe <code>textContent</code> rendering. Destructive <code>DELETE</code> statements open a native <code>&lt;dialog&gt;</code> confirmation prompt.</li>
-  <li><strong>Right Pane (Live Engine Inspector):</strong> Shows real token counts, scanned rows, disk-write indicator, execution steps, parsed AST JSON, and live <code>RUSTDB01</code> header + prefix hex bytes directly from Rust.</li>
-</ul>
+<h2 id="cargo-dep">Add the dependency</h2>
+${codeBlock({
+  lang: "toml",
+  label: "Cargo.toml (path dependency example)",
+  code: `[dependencies]
+rustdb-engine = { path = "../RustDB/crates/engine" }`,
+})}
 
-<div class="showcase-frame showcase-spaced"><div class="showcase-chrome"><span>RustDB Studio (Native Local File Mode)</span><span>127.0.0.1:3030</span></div><img src="/assets/screenshots/workbench_sql_dark.png" alt="RustDB Studio dark theme showing table explorer, SQL editor, results grid, and Live Engine Inspector with AST JSON and RUSTDB01 hex dump"></div>
+<h2 id="example">Minimal embedded usage</h2>
+<p class="example-note">Non-executable excerpt illustrating the verified <code>Engine::open</code> and <code>Engine::execute</code> API (see <code>crates/engine/tests/</code> for automated coverage).</p>
+${codeBlock({
+  lang: "rust",
+  label: "Rust (illustrative excerpt)",
+  code: `use rustdb_engine::{Engine, NativeFileStore, QueryResult};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let store = NativeFileStore::create("./runtime/embedded_demo.rdb")?;
+    let mut engine = Engine::open(store)?;
+
+    engine.execute("CREATE TABLE kv (id INTEGER PRIMARY KEY, label TEXT NOT NULL);")?;
+    engine.execute("INSERT INTO kv VALUES (1, 'embedded-row');")?;
+
+    if let QueryResult::Select { rows, rows_scanned, .. } =
+        engine.execute("SELECT id, label FROM kv WHERE id = 1;")?
+    {
+        println!("Found {} row(s) after scanning {} row(s)", rows.len(), rows_scanned);
+    }
+    Ok(())
+}`,
+})}
+
+<h2 id="rustdoc">Generate API documentation</h2>
+${codeBlock({
+  lang: "bash",
+  label: "Terminal",
+  code: `cargo doc --workspace --no-deps --open`,
+})}
+<p>Use <code>MemoryStore::new_empty()</code> for ephemeral in-memory tests. Engine APIs are at Developer Preview (<code>0.1.0</code>) and may change.</p>
 `,
   },
+
+  /* ============================== CONCEPTS ============================== */
   {
     slug: "concepts/architecture",
-    section: "Core Concepts",
+    section: "Concepts",
     title: "Engine Architecture",
-    description: "Trace a SQL statement from raw UTF-8 text through parsing, validation, PK index lookup, and binary storage.",
-    audience: "Systems & Rust engineers",
-    status: "Verified",
+    description: "How a SQL statement flows through the lexer, parser, validator, executor, and storage codec.",
     body: `
-<p>RustDB uses a three-tier Cargo workspace centered on one pure-Rust library crate (<code>crates/engine</code>) shared unchanged by the native CLI, loopback server, and WebAssembly build.</p>
+<p>The Cargo workspace separates the database core (<code>crates/engine</code>) from the three entry points that wrap it: <code>crates/cli</code>, <code>crates/server</code>, and <code>crates/wasm</code>.</p>
 
-<h2 id="pipeline">Query Execution Pipeline</h2>
+<h2 id="pipeline">Five-stage execution pipeline</h2>
 <ol>
-  <li><strong>Lexer (<code>crates/engine/src/lexer.rs</code>):</strong> Scans UTF-8 input safely with <code>char_indices().peekable()</code>, skips <code>--</code> comments, decodes doubled apostrophes (<code>''</code>), enforces <code>MAX_SQL_BYTES</code> (64 KiB), and parses signed 64-bit integers including <code>i64::MIN</code>.</li>
-  <li><strong>Parser (<code>crates/engine/src/parser.rs</code>):</strong> Hand-written recursive-descent parser producing a strongly typed <code>Statement</code> AST. Enforces single-statement input and bounded predicate depth (<code>MAX_PREDICATE_DEPTH = 32</code>).</li>
-  <li><strong>Validator &amp; Planner (<code>crates/engine/src/validate.rs</code>):</strong> Resolves tables and columns, type-checks literals strictly (no implicit coercion), and extracts exact primary-key point lookups via <code>extract_pk_point_lookup()</code>.</li>
+  <li><strong>Lexer (<code>crates/engine/src/lexer.rs</code>):</strong> Scans UTF-8 input with byte spans, skips <code>--</code> line comments, decodes doubled single quotes (<code>''</code>), enforces <code>MAX_SQL_BYTES = 64 KiB</code>, and parses full <code>i64</code> integers including <code>i64::MIN</code>.</li>
+  <li><strong>Parser (<code>crates/engine/src/parser.rs</code>):</strong> Recursive-descent parser building typed AST nodes (<code>ast.rs</code>). Rejects stacked multi-statement input and bounds predicate recursion at <code>MAX_PREDICATE_DEPTH = 32</code>.</li>
+  <li><strong>Validator &amp; Planner (<code>crates/engine/src/validate.rs</code>):</strong> Resolves tables and columns, rejects implicit type coercions, and detects exact primary-key equality lookups via <code>extract_pk_point_lookup()</code>.</li>
   <li><strong>Executor (<code>crates/engine/src/executor.rs</code>):</strong>
     <ul>
-      <li><code>SELECT</code>: Uses O(1) <code>PrimaryKeyIndexScan</code> when probing a primary key by equality, otherwise runs <code>SeqScan</code> with SQL three-valued NULL evaluation, stable <code>ORDER BY</code> (<code>NULLS LAST</code>), and <code>LIMIT</code>/<code>OFFSET</code>. Never writes disk.</li>
-      <li><code>CREATE TABLE</code> / <code>INSERT</code> / <code>UPDATE</code> / <code>DELETE</code>: Clones a candidate <code>Database</code>, applies and validates all invariants, calls <code>store.save(&amp;candidate)</code>, and swaps live memory only if persistence returns <code>Ok</code>.</li>
+      <li><code>SELECT</code> / <code>EXPLAIN</code>: Read-only, zero disk writes. Uses <code>PrimaryKeyIndexScan</code> for top-level PK equality or <code>SeqScan</code> + SQL 3-valued <code>NULL</code> filter, stable <code>ORDER BY</code> (<code>NULLS LAST</code>), and <code>LIMIT</code>/<code>OFFSET</code>.</li>
+      <li>Writes (<code>CREATE TABLE</code>, <code>INSERT</code>, <code>UPDATE</code>, <code>DELETE</code>): Clones a candidate <code>Database</code>, applies and checks all table invariants, calls <code>store.save(&amp;candidate)</code>, and commits to memory only on <code>Ok</code>.</li>
     </ul>
   </li>
-  <li><strong>Storage Trait (<code>crates/engine/src/storage.rs</code> + <code>codec.rs</code>):</strong> Encodes and decodes <code>RUSTDB01</code> v1 binary snapshots behind <code>StorageBackend</code> (implemented by <code>NativeFileStore</code> and <code>MemoryStore</code>).</li>
+  <li><strong>Codec &amp; Storage (<code>codec.rs</code>, <code>storage.rs</code>):</strong> Deterministic little-endian <code>RUSTDB01</code> v1 snapshot encoding behind the <code>StorageBackend</code> trait (<code>NativeFileStore</code> and <code>MemoryStore</code>).</li>
 </ol>
 `,
   },
+
   {
     slug: "concepts/storage",
-    section: "Core Concepts",
+    section: "Concepts",
     title: "Storage & Indexing Model",
-    description: "Understand whole-snapshot RUSTDB01 files and the in-memory primary-key hash index.",
-    audience: "Systems engineers",
-    status: "Verified",
+    description: "Single-file RUSTDB01 snapshots, whole-file rewrite trade-offs, and the in-memory PK hash index.",
     body: `
-<p>RustDB persists catalog metadata and row records together inside one deterministic little-endian binary snapshot file (<code>.rdb</code>) using Rust <code>std::fs</code> and <code>std::io</code>.</p>
+<p>RustDB stores both schema definitions and table rows in one deterministic binary file (<code>.rdb</code>) built directly on Rust <code>std::fs</code>.</p>
 
-<h2 id="in-memory-index">In-Memory Primary-Key Lookup Index</h2>
-<p>Each <code>Table</code> maintains a <code>HashMap&lt;Value, usize&gt;</code> mapping primary-key values to row indices in memory:</p>
+<h2 id="pk-index">In-memory primary-key hash index</h2>
+<p>Every table with a <code>PRIMARY KEY</code> maintains a <code>HashMap&lt;Value, usize&gt;</code> in memory mapping each key to its row position:</p>
 <ul>
-  <li><strong>O(1) point reads:</strong> <code>SELECT ... WHERE pk = lit</code> probes at most 1 row instead of scanning all <code>N</code> rows (measured at <code>4.17x</code> higher throughput and <code>13x</code> lower p99 latency on 1,000 rows in <a href="/benchmarks/">Benchmarks</a>).</li>
-  <li><strong>O(1) insert PK check:</strong> Duplicate primary keys are rejected in O(1) before appending.</li>
-  <li><strong>Honest boundary:</strong> This index lives in memory only and is rebuilt deterministically when decoding a <code>.rdb</code> file on open. It is NOT an on-disk B+ tree index and does not accelerate range predicates (<code>&lt;</code>, <code>&gt;</code>) yet.</li>
+  <li><strong>Point reads:</strong> Top-level <code>WHERE pk = literal</code> probes one row via <code>PrimaryKeyIndexScan</code> instead of scanning the table (measured at ~3.6x the median throughput of a full scan on 1,000 rows in <a href="/benchmarks/">Benchmarks</a>).</li>
+  <li><strong>Insert uniqueness:</strong> Duplicate primary keys are rejected in O(1) before writing.</li>
+  <li><strong>Boundaries:</strong> The hash map lives only in memory and is rebuilt when decoding the file on open. Range comparisons (<code>&lt;</code>, <code>&gt;</code>) and non-PK columns still run a linear <code>SeqScan</code>. Persistent on-disk B+ trees are tracked as research on the <a href="/roadmap/#item-btree-indexes">roadmap</a>.</li>
 </ul>
 
-<h2 id="whole-snapshot-tradeoff">Whole-Snapshot Trade-Off</h2>
-<p>Writing the entire database snapshot atomically keeps schema and rows consistent with zero partial updates, but write cost grows with total database size (bounded at <code>MAX_SNAPSHOT_BYTES = 32 MiB</code>, <code>MAX_ROWS_PER_TABLE = 10,000</code>). Page-based storage and WAL are tracked on the <a href="/roadmap/">Roadmap</a>.</p>
+<h2 id="snapshot-tradeoff">Whole-snapshot write trade-off</h2>
+<p>Because every write rewrites and fsyncs the entire file, durable single-row inserts are slow (~119 inserts/s on an Apple M1 laptop in <a href="/benchmarks/#group-writes">Benchmarks</a>) and bounded by explicit safety caps (<code>MAX_SNAPSHOT_BYTES = 32 MiB</code>, <code>MAX_ROWS_PER_TABLE = 10,000</code>). Write-ahead logging (WAL) and incremental page storage are Priority 1 next work on the <a href="/roadmap/#item-wal-pages">roadmap</a>.</p>
 `,
   },
+
   {
     slug: "concepts/durability",
-    section: "Core Concepts",
+    section: "Concepts",
     title: "Durability & Failure Boundaries",
-    description: "Exact persistence steps, write-fault injection tests, and what RustDB does and does not guarantee.",
-    audience: "Engineers evaluating reliability",
-    status: "Verified (Clean Restart + Atomic Rename)",
+    description: "Exact atomic save steps, what fault injection tests cover, and what is not guaranteed yet.",
     body: `
-<p>Every mutating native write in <code>NativeFileStore::save()</code> executes five explicit steps without mutating the live <code>.rdb</code> file in place:</p>
+<p><code>NativeFileStore::save()</code> never overwrites the live <code>.rdb</code> file in place. Every committed native write executes five steps:</p>
 <ol>
-  <li>Acquire an exclusive OS advisory lock (<code>File::try_lock()</code>) on a sibling <code>&lt;db&gt;.lock</code> file.</li>
-  <li>Create a brand-new sibling temporary file via <code>OpenOptions::create_new(true)</code>.</li>
-  <li>Encode the full <code>RUSTDB01</code> v1 snapshot, call <code>write_all()</code>, <code>flush()</code>, and <code>sync_all()</code>.</li>
-  <li>Atomically replace the target path via <code>std::fs::rename()</code>.</li>
-  <li>Sync the parent directory; if post-rename directory sync fails, return <code>ErrorKind::StorageUncertain</code> explicitly instead of hiding ambiguity.</li>
+  <li>Acquire an exclusive OS advisory lock (<code>File::try_lock()</code>) on the sibling <code>&lt;db&gt;.lock</code> file.</li>
+  <li>Create a new sibling temporary file via <code>OpenOptions::create_new(true)</code>.</li>
+  <li>Encode the validated <code>RUSTDB01</code> v1 snapshot, call <code>write_all()</code>, <code>flush()</code>, and <code>sync_all()</code> (<code>F_FULLFSYNC</code> on macOS).</li>
+  <li>Atomically replace the target file with <code>std::fs::rename()</code>.</li>
+  <li>Sync the parent directory. If post-rename directory sync fails, the engine returns <code>ErrorKind::StorageUncertain</code> explicitly rather than reporting silent success.</li>
 </ol>
 
-<h2 id="tested-faults">What Is Tested</h2>
+<h2 id="tested">Verified fault behavior</h2>
 <ul>
-  <li><strong>Every-byte truncation test:</strong> All prefix lengths <code>0..N</code> of a valid snapshot are rejected with <code>[storage_corrupt]</code> and zero panics.</li>
-  <li><strong>Write failpoints:</strong> Simulated <code>FailBeforeWrite</code>, <code>FailBeforeRename</code>, and <code>FailAfterRenameSync</code> verify previous disk and memory state stay intact on pre-commit failure.</li>
-  <li><strong>Separate OS process restart:</strong> Verified end-to-end in <code>crates/cli/tests/cli_and_restart.rs</code>.</li>
+  <li><strong>Every-byte truncation:</strong> All prefix lengths <code>0..N</code> of a valid snapshot return <code>[storage_corrupt]</code> without panicking.</li>
+  <li><strong>Simulated write failpoints:</strong> <code>FailBeforeWrite</code>, <code>FailBeforeRename</code>, and <code>FailAfterRenameSync</code> tests confirm pre-commit failures leave both disk and memory state unchanged.</li>
+  <li><strong>Process restart:</strong> Separate-process CLI tests confirm saved schema and rows decode cleanly after exit.</li>
 </ul>
 
-<h2 id="not-guaranteed">What Is NOT Claimed Yet</h2>
-<p>RustDB does NOT yet claim physical power-loss certification across arbitrary storage controllers, multi-statement ACID transactions, or WAL crash replay.</p>
+<h2 id="not-guaranteed">Not guaranteed today</h2>
+<p>RustDB does not yet provide a write-ahead log (WAL), multi-statement ACID transactions, concurrent multi-writer access, or physical power-cut certification across arbitrary disk controllers.</p>
 `,
   },
+
   {
     slug: "concepts/browser-storage",
-    section: "Core Concepts",
+    section: "Concepts",
     title: "Browser Sandbox Storage",
-    description: "How WebAssembly IndexedDB persistence works and how it differs from native filesystem storage.",
-    audience: "Frontend & evaluating developers",
-    status: "Verified",
+    description: "How IndexedDB persistence in /playground/ compares with native .rdb files.",
     body: `
-<p>When you open <a href="/playground/">/playground/</a>, your browser downloads <code>rustdb_wasm_bg.wasm</code> (<code>{{WASM_SIZE_KB}}</code>) and runs the compiled pure-Rust engine locally inside your browser tab.</p>
+<p>The <a href="/playground/">Browser Playground</a> executes the compiled pure-Rust engine inside your browser tab and stores <code>RUSTDB01</code> bytes locally in IndexedDB.</p>
 
-<h2 id="native-vs-browser">Native Disk vs. Browser Sandbox</h2>
-<div class="table-wrap"><table class="data-table">
-<thead><tr><th>Property</th><th>Native (<code>rustdb-cli</code> / <code>rustdb-server</code>)</th><th>Browser Sandbox (<code>/playground/</code>)</th></tr></thead>
-<tbody>
-<tr><td>Execution engine</td><td>Native compiled <code>rustdb-engine</code></td><td>Exact same <code>rustdb-engine</code> compiled to <code>wasm32</code></td></tr>
-<tr><td>Binary format</td><td><code>RUSTDB01</code> v1 <code>.rdb</code> file</td><td>Identical <code>RUSTDB01</code> v1 bytes</td></tr>
-<tr><td>Persistence target</td><td>Local OS filesystem</td><td>Browser-local IndexedDB (origin-scoped)</td></tr>
-<tr><td>Multi-tab coordination</td><td>OS advisory <code>.lock</code> file</td><td>Web Locks API + CAS revision counter</td></tr>
-<tr><td>Data permanence</td><td>Persists on disk until removed</td><td>Can be cleared by browser storage eviction or private mode</td></tr>
-</tbody>
-</table></div>
-<p>If IndexedDB is blocked in strict private browsing, the playground falls back to volatile tab memory and displays an explicit warning banner.</p>
+${tableScroll(
+  "Native disk storage vs browser sandbox storage",
+  `<table class="data">
+    <thead><tr><th scope="col">Property</th><th scope="col">Native (CLI / Server / App)</th><th scope="col">Browser Playground</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Engine</th><td>Native <code>rustdb-engine</code></td><td>Same <code>rustdb-engine</code> compiled to <code>wasm32</code> (<code>{{WASM_SIZE_KB}}</code>)</td></tr>
+      <tr><th scope="row">File format</th><td><code>RUSTDB01</code> v1 <code>.rdb</code></td><td>Identical <code>RUSTDB01</code> v1 bytes</td></tr>
+      <tr><th scope="row">Storage</th><td>Local OS filesystem</td><td>Origin-scoped browser IndexedDB</td></tr>
+      <tr><th scope="row">Concurrency guard</th><td>OS advisory <code>.lock</code> file</td><td>Web Locks API + revision check</td></tr>
+      <tr><th scope="row">Permanence</th><td>Stays until deleted</td><td>Evicted when browser site data is cleared or in strict private mode</td></tr>
+    </tbody>
+  </table>`
+)}
+<p>Export a <code>.rdb</code> backup from the playground toolbar if you want to keep your database permanently or open it with <code>rustdb-cli</code>.</p>
 `,
   },
+
+  /* ============================== SQL ============================== */
   {
     slug: "sql/overview",
-    section: "SQL Reference",
+    section: "SQL",
     title: "SQL Subset Overview",
-    description: "Supported statements, identifier rules, comments, and explicitly unsupported syntax.",
-    audience: "All SQL users",
-    status: "Verified",
+    description: "Exact statements accepted by the parser, identifier and string rules, and hard limits.",
     body: `
-<p>RustDB implements a strict, deterministic SQL subset. Unsupported clauses are always rejected with <code>[unsupported_syntax]</code> or <code>[parse_error]</code> rather than silently ignored.</p>
+<p>RustDB implements a small, strict SQL subset. Familiar keywords from PostgreSQL or MySQL are never assumed: anything unimplemented is rejected explicitly with <code>[unsupported_syntax]</code> or <code>[parse_error]</code>.</p>
 
-<h2 id="statements">Supported Statements</h2>
+<h2 id="statements">Accepted statements</h2>
 <ul>
   <li><code>CREATE TABLE name (col TYPE [PRIMARY KEY] [NOT NULL], ...);</code></li>
-  <li><code>INSERT INTO name [(c1, c2)] VALUES (lit1, lit2);</code></li>
+  <li><code>INSERT INTO name [(c1, c2)] VALUES (lit1, lit2);</code> (single row per statement)</li>
   <li><code>SELECT * | c1, c2 FROM name [WHERE expr] [ORDER BY col [ASC|DESC], ...] [LIMIT n] [OFFSET m];</code></li>
-  <li><code>UPDATE name SET c1 = lit1, ... WHERE expr;</code></li>
-  <li><code>DELETE FROM name WHERE expr;</code></li>
+  <li><code>UPDATE name SET c1 = lit1, ... WHERE expr;</code> (<code>WHERE</code> required)</li>
+  <li><code>DELETE FROM name WHERE expr;</code> (<code>WHERE</code> required)</li>
   <li><code>EXPLAIN &lt;statement&gt;;</code></li>
 </ul>
 
-<h2 id="lexical-rules">Identifiers, Comments &amp; Semicolons</h2>
+<h2 id="lexical">Identifiers, strings, comments, and limits</h2>
 <ul>
-  <li>Unquoted ASCII identifiers match <code>[A-Za-z_][A-Za-z0-9_]*</code> (max 64 bytes) and fold to lowercase.</li>
-  <li>Single-quoted strings decode doubled apostrophes (<code>'O''Brien'</code> -> <code>O'Brien</code>) and preserve backslashes literally.</li>
-  <li>Single-line comments start with <code>--</code> outside string literals.</li>
-  <li>Single-statement enforcement: passing <code>INSERT ...; DELETE ...;</code> to <code>Engine::execute</code> is rejected with <code>[parse_error]</code>. Use <code>rustdb-cli script</code> for multi-statement <code>.rsql</code> files.</li>
+  <li><strong>Identifiers:</strong> Unquoted ASCII <code>[A-Za-z_][A-Za-z0-9_]*</code> (max 64 bytes), folded to lowercase.</li>
+  <li><strong>Strings:</strong> Single-quoted UTF-8 literals; escape an apostrophe by doubling it (<code>'O''Brien'</code>). Backslashes stay literal.</li>
+  <li><strong>Comments:</strong> <code>--</code> to end of line outside strings.</li>
+  <li><strong>Single statement only:</strong> Stacked statements separated by <code>;</code> are rejected by <code>Engine::execute</code>. Use <code>rustdb-cli script</code> for <code>.rsql</code> files.</li>
+  <li><strong>Hard engine limits (<code>crates/engine/src/types.rs</code>):</strong> 128 tables, 64 columns/table, 10,000 rows/table, 64 KiB text/cell, 64 KiB SQL input, 32 MiB snapshot, predicate nesting depth 32.</li>
 </ul>
 `,
   },
+
   {
     slug: "sql/types",
-    section: "SQL Reference",
+    section: "SQL",
     title: "Data Types & NULL",
     description: "INTEGER (i64), TEXT (UTF-8), BOOLEAN, strict typing, and SQL three-valued NULL logic.",
-    audience: "All SQL users",
-    status: "Verified",
     body: `
-<h2 id="types-table">Supported Column Types</h2>
-<div class="table-wrap"><table class="data-table">
-<thead><tr><th>SQL Type</th><th>Rust Representation</th><th>Binary Encoding (<code>RUSTDB01</code>)</th><th>Notes</th></tr></thead>
-<tbody>
-<tr><td><code>INTEGER</code></td><td><code>i64</code></td><td>Tag <code>1</code> + 8-byte little-endian signed int</td><td>Full range <code>-9223372036854775808..=9223372036854775807</code>; lossless string wire JSON</td></tr>
-<tr><td><code>TEXT</code></td><td><code>String</code> (UTF-8)</td><td>Tag <code>2</code> + <code>u32</code> LE length + UTF-8 bytes</td><td>Max 64 KiB per cell; NUL bytes rejected</td></tr>
-<tr><td><code>BOOLEAN</code></td><td><code>bool</code></td><td>Tag <code>3</code> + <code>u8</code> (<code>0</code> or <code>1</code>)</td><td>Only <code>=</code>, <code>!=</code>, <code>&lt;&gt;</code> allowed in comparisons (ordered <code>&lt;</code>/<code>&gt;</code> rejected)</td></tr>
-<tr><td><code>NULL</code></td><td><code>Value::Null</code></td><td>Tag <code>0</code> (0 payload bytes)</td><td>Allowed only on nullable columns</td></tr>
-</tbody>
-</table></div>
+<h2 id="types">Column types</h2>
+${tableScroll(
+  "Supported RustDB SQL column types",
+  `<table class="data">
+    <thead><tr><th scope="col">SQL Type</th><th scope="col">Rust Type</th><th scope="col">Binary Tag</th><th scope="col">Rules &amp; Limits</th></tr></thead>
+    <tbody>
+      <tr><th scope="row"><code>INTEGER</code></th><td><code>i64</code></td><td><code>1</code> + 8-byte LE</td><td>Signed 64-bit integer; no implicit text conversion; serialized as strings in HTTP/WASM JSON to avoid JS precision loss</td></tr>
+      <tr><th scope="row"><code>TEXT</code></th><td><code>String</code></td><td><code>2</code> + <code>u32</code> len + UTF-8</td><td>Max 64 KiB per cell; NUL bytes rejected</td></tr>
+      <tr><th scope="row"><code>BOOLEAN</code></th><td><code>bool</code></td><td><code>3</code> + <code>u8</code> (<code>0</code>/<code>1</code>)</td><td>Literals <code>true</code>/<code>false</code> (case-insensitive); only <code>=</code>, <code>!=</code>, <code>&lt;&gt;</code> allowed</td></tr>
+      <tr><th scope="row"><code>NULL</code></th><td><code>Value::Null</code></td><td><code>0</code></td><td>Allowed on nullable columns only</td></tr>
+    </tbody>
+  </table>`
+)}
+<p><code>FLOAT</code>, <code>DOUBLE</code>, <code>DECIMAL</code>, <code>BLOB</code>, <code>DATE</code>, and <code>TIMESTAMP</code> are not implemented.</p>
 
-<h2 id="three-valued-null">SQL Three-Valued NULL Semantics</h2>
-<p>Comparisons involving <code>NULL</code> (such as <code>score = NULL</code> or <code>score != 10</code> when <code>score</code> is <code>NULL</code>) evaluate to <code>UNKNOWN</code>, not <code>TRUE</code> or <code>FALSE</code>. Under SQL three-valued logic:</p>
+<h2 id="strict-typing">Strict typing (no implicit coercion)</h2>
+<p>Comparing or inserting the wrong type always fails with <code>[type_mismatch]</code>:</p>
+${stepWithOutput("sql-errors", "type-mismatch")}
+${stepWithOutput("sql-errors", "where-type")}
+
+<h2 id="null-logic">SQL three-valued NULL logic</h2>
 <ul>
-  <li><code>NOT UNKNOWN</code> stays <code>UNKNOWN</code> (so <code>WHERE NOT (score = 10)</code> does not match rows where <code>score</code> is <code>NULL</code>).</li>
-  <li><code>TRUE OR UNKNOWN</code> evaluates to <code>TRUE</code>; <code>FALSE AND UNKNOWN</code> evaluates to <code>FALSE</code>.</li>
-  <li>Use explicit <code>IS NULL</code> and <code>IS NOT NULL</code> predicates to test nullability.</li>
-  <li>In <code>ORDER BY</code>, <code>NULL</code> values sort <strong>last</strong> (<code>NULLS LAST</code>) under both <code>ASC</code> and <code>DESC</code>.</li>
+  <li>Comparisons against <code>NULL</code> (<code>col = NULL</code> or <code>col != 10</code> when <code>col</code> is <code>NULL</code>) yield <code>UNKNOWN</code>, not <code>TRUE</code> or <code>FALSE</code>.</li>
+  <li><code>NOT UNKNOWN</code> remains <code>UNKNOWN</code>. Test nullability with <code>IS NULL</code> and <code>IS NOT NULL</code>.</li>
+  <li><code>ORDER BY</code> places <code>NULL</code> values last (<code>NULLS LAST</code>) under both <code>ASC</code> and <code>DESC</code>.</li>
 </ul>
+${recordingNote()}
 `,
   },
+
   {
     slug: "sql/create-table",
-    section: "SQL Reference",
+    section: "SQL",
     title: "CREATE TABLE & Constraints",
-    description: "Define schemas with PRIMARY KEY and NOT NULL constraints.",
-    audience: "All SQL users",
-    status: "Verified",
+    description: "Create tables with typed columns, single-column PRIMARY KEY, and NOT NULL.",
     body: `
-<div class="code-block"><div class="code-block-head"><span>sql</span><button class="copy-btn" data-copy-code>Copy</button></div><pre>CREATE TABLE products (
-  product_id INTEGER PRIMARY KEY,
-  sku TEXT NOT NULL,
-  in_stock BOOLEAN
-);</pre></div>
+<h2 id="syntax">Recorded example</h2>
+${stepWithOutput("first-session", "create-table")}
+${stepWithOutput("first-session", "schema")}
 
-<h2 id="rules">Validation Rules</h2>
+<h2 id="rules">Rules and limits</h2>
 <ul>
-  <li>At least 1 column, at most <code>64</code> columns per table, and at most <code>128</code> tables per database.</li>
-  <li>At most one single-column <code>PRIMARY KEY</code> per table. A <code>PRIMARY KEY</code> column is implicitly <code>NOT NULL</code> and backed by the in-memory PK hash index.</li>
-  <li>Column names must be unique after ASCII lowercase folding (<code>id</code> and <code>ID</code> collide with <code>[duplicate_column]</code>).</li>
-  <li>Unsupported constraints (<code>FOREIGN KEY</code>, <code>REFERENCES</code>, <code>UNIQUE</code>, <code>CHECK</code>) are rejected cleanly with <code>[unsupported_syntax]</code> in core DDL.</li>
+  <li>1 to 64 columns per table; up to 128 tables per database.</li>
+  <li>At most one single-column <code>PRIMARY KEY</code> per table. A <code>PRIMARY KEY</code> column is implicitly <code>NOT NULL</code> and indexed by the in-memory hash map.</li>
+  <li>Column names are unique after ASCII lowercase folding (<code>id</code> and <code>ID</code> collide with <code>[duplicate_column]</code>).</li>
+  <li>Unsupported constraints (<code>FOREIGN KEY</code>, <code>REFERENCES</code>, <code>UNIQUE</code>, <code>CHECK</code>, <code>DEFAULT</code>) and DDL statements (<code>ALTER TABLE</code>, <code>DROP TABLE</code>) are rejected with <code>[unsupported_syntax]</code>:</li>
 </ul>
+${stepWithOutput("sql-errors", "drop")}
+${recordingNote()}
 `,
   },
+
   {
     slug: "sql/insert",
-    section: "SQL Reference",
+    section: "SQL",
     title: "INSERT",
-    description: "Insert positional or column-mapped rows with strict type and key checks.",
-    audience: "All SQL users",
-    status: "Verified",
+    description: "Insert a single positional or column-mapped row with strict type and constraint enforcement.",
     body: `
-<div class="code-block"><div class="code-block-head"><span>sql</span><button class="copy-btn" data-copy-code>Copy</button></div><pre>-- Positional insert (all columns in schema order)
-INSERT INTO products VALUES (101, 'RDB-001', TRUE);
+<h2 id="examples">Recorded examples</h2>
+<p>Positional insert provides values in table column order; column-mapped insert sets omitted nullable columns to <code>NULL</code>:</p>
+${stepWithOutput("first-session", "insert-1")}
+${stepWithOutput("first-session", "insert-3")}
 
--- Column-mapped insert (omitted nullable columns default to NULL)
-INSERT INTO products (product_id, sku) VALUES (102, 'RDB-002');</pre></div>
-
-<h2 id="checks">Enforcement Behavior</h2>
-<ul>
-  <li>Omitting a <code>NOT NULL</code> or <code>PRIMARY KEY</code> column fails with <code>[not_null_violation]</code>.</li>
-  <li>Supplying a string for an <code>INTEGER</code> column fails with <code>[type_mismatch]</code> (no implicit casts).</li>
-  <li>Duplicate primary keys fail in O(1) via the PK hash index with <code>[primary_key_violation]</code> before persisting to disk.</li>
-</ul>
+<h2 id="errors">Validation errors and limits</h2>
+<p>Every insert is validated before saving. Multi-row <code>VALUES (...), (...)</code> is not supported yet and returns <code>[parse_error]</code>:</p>
+${stepWithOutput("sql-errors", "not-null")}
+${stepWithOutput("first-session", "duplicate")}
+${stepWithOutput("sql-errors", "multi-values")}
+${recordingNote()}
 `,
   },
+
   {
     slug: "sql/select",
-    section: "SQL Reference",
+    section: "SQL",
     title: "SELECT, ORDER BY & LIMIT",
-    description: "Query tables with projections, deterministic sorting, and pagination.",
-    audience: "All SQL users",
-    status: "Verified",
+    description: "Project columns, filter with WHERE, sort deterministically, and paginate results.",
     body: `
-<div class="code-block"><div class="code-block-head"><span>sql</span><button class="copy-btn" data-copy-code>Copy</button></div><pre>SELECT student_id, full_name, department_id
-FROM students
-WHERE department_id = 1 OR department_id = 2
-ORDER BY department_id ASC, full_name ASC
-LIMIT 5 OFFSET 0;</pre></div>
+<h2 id="examples">Recorded examples</h2>
+<p>Setup for the queries below creates <code>items(id, name, price, in_stock)</code> with 4 rows (prices 450, 90, 3200, and 60 with <code>in_stock = NULL</code>):</p>
+${stepWithOutput("sql-select", "where-and")}
+${stepWithOutput("sql-select", "limit-offset")}
 
-<h2 id="behavior">Semantics</h2>
+<h2 id="semantics">Semantics and limits</h2>
 <ul>
-  <li><code>SELECT</code> is strictly read-only and never rewrites storage.</li>
-  <li>Without <code>ORDER BY</code>, rows are returned in deterministic insertion order.</li>
-  <li><code>ORDER BY</code> supports multiple comma-separated columns with <code>ASC</code> (default) or <code>DESC</code>, stable tie-breaking, and explicit <code>NULLS LAST</code>.</li>
-  <li><code>LIMIT</code> and <code>OFFSET</code> require non-negative integers; negative values return <code>[parse_error]</code>.</li>
+  <li><code>SELECT</code> is strictly read-only and never writes to disk.</li>
+  <li>Without <code>ORDER BY</code>, rows return in insertion order.</li>
+  <li><code>ORDER BY</code> accepts multiple columns with <code>ASC</code> (default) or <code>DESC</code>, stable tie-breaking, and <code>NULLS LAST</code>.</li>
+  <li><code>LIMIT</code> and <code>OFFSET</code> require non-negative integers.</li>
+  <li>Single-table queries only: <code>JOIN</code>, <code>GROUP BY</code>, subqueries, and aggregates return errors:</li>
 </ul>
+${stepWithOutput("sql-errors", "join")}
+${recordingNote()}
 `,
   },
+
   {
     slug: "sql/where",
-    section: "SQL Reference",
+    section: "SQL",
     title: "WHERE Predicates",
-    description: "Comparison operators, compound AND / OR / NOT precedence, parentheses, and IS [NOT] NULL.",
-    audience: "All SQL users",
-    status: "Verified",
+    description: "Comparison operators, AND/OR/NOT precedence, parentheses, IS [NOT] NULL, and index activation.",
     body: `
-<p><code>WHERE</code> expressions support standard SQL boolean precedence from highest to lowest: parentheses <code>(...)</code>, unary <code>NOT</code>, binary <code>AND</code>, and binary <code>OR</code>.</p>
+<p>Boolean operator precedence from highest to lowest: parentheses <code>(...)</code>, <code>NOT</code>, <code>AND</code>, <code>OR</code>. Nesting depth is bounded at <code>MAX_PREDICATE_DEPTH = 32</code>.</p>
 
-<div class="code-block"><div class="code-block-head"><span>sql</span><button class="copy-btn" data-copy-code>Copy</button></div><pre>-- Precedence: AND binds tighter than OR
-SELECT id, label FROM items
-WHERE (category = 'core' OR category = 'storage')
-  AND NOT (score &lt; 100)
-  AND label IS NOT NULL;</pre></div>
+<h2 id="example">Recorded example</h2>
+${stepWithOutput("sql-select", "where-not-or-null")}
 
-<h2 id="operators">Supported Operators</h2>
+<h2 id="operators">Supported vs. unsupported operators</h2>
 <ul>
-  <li>Equality &amp; inequality: <code>=</code>, <code>!=</code>, <code>&lt;&gt;</code></li>
-  <li>Ordering (<code>INTEGER</code> and <code>TEXT</code> only): <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code></li>
-  <li>Nullability: <code>IS NULL</code>, <code>IS NOT NULL</code></li>
-  <li>Boolean combinators: <code>AND</code>, <code>OR</code>, <code>NOT</code>, and parentheses (bounded to <code>MAX_PREDICATE_DEPTH = 32</code> to prevent stack overflow).</li>
+  <li><strong>Supported:</strong> <code>=</code>, <code>!=</code>, <code>&lt;&gt;</code>; ordered <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code> (<code>INTEGER</code> and <code>TEXT</code> only); <code>IS NULL</code>, <code>IS NOT NULL</code>; <code>AND</code>, <code>OR</code>, <code>NOT</code>, parentheses.</li>
+  <li><strong>Unsupported:</strong> <code>LIKE</code>, <code>IN</code>, <code>BETWEEN</code>, arithmetic expressions, column-to-column comparisons.</li>
 </ul>
+${stepWithOutput("sql-errors", "like")}
 
-<h2 id="index-usage">When the PK Index Activates</h2>
-<p>Top-level <code>pk = literal</code> or <code>pk = literal AND &lt;residual&gt;</code> automatically selects <code>PrimaryKeyIndexScan</code> (O(1) lookup). Predicates wrapped in <code>OR</code> or <code>NOT</code> fall back safely to <code>SeqScan</code>.</p>
+<h2 id="index">When PrimaryKeyIndexScan activates</h2>
+<p>Top-level <code>pk = literal</code> or <code>pk = literal AND &lt;residual&gt;</code> probes the in-memory PK hash index directly. Predicates inside <code>OR</code> or <code>NOT</code> fall back to <code>SeqScan</code>.</p>
+${recordingNote()}
 `,
   },
+
   {
     slug: "sql/update-delete",
-    section: "SQL Reference",
+    section: "SQL",
     title: "UPDATE & DELETE",
-    description: "Safe filtered mutations with mandatory WHERE clauses and atomic rollback on conflict.",
-    audience: "All SQL users",
-    status: "Verified",
+    description: "Filtered updates and deletes with mandatory WHERE clauses and atomic candidate validation.",
     body: `
-<div class="code-block"><div class="code-block-head"><span>sql</span><button class="copy-btn" data-copy-code>Copy</button></div><pre>UPDATE notes SET title = 'Revised title', done = TRUE WHERE id = 1;
-DELETE FROM notes WHERE id = 2 AND done = TRUE;</pre></div>
+<h2 id="examples">Recorded examples</h2>
+${stepWithOutput("first-session", "update")}
+${stepWithOutput("sql-select", "delete")}
 
-<h2 id="safety-guarantees">Mutation Safety Rules</h2>
+<h2 id="safety">Safety rules</h2>
 <ul>
-  <li><strong>Mandatory <code>WHERE</code>:</strong> Unfiltered <code>UPDATE</code> or <code>DELETE</code> without <code>WHERE</code> is rejected with <code>[unsupported_syntax]</code> to prevent accidental table wipes.</li>
-  <li><strong>Atomic candidate validation:</strong> Multi-row <code>UPDATE</code> applies all row edits onto a cloned candidate table and checks primary-key uniqueness across the entire resulting table before saving. If a collision occurs, zero rows change.</li>
-  <li><strong>Zero-match optimization:</strong> If zero rows match <code>WHERE</code>, RustDB skips rewriting the <code>.rdb</code> snapshot.</li>
+  <li><strong>Mandatory <code>WHERE</code>:</strong> Unfiltered <code>UPDATE</code> or <code>DELETE</code> is rejected with <code>[unsupported_syntax]</code> to prevent accidental full-table overwrites.</li>
+  <li><strong>Atomic candidate check:</strong> All matching row updates are validated together on a cloned table (including primary-key uniqueness) before saving; any conflict leaves zero rows changed.</li>
+  <li><strong>Zero-match skip:</strong> When zero rows match <code>WHERE</code>, RustDB skips rewriting the <code>.rdb</code> file.</li>
 </ul>
+${stepWithOutput("sql-errors", "update-no-where")}
+${recordingNote()}
 `,
   },
+
   {
     slug: "sql/explain",
-    section: "SQL Reference",
+    section: "SQL",
     title: "EXPLAIN",
-    description: "Inspect the actual physical plan RustDB selects before executing a query.",
-    audience: "Developers & performance engineers",
-    status: "Verified",
+    description: "Inspect the physical execution plan RustDB selects before running a statement.",
     body: `
-<p><code>EXPLAIN</code> validates the inner statement against the live catalog and returns the exact operator sequence the executor will run without modifying memory or disk. Read-only <code>Viewer</code> roles are permitted to run <code>EXPLAIN</code>.</p>
+<p><code>EXPLAIN</code> validates the inner statement against the live catalog and prints the exact operator steps without modifying data or writing to disk.</p>
 
-<div class="code-block"><div class="code-block-head"><span>sql</span><button class="copy-btn" data-copy-code>Copy</button></div><pre>EXPLAIN SELECT id, label FROM items WHERE id = 42;
-EXPLAIN SELECT id, label FROM items WHERE active = TRUE ORDER BY score DESC LIMIT 10;</pre></div>
+<h2 id="examples">Index scan vs. full table scan</h2>
+<p>Primary-key equality activates <code>PrimaryKeyIndexScan</code>; non-indexed columns use <code>SeqScan + Filter</code>:</p>
+${stepWithOutput("first-session", "explain")}
+${stepWithOutput("sql-select", "explain-seq")}
 
-<h2 id="operators">Reported Physical Operators</h2>
+<h2 id="operators">Reported operators</h2>
 <ul>
-  <li><code>PrimaryKeyIndexScan</code>: O(1) lookup via the table's in-memory primary-key hash index.</li>
-  <li><code>ResidualFilter</code>: Evaluates remaining compound <code>AND</code> predicates on a PK-matched row.</li>
-  <li><code>SeqScan</code> + <code>Filter</code>: Linear scan over table rows with SQL three-valued predicate evaluation.</li>
-  <li><code>Sort</code>: Stable multi-column <code>ORDER BY</code> (<code>NULLS LAST</code>).</li>
-  <li><code>LimitOffset</code> / <code>Project</code>: Slice pagination and column projection.</li>
-  <li><code>CandidateSnapshotClone</code> / <code>AtomicSnapshotPersist</code>: Shown for mutating statements.</li>
+  <li><code>PrimaryKeyIndexScan</code>: O(1) lookup in the table's in-memory primary-key hash index.</li>
+  <li><code>ResidualFilter</code>: Evaluates additional <code>AND</code> predicates after a PK probe.</li>
+  <li><code>SeqScan</code> + <code>Filter</code>: Linear table scan with SQL three-valued <code>NULL</code> evaluation.</li>
+  <li><code>Sort</code> / <code>LimitOffset</code> / <code>Project</code>: Stable multi-column sort (<code>NULLS LAST</code>), slice pagination, and column projection.</li>
+  <li><code>CandidateSnapshotClone</code> / <code>AtomicSnapshotPersist</code>: Shown for write statements.</li>
 </ul>
+${recordingNote()}
 `,
   },
+
   {
     slug: "sql/errors",
-    section: "SQL Reference",
+    section: "SQL",
     title: "Error Codes",
-    description: "Structured ErrorKind codes returned by the engine, CLI, server API, and WASM bridge.",
-    audience: "Application developers",
-    status: "Verified",
+    description: "Stable ErrorKind codes and CLI exit codes returned by the engine.",
     body: `
-<p>Every failure in <code>crates/engine/src/error.rs</code> returns a stable machine-readable <code>ErrorKind</code> code, human explanation, and byte span (when lexical or syntactic):</p>
-<div class="table-wrap"><table class="data-table">
-<thead><tr><th>Code</th><th>CLI Exit</th><th>When Returned</th></tr></thead>
-<tbody>
-<tr><td><code>empty_statement</code></td><td><code>3</code></td><td>Empty or comment-only SQL input</td></tr>
-<tr><td><code>lex_error</code></td><td><code>3</code></td><td>Unterminated string, NUL byte, unknown character, 64-bit integer overflow</td></tr>
-<tr><td><code>parse_error</code></td><td><code>3</code></td><td>Grammar mismatch, trailing tokens, stacked multi-statement input, negative LIMIT</td></tr>
-<tr><td><code>unsupported_syntax</code></td><td><code>3</code></td><td>Unimplemented SQL clause (<code>JOIN</code>, <code>DROP</code>, <code>FOREIGN KEY</code>, unfiltered <code>UPDATE</code>/<code>DELETE</code>)</td></tr>
-<tr><td><code>table_not_found</code> / <code>table_already_exists</code></td><td><code>3</code></td><td>Missing or duplicate catalog table name</td></tr>
-<tr><td><code>column_not_found</code> / <code>duplicate_column</code></td><td><code>3</code></td><td>Unknown or repeated column name in DDL/DML/ORDER BY</td></tr>
-<tr><td><code>type_mismatch</code></td><td><code>3</code></td><td>Strict type error (e.g. comparing <code>INTEGER</code> to <code>TEXT</code>, ordered compare on <code>BOOLEAN</code>)</td></tr>
-<tr><td><code>not_null_violation</code> / <code>primary_key_violation</code></td><td><code>3</code></td><td>Null in required column or duplicate primary key</td></tr>
-<tr><td><code>limit_exceeded</code></td><td><code>3</code></td><td>Exceeded SQL size, identifier length, row/table cap, or predicate nesting depth (32)</td></tr>
-<tr><td><code>permission_denied</code></td><td><code>3</code></td><td>Blocked by simulated AST <code>DemoRole</code> in Studio / WASM</td></tr>
-<tr><td><code>storage_not_found</code> / <code>storage_already_exists</code></td><td><code>4</code></td><td>Missing database file on open or existing file on exclusive create/backup</td></tr>
-<tr><td><code>storage_corrupt</code> / <code>storage_locked</code> / <code>storage_io</code> / <code>storage_uncertain</code></td><td><code>4</code></td><td>Bad header/truncation, active <code>.lock</code> writer, OS I/O error, or post-rename sync ambiguity</td></tr>
-</tbody>
-</table></div>
+<p>Every failure in <code>crates/engine/src/error.rs</code> returns a stable machine-readable code and message, mapped to structured CLI exit codes (<code>2</code> usage, <code>3</code> SQL/constraint, <code>4</code> storage).</p>
+${tableScroll(
+  "RustDB engine error codes and CLI exit codes",
+  `<table class="data">
+    <thead><tr><th scope="col">ErrorKind code</th><th scope="col" class="num">CLI exit</th><th scope="col">Cause</th></tr></thead>
+    <tbody>
+      <tr><th scope="row"><code>empty_statement</code></th><td class="num">3</td><td>Empty or comment-only SQL input</td></tr>
+      <tr><th scope="row"><code>lex_error</code></th><td class="num">3</td><td>Unterminated string, NUL byte, invalid token, <code>i64</code> overflow</td></tr>
+      <tr><th scope="row"><code>parse_error</code></th><td class="num">3</td><td>Grammar mismatch, stacked statements, multi-row VALUES, negative LIMIT</td></tr>
+      <tr><th scope="row"><code>unsupported_syntax</code></th><td class="num">3</td><td>Unimplemented clause (<code>JOIN</code>, <code>DROP</code>, <code>FOREIGN KEY</code>, unfiltered <code>UPDATE</code>/<code>DELETE</code>)</td></tr>
+      <tr><th scope="row"><code>table_not_found</code> / <code>table_already_exists</code></th><td class="num">3</td><td>Unknown or duplicate table name</td></tr>
+      <tr><th scope="row"><code>column_not_found</code> / <code>duplicate_column</code></th><td class="num">3</td><td>Unknown or repeated column name</td></tr>
+      <tr><th scope="row"><code>type_mismatch</code></th><td class="num">3</td><td>Strict type error in INSERT, UPDATE, or WHERE</td></tr>
+      <tr><th scope="row"><code>not_null_violation</code> / <code>primary_key_violation</code></th><td class="num">3</td><td>NULL in NOT NULL column or duplicate PRIMARY KEY</td></tr>
+      <tr><th scope="row"><code>limit_exceeded</code></th><td class="num">3</td><td>Exceeded table, column, row, text, SQL, snapshot, or predicate-depth limit</td></tr>
+      <tr><th scope="row"><code>permission_denied</code></th><td class="num">3</td><td>Blocked by Studio/WASM demo role filter</td></tr>
+      <tr><th scope="row"><code>storage_not_found</code> / <code>storage_already_exists</code></th><td class="num">4</td><td>Missing file on open or existing path on exclusive create/backup</td></tr>
+      <tr><th scope="row"><code>storage_corrupt</code> / <code>storage_locked</code> / <code>storage_io</code> / <code>storage_uncertain</code></th><td class="num">4</td><td>Truncated/invalid header, active writer lock, OS I/O error, or post-rename sync ambiguity</td></tr>
+    </tbody>
+  </table>`
+)}
+
+<h2 id="recorded">Recorded examples</h2>
+${stepWithOutput("sql-errors", "stacked")}
+${stepWithOutput("sql-errors", "missing-table")}
+${stepWithOutput("sql-errors", "not-found")}
+${stepWithOutput("sql-errors", "bad-usage")}
+${recordingNote()}
 `,
   },
+
+  /* ============================== GUIDES ============================== */
   {
-    slug: "compatibility",
-    section: "Reference & Compatibility",
-    title: "Compatibility Matrix",
-    description: "Honest runtime availability across Native, Server, and Browser modes, plus differences vs PostgreSQL, MySQL, and Redis.",
-    audience: "Architects & evaluators",
-    status: "Verified",
+    slug: "guides/backup-restore",
+    section: "Guides",
+    title: "Backup & Restore",
+    description: "Create verified snapshot backups and restore them safely with a pre-restore safety copy.",
     body: `
-<p>This matrix reports only features verified in the current repository commit. No hypothetical checkmarks are included.</p>
+<p><strong>Task:</strong> Back up a <code>.rdb</code> file without overwriting existing backups, then restore it safely after an unwanted write.</p>
+<p><strong>Prerequisites:</strong> <code>rustdb-cli</code> installed and no active writer holding the database lock (stop <code>rustdb-server</code> or <code>RustDB.app</code> first).</p>
+<p><strong>Expected result:</strong> A validated backup file, followed by an atomic restore that saves a copy of the overwritten database to <code>before-restore.rdb</code>.</p>
 
-<h2 id="runtime-matrix">Runtime Feature Availability</h2>
-<div class="table-wrap"><table class="data-table">
-<thead><tr><th>Capability</th><th>Native CLI / Embedded</th><th>Local Server (<code>127.0.0.1</code>)</th><th>Browser WASM (<code>/playground/</code>)</th></tr></thead>
-<tbody>
-<tr><td><code>CREATE TABLE</code>, <code>INSERT</code>, <code>SELECT</code>, <code>UPDATE</code>, <code>DELETE</code></td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
-<tr><td>Compound <code>WHERE</code> (<code>AND</code>/<code>OR</code>/<code>NOT</code>/<code>()</code>/<code>IS NULL</code>)</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
-<tr><td><code>ORDER BY</code>, <code>LIMIT</code>, <code>OFFSET</code>, <code>EXPLAIN</code></td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
-<tr><td>In-memory PK hash index (O(1) point lookup)</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
-<tr><td><code>RUSTDB01</code> v1 binary format (<code>.rdb</code>)</td><td>Verified (OS disk)</td><td>Verified (OS disk)</td><td>Verified (IndexedDB + <code>.rdb</code> export/import)</td></tr>
-<tr><td>OS advisory file lock (<code>.lock</code>) + <code>sync_all</code></td><td>Verified</td><td>Verified</td><td>Not applicable (uses Web Locks + CAS)</td></tr>
-<tr><td>SQL <code>JOIN</code>, <code>GROUP BY</code>, aggregates, <code>ALTER</code>, <code>DROP</code></td><td>Unsupported</td><td>Unsupported</td><td>Unsupported</td></tr>
-<tr><td>Engine-level <code>FOREIGN KEY</code>, <code>UNIQUE</code>, <code>CHECK</code></td><td>Unsupported (app-layer in <code>UniversityService</code>)</td><td>Unsupported (app-layer)</td><td>Unsupported (app-layer)</td></tr>
-<tr><td><code>BEGIN</code> / <code>COMMIT</code> / <code>ROLLBACK</code> transactions</td><td>Planned</td><td>Planned</td><td>Planned</td></tr>
-<tr><td>Key-Value / Redis RESP mode</td><td>Unsupported</td><td>Unsupported</td><td>Unsupported</td></tr>
-</tbody>
-</table></div>
+<h2 id="backup">1. Create a verified backup</h2>
+<p><code>backup</code> decodes and validates the source before writing, and refuses to overwrite an existing destination path (exit code <code>4</code>):</p>
+${commandBlock([
+  step("backup-restore", "create"),
+  step("backup-restore", "create-table"),
+  step("backup-restore", "insert"),
+])}
+${stepWithOutput("backup-restore", "backup")}
+${stepWithOutput("backup-restore", "backup-exists")}
 
-<h2 id="external-diff">Differences vs. PostgreSQL, MySQL, and Redis</h2>
+<h2 id="restore">2. Restore with explicit confirmation</h2>
+<p><code>restore</code> requires <code>--confirm</code> (omitting it exits with code <code>2</code>) and validates the backup file before touching the target. Pass <code>--safety-backup</code> to save the previous target automatically:</p>
+${stepWithOutput("backup-restore", "update")}
+${stepWithOutput("backup-restore", "restore-no-confirm")}
+${stepWithOutput("backup-restore", "restore")}
+${stepWithOutput("backup-restore", "verify")}
+${recordingNote()}
+
+<h2 id="next">Next</h2>
+<p>Read <a href="/docs/operations/troubleshooting/">Troubleshooting</a> if a backup or restore fails with <code>[storage_locked]</code> or <code>[storage_corrupt]</code>.</p>
+`,
+  },
+
+  {
+    slug: "guides/university-demo",
+    section: "Guides",
+    title: "University Records Demo",
+    description: "Synthetic 4-table demo schema and the boundary between engine and application-layer constraints.",
+    body: `
+<p><code>rustdb-cli seed &lt;db_path&gt;</code> (and the <strong>University Records</strong> tab in Studio and the Playground) creates four synthetic tables: <code>departments</code> (4 rows), <code>students</code> (8 rows), <code>courses</code> (6 rows), and <code>enrollments</code> (10 rows).</p>
+
+<h2 id="boundary">Where constraints are enforced</h2>
 <ul>
-  <li><strong>Not wire-compatible:</strong> RustDB does not speak PostgreSQL wire protocol (<code>libpq</code>/<code>psql</code>), MySQL wire protocol, or Redis RESP.</li>
-  <li><strong>Strict typing:</strong> Unlike SQLite's dynamic affinity or MySQL's permissive casts, RustDB rejects <code>WHERE id = '1'</code> with <code>[type_mismatch]</code>.</li>
-  <li><strong>MySQL reference scripts:</strong> The repository includes standalone <code>mysql/</code> scripts for educational comparison; RustDB never connects to MySQL at runtime.</li>
+  <li><strong>Core <code>rustdb-engine</code>:</strong> Enforces <code>PRIMARY KEY</code>, <code>NOT NULL</code>, and strict column types on every raw SQL statement.</li>
+  <li><strong><code>UniversityService</code> wrapper (<code>crates/engine/src/service.rs</code>):</strong> Enforces foreign-key existence, delete/PK-update <code>RESTRICT</code>, unique department names, unique emails, unique <code>(student_id, course_id, semester)</code> tuples, credit range <code>1..=6</code>, and valid enrollment status values.</li>
+  <li>Raw SQL statements executed outside <code>UniversityService</code> do not enforce foreign keys today; the Studio linked view flags any orphan reference clearly instead of crashing.</li>
 </ul>
 `,
   },
+
+  {
+    slug: "guides/from-mysql",
+    section: "Guides",
+    title: "MySQL Reference Comparison",
+    description: "How RustDB compares with the standalone MySQL reference scripts included in the repository.",
+    body: `
+<p>The repository's <code>mysql/</code> directory holds seven standalone SQL scripts (<code>01_schema.sql</code> through <code>07_cleanup.sql</code>) modeling the same synthetic 4-table university schema on MySQL for educational comparison. RustDB never links against or connects to MySQL.</p>
+<ul>
+  <li><strong>Engine constraints:</strong> MySQL InnoDB enforces <code>FOREIGN KEY ... ON DELETE RESTRICT</code>, <code>UNIQUE</code>, and <code>CHECK</code> natively inside the engine; RustDB currently checks those only in the <code>UniversityService</code> wrapper.</li>
+  <li><strong>Access control:</strong> <code>mysql/06_dcl.sql</code> exercises real server-side <code>GRANT</code>/<code>REVOKE</code>; RustDB Studio's <code>Demo Role</code> selector is a local educational AST filter, not user authentication.</li>
+</ul>
+`,
+  },
+
+  /* ============================== REFERENCE ============================== */
+  {
+    slug: "compatibility",
+    section: "Reference",
+    title: "Supported SQL & Compatibility",
+    description: "Verified capability matrix across Native CLI, Local Server, and Browser WASM, plus differences vs PostgreSQL, MySQL, SQLite, and Redis.",
+    body: `
+<p>Every row below reflects audited source code and passing workspace tests at the current commit. Planned features stay on the <a href="/roadmap/">Roadmap</a> and are marked unsupported here.</p>
+
+<h2 id="matrix">Capability matrix</h2>
+${tableScroll(
+  "RustDB capability availability across runtimes",
+  `<table class="data">
+    <thead><tr><th scope="col">Capability</th><th scope="col">Status</th><th scope="col">Native CLI / Embedded</th><th scope="col">Local Server / App</th><th scope="col">Browser WASM</th></tr></thead>
+    <tbody>
+      <tr><th scope="row"><code>CREATE TABLE</code>, single-row <code>INSERT</code>, <code>SELECT</code>, <code>UPDATE ... WHERE</code>, <code>DELETE ... WHERE</code></th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
+      <tr><th scope="row">Compound <code>WHERE</code> (<code>AND</code>/<code>OR</code>/<code>NOT</code>/<code>()</code>/<code>IS NULL</code>)</th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
+      <tr><th scope="row"><code>ORDER BY</code> (<code>NULLS LAST</code>), <code>LIMIT</code>, <code>OFFSET</code>, <code>EXPLAIN</code></th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
+      <tr><th scope="row">In-memory PK hash index (<code>PrimaryKeyIndexScan</code>)</th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
+      <tr><th scope="row"><code>RUSTDB01</code> v1 binary file persistence</th><td>${statusLabel("supported", "Supported")}</td><td>OS disk + <code>sync_all</code> + <code>.lock</code></td><td>OS disk + <code>sync_all</code> + <code>.lock</code></td><td>IndexedDB + <code>.rdb</code> export/import</td></tr>
+      <tr><th scope="row"><code>FOREIGN KEY</code>, <code>UNIQUE</code>, <code>CHECK</code></th><td>${statusLabel("partial", "App-layer only")}</td><td><code>UniversityService</code> only</td><td><code>UniversityService</code> only</td><td><code>UniversityService</code> only</td></tr>
+      <tr><th scope="row"><code>JOIN</code>, <code>GROUP BY</code>, aggregates (<code>COUNT</code>/<code>SUM</code>/etc.), <code>LIKE</code></th><td>${statusLabel("unsupported", "Unsupported")}</td><td>Rejected</td><td>Rejected</td><td>Rejected</td></tr>
+      <tr><th scope="row"><code>ALTER TABLE</code>, <code>DROP TABLE</code>, multi-row <code>VALUES</code></th><td>${statusLabel("unsupported", "Unsupported")}</td><td>Rejected</td><td>Rejected</td><td>Rejected</td></tr>
+      <tr><th scope="row"><code>BEGIN</code> / <code>COMMIT</code> / <code>ROLLBACK</code> &amp; WAL</th><td>${statusLabel("unsupported", "Unsupported")}</td><td>Not implemented</td><td>Not implemented</td><td>Not implemented</td></tr>
+      <tr><th scope="row">PostgreSQL / MySQL wire protocol or Redis RESP</th><td>${statusLabel("unsupported", "Unsupported")}</td><td>Not implemented</td><td>Not implemented</td><td>Not implemented</td></tr>
+    </tbody>
+  </table>`
+)}
+
+<h2 id="external">Comparison with other databases</h2>
+<ul>
+  <li><strong>No wire-protocol compatibility:</strong> Standard <code>psql</code>, <code>mysql</code>, <code>sqlite3</code>, and <code>redis-cli</code> clients cannot connect to RustDB.</li>
+  <li><strong>Strict typing:</strong> Unlike SQLite type affinity or permissive casts, <code>WHERE id = '1'</code> fails with <code>[type_mismatch]</code>.</li>
+  <li><strong>No fabricated speed claims:</strong> See <a href="/benchmarks/#comparators">External database comparisons</a> for why RustDB does not claim to be faster than SQLite, PostgreSQL, MySQL, or Redis.</li>
+</ul>
+`,
+  },
+
   {
     slug: "reference/cli",
-    section: "Reference & Compatibility",
+    section: "Reference",
     title: "CLI Reference",
-    description: "Verified rustdb-cli subcommands, REPL meta-commands, and exit codes.",
-    audience: "All CLI users",
-    status: "Verified",
+    description: "Exact rustdb-cli subcommands, REPL meta-commands, and structured exit codes.",
     body: `
-<h2 id="subcommands">Subcommands (Matched to <code>rustdb-cli --help</code>)</h2>
-<div class="table-wrap"><table class="data-table">
-<thead><tr><th>Command</th><th>Behavior</th></tr></thead>
-<tbody>
-<tr><td><code>rustdb-cli create &lt;db_path&gt;</code></td><td>Create a new empty <code>.rdb</code> file (refuses overwriting existing files)</td></tr>
-<tr><td><code>rustdb-cli seed &lt;db_path&gt;</code></td><td>Create/open an empty <code>.rdb</code> and seed the synthetic 4-table university demo</td></tr>
-<tr><td><code>rustdb-cli open &lt;db_path&gt;</code></td><td>Start interactive multiline SQL REPL (<code>.help</code>, <code>.tables</code>, <code>.schema</code>, <code>.inspect</code>, <code>.backup</code>, <code>.exit</code>)</td></tr>
-<tr><td><code>rustdb-cli exec &lt;db_path&gt; &lt;sql&gt;</code></td><td>Execute one SQL statement non-interactively</td></tr>
-<tr><td><code>rustdb-cli script &lt;db_path&gt; &lt;file&gt;</code></td><td>Execute a <code>.rsql</code> file one statement at a time</td></tr>
-<tr><td><code>rustdb-cli tables &lt;db_path&gt;</code></td><td>List tables in deterministic alphabetical order</td></tr>
-<tr><td><code>rustdb-cli schema &lt;db_path&gt; &lt;table&gt;</code></td><td>Print columns, types, nullability, and primary key</td></tr>
-<tr><td><code>rustdb-cli inspect &lt;db_path&gt;</code></td><td>Print <code>RUSTDB01</code> header, byte counts, table counts, and hex dump</td></tr>
-<tr><td><code>rustdb-cli doctor [db_path]</code></td><td>Read-only check of CLI environment and optional <code>.rdb</code> integrity (never creates/edits files)</td></tr>
-<tr><td><code>rustdb-cli backup &lt;src&gt; &lt;dest&gt;</code></td><td>Write validated snapshot backup (refuses overwriting existing destination)</td></tr>
-<tr><td><code>rustdb-cli restore &lt;bak&gt; &lt;target&gt; [--safety-backup &lt;p&gt;] --confirm</code></td><td>Validate backup snapshot and atomically replace target</td></tr>
-<tr><td><code>rustdb-cli --version</code> / <code>-V</code></td><td>Print version, storage format version, and OS/arch</td></tr>
-</tbody>
-</table></div>
+<p>Derived directly from <code>crates/cli/src/main.rs</code> and verified against <code>rustdb-cli --help</code>.</p>
 
-<h2 id="exit-codes">Structured Exit Codes</h2>
+<h2 id="subcommands">Subcommands</h2>
+${tableScroll(
+  "rustdb-cli subcommands",
+  `<table class="data">
+    <thead><tr><th scope="col">Command</th><th scope="col">Behavior</th></tr></thead>
+    <tbody>
+      <tr><th scope="row"><code>rustdb-cli create &lt;db_path&gt;</code></th><td>Create an empty <code>.rdb</code> file (creates parent directories; refuses overwriting existing files)</td></tr>
+      <tr><th scope="row"><code>rustdb-cli seed &lt;db_path&gt;</code></th><td>Create or open an empty <code>.rdb</code> and populate the synthetic 4-table university dataset</td></tr>
+      <tr><th scope="row"><code>rustdb-cli open &lt;db_path&gt;</code></th><td>Open the interactive multiline SQL REPL</td></tr>
+      <tr><th scope="row"><code>rustdb-cli exec &lt;db_path&gt; &lt;sql&gt;</code></th><td>Run one SQL statement non-interactively</td></tr>
+      <tr><th scope="row"><code>rustdb-cli script &lt;db_path&gt; &lt;file&gt;</code></th><td>Run a <code>.rsql</code> file one statement at a time</td></tr>
+      <tr><th scope="row"><code>rustdb-cli tables &lt;db_path&gt;</code></th><td>List tables in alphabetical order</td></tr>
+      <tr><th scope="row"><code>rustdb-cli schema &lt;db_path&gt; &lt;table&gt;</code></th><td>Print column names, types, nullability, and primary key</td></tr>
+      <tr><th scope="row"><code>rustdb-cli inspect &lt;db_path&gt;</code></th><td>Print <code>RUSTDB01</code> header metadata, byte counts, and prefix hex dump</td></tr>
+      <tr><th scope="row"><code>rustdb-cli doctor [db_path]</code></th><td>Read-only check of environment and optional <code>.rdb</code> file (never creates or modifies files)</td></tr>
+      <tr><th scope="row"><code>rustdb-cli backup &lt;src&gt; &lt;dest&gt;</code></th><td>Write a validated backup copy (refuses overwriting existing files)</td></tr>
+      <tr><th scope="row"><code>rustdb-cli restore &lt;bak&gt; &lt;target&gt; [--safety-backup &lt;p&gt;] --confirm</code></th><td>Validate backup and atomically replace target</td></tr>
+      <tr><th scope="row"><code>rustdb-cli --version</code> / <code>-V</code></th><td>Print CLI version, storage format version, and OS/arch</td></tr>
+    </tbody>
+  </table>`
+)}
+
+<h2 id="repl">REPL meta-commands</h2>
+<p>Inside <code>rustdb-cli open &lt;db_path&gt;</code>, dot-commands (not standard SQL) inspect the open file: <code>.help</code>, <code>.tables</code>, <code>.schema &lt;table&gt;</code>, <code>.inspect</code>, <code>.backup &lt;dest&gt;</code>, <code>.exit</code>.</p>
+
+<h2 id="exit-codes">Exit codes</h2>
 <ul>
   <li><code>0</code>: Success</li>
   <li><code>2</code>: CLI usage or argument error</li>
-  <li><code>3</code>: SQL lexer, parser, validation, constraint, or role error</li>
-  <li><code>4</code>: Storage file missing, I/O, lock contention, or corrupt snapshot error</li>
+  <li><code>3</code>: SQL syntax, validation, constraint, or role error</li>
+  <li><code>4</code>: Storage missing, already exists, lock conflict, I/O, or corrupt file error</li>
 </ul>
 `,
   },
+
   {
     slug: "reference/file-format",
-    section: "Reference & Compatibility",
+    section: "Reference",
     title: "RUSTDB01 Binary Format",
-    description: "Exact byte offsets, endianness, type tags, and real hex dump of RUSTDB01 v1.",
-    audience: "Storage & systems engineers",
-    status: "Verified",
+    description: "Exact 20-byte header offsets, little-endian encoding, allocation bounds, and recorded inspect output.",
     body: `
-<p>Every RustDB <code>.rdb</code> file is a deterministic little-endian binary snapshot encoded by <code>crates/engine/src/codec.rs</code>.</p>
+<p>Implemented in <code>crates/engine/src/codec.rs</code>. Every <code>.rdb</code> file starts with a fixed 20-byte header followed by deterministically ordered table schemas and rows.</p>
 
-<h2 id="header">Fixed 20-Byte File Header</h2>
-<div class="table-wrap"><table class="data-table">
-<thead><tr><th>Offset</th><th>Size</th><th>Field</th><th>Encoding</th></tr></thead>
-<tbody>
-<tr><td><code>0..8</code></td><td>8 B</td><td><code>magic</code></td><td>ASCII <code>RUSTDB01</code> (<code>52 55 53 54 44 42 30 31</code>)</td></tr>
-<tr><td><code>8..10</code></td><td>2 B</td><td><code>version</code></td><td><code>u16</code> LE = <code>1</code> (<code>01 00</code>)</td></tr>
-<tr><td><code>10..12</code></td><td>2 B</td><td><code>flags</code></td><td><code>u16</code> LE = <code>0</code> (<code>00 00</code>; non-zero rejected)</td></tr>
-<tr><td><code>12..20</code></td><td>8 B</td><td><code>payload_len</code></td><td><code>u64</code> LE exact payload byte length after offset 20</td></tr>
-</tbody>
-</table></div>
+<h2 id="header">20-byte file header</h2>
+${tableScroll(
+  "RUSTDB01 v1 fixed header layout",
+  `<table class="data">
+    <thead><tr><th scope="col">Byte offset</th><th scope="col">Size</th><th scope="col">Field</th><th scope="col">Encoding</th></tr></thead>
+    <tbody>
+      <tr><th scope="row" class="mono">0..8</th><td class="num">8 B</td><td><code>magic</code></td><td>ASCII <code>RUSTDB01</code> (<code>52 55 53 54 44 42 30 31</code>)</td></tr>
+      <tr><th scope="row" class="mono">8..10</th><td class="num">2 B</td><td><code>version</code></td><td><code>u16</code> little-endian = <code>1</code> (<code>01 00</code>)</td></tr>
+      <tr><th scope="row" class="mono">10..12</th><td class="num">2 B</td><td><code>flags</code></td><td><code>u16</code> little-endian = <code>0</code> (non-zero rejected)</td></tr>
+      <tr><th scope="row" class="mono">12..20</th><td class="num">8 B</td><td><code>payload_len</code></td><td><code>u64</code> little-endian exact payload byte length after offset 20</td></tr>
+    </tbody>
+  </table>`
+)}
 
-<h2 id="real-hex">Verified Seeded File Prefix (<code>2,013</code> Bytes Total)</h2>
-<div class="code-block"><div class="code-block-head"><span>hex (RUSTDB01 v1)</span></div><pre>0000: 52 55 53 54 44 42 30 31  01 00 00 00 c9 07 00 00  | RUSTDB01 v1 flags=0 len=1993
-0010: 00 00 00 00 04 00 00 00  07 00 00 00 63 6f 75 72  | len_hi | 4 tables | "cour"
-0020: 73 65 73 04 00 00 00 09  00 00 00 63 6f 75 72 73  | "ses" | 4 cols | "cours"</pre></div>
-<p>All length fields are checked against strict caps (<code>MAX_TABLES = 128</code>, <code>MAX_COLUMNS_PER_TABLE = 64</code>, <code>MAX_ROWS_PER_TABLE = 10,000</code>, <code>MAX_TEXT_BYTES = 64 KiB</code>, <code>MAX_SNAPSHOT_BYTES = 32 MiB</code>) before allocating memory.</p>
+<h2 id="recorded-inspect">Recorded inspect output</h2>
+${stepWithOutput("first-session", "inspect")}
+${recordingNote()}
+
+<h2 id="bounds">Allocation bounds</h2>
+<p>Before allocating vectors or strings, the decoder checks <code>MAX_TABLES = 128</code>, <code>MAX_COLUMNS_PER_TABLE = 64</code>, <code>MAX_ROWS_PER_TABLE = 10,000</code>, <code>MAX_TEXT_BYTES = 64 KiB</code>, and <code>MAX_SNAPSHOT_BYTES = 32 MiB</code>.</p>
 `,
   },
+
   {
     slug: "reference/http-api",
-    section: "Reference & Compatibility",
+    section: "Reference",
     title: "Local HTTP API",
-    description: "Loopback JSON routes served by rustdb-server for Studio.",
-    audience: "Backend & tool developers",
-    status: "Verified (Loopback Only)",
+    description: "Loopback JSON routes exposed by rustdb-server on 127.0.0.1.",
     body: `
-<p><code>rustdb-server</code> binds strictly to <code>127.0.0.1</code> and serves a bounded JSON API (128 KiB request cap). Mutating routes require the session <code>X-RustDB-Token</code> returned by <code>GET /api/status</code>.</p>
+<p><code>rustdb-server</code> binds strictly to <code>127.0.0.1</code> and enforces a 128 KiB JSON request limit, loopback <code>Host</code>/<code>Origin</code> checks, and a per-session <code>X-RustDB-Token</code> anti-CSRF header on writes.</p>
 
-<div class="table-wrap"><table class="data-table">
-<thead><tr><th>Method &amp; Path</th><th>Purpose</th><th>CSRF Token</th></tr></thead>
-<tbody>
-<tr><td><code>GET /api/status</code></td><td>Mode, DB filename, byte size, table count, session <code>csrf_token</code></td><td>No</td></tr>
-<tr><td><code>GET /api/tables</code></td><td>Catalog table names and row counts</td><td>No</td></tr>
-<tr><td><code>GET /api/tables/:name/schema</code></td><td>Column types and PK/NOT NULL flags</td><td>No</td></tr>
-<tr><td><code>GET /api/inspect</code></td><td>Live <code>RUSTDB01</code> header metadata, hex dump, and last <code>QueryTrace</code></td><td>No</td></tr>
-<tr><td><code>POST /api/query</code></td><td>Execute single SQL statement with JSON body <code>{"sql":"...","role":"admin"}</code></td><td>Required</td></tr>
-<tr><td><code>GET /api/backup/download</code></td><td>Download verified <code>RUSTDB01</code> binary snapshot</td><td>No</td></tr>
-</tbody>
-</table></div>
-<p>All 64-bit integer cells serialize as <code>{"type":"integer","value":"9223372036854775807"}</code> strings to preserve exact precision in JavaScript.</p>
+${tableScroll(
+  "rustdb-server local HTTP endpoints",
+  `<table class="data">
+    <thead><tr><th scope="col">Endpoint</th><th scope="col">Response / purpose</th><th scope="col">Token header</th></tr></thead>
+    <tbody>
+      <tr><th scope="row"><code>GET /api/status</code></th><td>Mode, DB filename, byte size, table count, session <code>csrf_token</code></td><td>No</td></tr>
+      <tr><th scope="row"><code>GET /api/tables</code></th><td>Table names and row counts</td><td>No</td></tr>
+      <tr><th scope="row"><code>GET /api/tables/:name/schema</code></th><td>Column definitions and constraint flags</td><td>No</td></tr>
+      <tr><th scope="row"><code>GET /api/inspect</code></th><td>Live <code>RUSTDB01</code> header metadata, hex dump, and last <code>QueryTrace</code></td><td>No</td></tr>
+      <tr><th scope="row"><code>POST /api/query</code></th><td>Execute one SQL statement: <code>{"sql":"...","role":"admin"}</code></td><td>Required</td></tr>
+      <tr><th scope="row"><code>GET /api/backup/download</code></th><td>Download verified <code>RUSTDB01</code> binary snapshot</td><td>No</td></tr>
+    </tbody>
+  </table>`
+)}
+<p>64-bit integer cells serialize as <code>{"type":"integer","value":"9223372036854775807"}</code> strings so JavaScript never truncates integers above <code>2^53 - 1</code>.</p>
 `,
   },
+
   {
     slug: "reference/wasm-api",
-    section: "Reference & Compatibility",
+    section: "Reference",
     title: "WebAssembly API",
-    description: "Exports provided by crates/wasm (rustdb_wasm) for browser sandboxes.",
-    audience: "Frontend & WASM developers",
-    status: "Verified",
+    description: "Exports provided by crates/wasm (rustdb_wasm) for browser usage.",
     body: `
-<p><code>crates/wasm</code> compiles <code>rustdb-engine</code> directly to <code>wasm32-unknown-unknown</code> via <code>wasm-bindgen</code> and exposes <code>WasmRustDb</code>:</p>
+<p><code>crates/wasm</code> exports <code>WasmRustDb</code> via <code>wasm-bindgen</code>:</p>
 <ul>
   <li><code>WasmRustDb.new_empty()</code> / <code>WasmRustDb.new_seeded_university()</code></li>
-  <li><code>WasmRustDb.from_snapshot_bytes(bytes: Uint8Array)</code> (validates <code>RUSTDB01</code> v1 strictly)</li>
-  <li><code>status_json()</code> / <code>tables_json()</code> / <code>table_schema_json(name: string)</code></li>
-  <li><code>execute_query_json(sql: string, role: string) -&gt; string</code> (returns lossless JSON result + <code>QueryTrace</code>)</li>
-  <li><code>inspect_json() -&gt; string</code> (live header, tables, prefix hex, last trace)</li>
+  <li><code>WasmRustDb.from_snapshot_bytes(bytes: Uint8Array)</code> (strict <code>RUSTDB01</code> v1 validation)</li>
+  <li><code>status_json()</code>, <code>tables_json()</code>, <code>table_schema_json(name)</code>, <code>inspect_json()</code></li>
+  <li><code>execute_query_json(sql, role)</code> (lossless JSON result + <code>QueryTrace</code>)</li>
   <li><code>export_snapshot_bytes() -&gt; Uint8Array</code> (native-compatible <code>.rdb</code> bytes)</li>
 </ul>
 `,
   },
-  {
-    slug: "guides/university-demo",
-    section: "Guides & Operations",
-    title: "University Records Demo",
-    description: "Preserved 4-table synthetic schema and honest application-layer constraint boundary.",
-    audience: "Learners & reviewers",
-    status: "Verified",
-    body: `
-<p>RustDB preserves its original 4-table synthetic University Records example (<code>departments</code>, <code>students</code>, <code>courses</code>, <code>enrollments</code>: 4 / 8 / 6 / 10 synthetic rows) accessible via <code>rustdb-cli seed</code> and the <strong>University Records</strong> tab in Studio and the Playground.</p>
 
-<h2 id="boundary">Explicit Enforcement Boundary</h2>
-<ul>
-  <li><strong>Core RustDB Engine:</strong> Enforces <code>PRIMARY KEY</code>, <code>NOT NULL</code>, and strict column data types on every SQL statement.</li>
-  <li><strong><code>UniversityService</code> Application Layer:</strong> Enforces foreign-key parent checks, parent delete/PK-update <code>RESTRICT</code>, unique department names, unique emails, unique <code>(student_id, course_id, semester)</code> tuples, credit hours <code>1..=6</code>, and valid enrollment statuses.</li>
-  <li>If raw SQL bypasses an application foreign key, the linked view flags the missing reference transparently rather than crashing.</li>
-</ul>
-`,
-  },
+  /* ============================== OPERATIONS ============================== */
   {
-    slug: "guides/backup-restore",
-    section: "Guides & Operations",
-    title: "Backup & Restore",
-    description: "Safely copy and validate .rdb snapshots without overwriting live databases by accident.",
-    audience: "Developers",
-    status: "Verified",
+    slug: "operations/troubleshooting",
+    section: "Operations",
+    title: "Troubleshooting",
+    description: "Observed error messages, causes, and tested fixes for CLI, storage locks, SQL, and macOS packaging.",
     body: `
-<div class="code-block"><div class="code-block-head"><span>bash</span><button class="copy-btn" data-copy-code>Copy</button></div><pre># Create a verified backup (refuses to overwrite an existing destination file)
-./target/release/rustdb-cli backup ./runtime/quickstart.rdb ./runtime/quickstart_backup.rdb
+<p>Every error message below comes directly from the audited RustDB source code or recorded CLI executions.</p>
 
-# Restore with explicit confirmation and automatic safety backup of current file
-./target/release/rustdb-cli restore ./runtime/quickstart_backup.rdb ./runtime/quickstart.rdb \\
-  --safety-backup ./runtime/pre_restore.rdb --confirm</pre></div>
-<p>Restore decodes and validates every table and row in the backup file before replacing the target. Corrupt or truncated backups fail with exit code <code>4</code> without modifying the target database.</p>
-`,
-  },
-  {
-    slug: "guides/from-mysql",
-    section: "Guides & Operations",
-    title: "MySQL Reference Comparison",
-    description: "How RustDB compares with the standalone mysql/ reference scripts in this repository.",
-    audience: "SQL developers",
-    status: "Verified (MySQL 26.10.0)",
-    body: `
-<p>The <code>mysql/</code> folder contains seven standalone MySQL reference scripts (<code>01_schema.sql</code> through <code>07_cleanup.sql</code>) modeling the same synthetic 4-table domain for direct comparison. RustDB itself never uses or connects to MySQL.</p>
+<h2 id="lock-conflict">Database is locked by another writer (exit code 4)</h2>
+${codeBlock({
+  lang: "text",
+  output: true,
+  label: "Observed error (crates/engine/src/storage.rs)",
+  code: `Error: [storage_locked] Database is currently open by another writer; RustDB supports a single writer at a time`,
+})}
+<p><strong>Cause:</strong> Another process (such as <code>rustdb-server</code>, <code>RustDB.app</code>, or an open <code>rustdb-cli open</code> REPL) holds the OS advisory lock on <code>&lt;db&gt;.lock</code>.</p>
+<p><strong>Fix:</strong> Stop the running server (click <strong>Stop</strong> or quit <code>RustDB.app</code>, or press <code>Ctrl-C</code> in <code>rustdb-server</code>) before running CLI commands on the same file, or target a different <code>.rdb</code> path.</p>
+
+<h2 id="missing-or-existing">Missing file or existing file on create (exit code 4)</h2>
+${stepWithOutput("sql-errors", "not-found")}
+${stepWithOutput("sql-errors", "already-exists")}
+${stepWithOutput("sql-errors", "doctor-missing")}
+<p><strong>Fix:</strong> Use <code>rustdb-cli create &lt;path&gt;</code> for a brand-new database, and <code>open</code> / <code>exec</code> for an existing file. Note that <code>doctor</code> is strictly read-only and never creates files.</p>
+
+<h2 id="path-missing"><code>rustdb-cli: command not found</code></h2>
+<p><strong>Cause:</strong> Source builds place binaries in <code>./target/release/</code>, and <code>RustDB.app</code> keeps its bundled CLI inside <code>/Applications/RustDB.app/Contents/Helpers/rustdb-cli</code> without modifying your shell configuration automatically.</p>
+<p><strong>Fix:</strong> From a source checkout, run <code>export PATH="$PWD/target/release:$PATH"</code> for the current shell. From <code>RustDB.app</code>, open the launcher window and either copy the bundled CLI path or use the explicit <strong>Link CLI into ~/.local/bin</strong> button (ensuring <code>~/.local/bin</code> is on your <code>PATH</code>).</p>
+
+<h2 id="permission-denied">Permission denied reading or writing a database file</h2>
+<p><strong>Cause:</strong> The target directory is read-only (for example, inside a mounted read-only DMG or <code>/Applications/RustDB.app</code>), or the <code>.rdb</code> file lacks write permissions. Remember RustDB must create a sibling temporary file and <code>.lock</code> file in the same directory as the database.</p>
+<p><strong>Fix:</strong> Store databases in a user-writable folder such as <code>~/Library/Application Support/RustDB/</code> or a working directory you own. Run <code>rustdb-cli doctor &lt;path&gt;</code> to check read/write permissions.</p>
+
+<h2 id="unsupported-sql">Unsupported SQL or strict type error (exit code 3)</h2>
+${stepWithOutput("sql-errors", "join")}
+${stepWithOutput("sql-errors", "where-type")}
+<p><strong>Cause:</strong> The statement uses a clause outside RustDB's documented SQL subset (<code>JOIN</code>, <code>DROP</code>, <code>COUNT</code>, <code>LIKE</code>, unfiltered <code>UPDATE</code>/<code>DELETE</code>) or compares mismatched types without matching literal types.</p>
+<p><strong>Fix:</strong> Check <a href="/docs/compatibility/">Supported SQL &amp; Compatibility</a> and match column types explicitly (for example, <code>WHERE id = 1</code> instead of <code>WHERE id = '1'</code>).</p>
+
+<h2 id="macos-signing-arch">macOS architecture mismatch, minimum OS, and signing status</h2>
 <ul>
-  <li><strong>Engine constraints:</strong> MySQL InnoDB enforces <code>FOREIGN KEY ... ON DELETE RESTRICT</code>, <code>UNIQUE</code>, and <code>CHECK</code> inside the storage engine (verified live with error codes <code>1062</code>, <code>1048</code>, <code>1452</code>, <code>1451</code>, <code>3819</code>).</li>
-  <li><strong>SQL DCL:</strong> <code>mysql/06_dcl.sql</code> demonstrates real server-side <code>GRANT SELECT</code> / <code>REVOKE SELECT</code> (<code>ERROR 1142</code>), contrasted with RustDB Studio's educational AST role simulator.</li>
+  <li><strong>Architecture mismatch (<code>Bad CPU type in executable</code>):</strong> Check <code>uname -m</code> (<code>arm64</code> for Apple Silicon, <code>x86_64</code> for Intel) and choose the matching build.</li>
+  <li><strong>Minimum macOS version:</strong> macOS artifacts target macOS 12.0 or newer (verified locally on macOS 27.2.1 arm64). Older macOS versions cannot launch the bundle.</li>
+  <li><strong>Unsigned developer preview blocked by macOS Gatekeeper:</strong> Check <a href="/downloads/">Downloads</a> for a signed and notarized installer. You can also build from source with Cargo or use the <a href="/playground/">Browser Playground</a>.</li>
 </ul>
+${recordingNote()}
 `,
   },
+
   {
     slug: "operations/local-server",
-    section: "Guides & Operations",
-    title: "Running Local Server Safely",
-    description: "Configuration flags, default paths, and safe local shutdown for rustdb-server.",
-    audience: "Developers",
-    status: "Verified",
+    section: "Operations",
+    title: "Local Server, File Locations & Uninstall",
+    description: "Flags for rustdb-server, macOS app data and log locations, upgrading, and uninstalling without losing databases.",
     body: `
-<div class="code-block"><div class="code-block-head"><span>bash</span><button class="copy-btn" data-copy-code>Copy</button></div><pre>./target/release/rustdb-server \\
+<h2 id="server-flags"><code>rustdb-server</code> flags</h2>
+${codeBlock({
+  lang: "bash",
+  label: "Terminal",
+  code: `./target/release/rustdb-server \\
   --db ./runtime/university.rdb \\
   --port 3030 \\
   --web-dir ./web \\
-  --seed-if-missing</pre></div>
+  --seed-if-missing`,
+})}
 <ul>
-  <li><strong>Bind address:</strong> Fixed to <code>127.0.0.1</code> (non-configurable by design until remote authentication is implemented).</li>
-  <li><strong>Single writer:</strong> Do not run <code>rustdb-cli</code> mutations concurrently against the same <code>.rdb</code> file while <code>rustdb-server</code> holds its active lock; stop the server with <code>Ctrl-C</code> first or use a separate file path.</li>
+  <li><strong>Bind address:</strong> Fixed to <code>127.0.0.1</code> (non-configurable until remote authentication exists).</li>
+  <li><strong>Graceful shutdown:</strong> Press <code>Ctrl-C</code> (SIGINT). Never kill the process mid-write if avoidable.</li>
+  <li><strong>Port conflict:</strong> Pass a different <code>--port</code>. The macOS <code>RustDB.app</code> launcher probes ports automatically starting at 3030.</li>
+</ul>
+
+<h2 id="locations">Where data and logs live</h2>
+${tableScroll(
+  "RustDB data and log paths",
+  `<table class="data">
+    <thead><tr><th scope="col">Method</th><th scope="col">Database files</th><th scope="col">Logs</th></tr></thead>
+    <tbody>
+      <tr><th scope="row"><code>rustdb-cli</code> / <code>rustdb-server</code></th><td>Exact <code>&lt;db_path&gt;</code> you pass (default server path: <code>./runtime/university.rdb</code>) + sibling <code>.lock</code></td><td>Standard output / error</td></tr>
+      <tr><th scope="row">macOS <code>RustDB.app</code></th><td><code>~/Library/Application Support/RustDB/studio.rdb</code> (created empty on first launch)</td><td><code>~/Library/Logs/RustDB/</code> (kept separate from databases)</td></tr>
+    </tbody>
+  </table>`
+)}
+
+<h2 id="upgrade-uninstall">Upgrade and uninstall</h2>
+<ul>
+  <li><strong>Upgrade:</strong> Replacing <code>/Applications/RustDB.app</code> (or rebuilding binaries from source) replaces program files only and preserves your existing <code>.rdb</code> files. Always run <code>rustdb-cli backup</code> before upgrading across future format versions.</li>
+  <li><strong>Uninstall:</strong> Drag <code>RustDB.app</code> to Trash (and remove <code>~/.local/bin/rustdb-cli</code> if you explicitly created that symlink). Your databases under <code>~/Library/Application Support/RustDB/</code> remain untouched unless you explicitly delete them.</li>
 </ul>
 `,
   },
+
   {
     slug: "operations/security",
-    section: "Guides & Operations",
+    section: "Operations",
     title: "Security & Threat Model",
-    description: "Implemented mitigations, loopback boundaries, and vulnerability reporting.",
-    audience: "Security reviewers",
-    status: "Verified",
+    description: "Implemented safeguards, loopback server boundaries, and vulnerability reporting.",
     body: `
-<p>Full details are maintained in <code>SECURITY.md</code> at the repository root. Key verified boundaries:</p>
+<p>Maintained in <a href="${REPO_URL}/blob/main/SECURITY.md"><code>SECURITY.md</code></a>. Verified boundaries:</p>
 <ul>
-  <li><strong>Zero stacked SQL execution:</strong> Single-statement parser rejects multi-statement payloads before execution.</li>
-  <li><strong>Bounded decoding:</strong> Malformed length prefixes in <code>.rdb</code> snapshots cannot trigger unbounded memory allocations.</li>
-  <li><strong>XSS-safe UI:</strong> Studio and the Browser Playground render all untrusted database text strictly via <code>textContent</code> and ship a strict Content-Security-Policy header.</li>
-  <li><strong>Not production auth:</strong> Do not expose <code>rustdb-server</code> publicly; <code>Demo Role</code> is a local educational AST filter.</li>
+  <li><strong>Single-statement SQL guard:</strong> Stacked multi-statement SQL injection strings are rejected before execution.</li>
+  <li><strong>Bounded binary decoding:</strong> Explicit table, column, row, text, and snapshot caps prevent unbounded allocation from crafted <code>.rdb</code> files.</li>
+  <li><strong>Strict UI CSP &amp; XSS protection:</strong> Studio and this site render untrusted database text with <code>textContent</code> and enforce a strict Content-Security-Policy with zero inline styles or scripts.</li>
+  <li><strong>Local loopback only:</strong> <code>rustdb-server</code> validates loopback <code>Host</code>/<code>Origin</code> headers and requires an <code>X-RustDB-Token</code> header on writes, but does not provide authentication, TLS, or real RBAC. Do not expose it to a LAN or public network.</li>
 </ul>
-<p>Report security concerns via the GitHub repository: <a href="https://github.com/AlleyNawaz/RustDB/security" rel="noopener">github.com/AlleyNawaz/RustDB/security</a>.</p>
+<p>Report vulnerabilities via <a href="${REPO_URL}/security">GitHub Security Advisories</a>.</p>
 `,
   },
+
+  /* ============================== PROJECT ============================== */
   {
     slug: "contributing/development",
-    section: "Guides & Operations",
-    title: "Development & Testing",
-    description: "Run the full Rust, Clippy, WebAssembly, benchmark, and static site checks locally.",
-    audience: "Contributors",
-    status: "Verified",
+    section: "Project",
+    title: "Development, Testing & Release Policy",
+    description: "Run Rust checks, benchmark validation, documented example checks, browser QA, and macOS packaging locally.",
     body: `
-<div class="code-block"><div class="code-block-head"><span>bash</span><button class="copy-btn" data-copy-code>Copy</button></div><pre># Full Rust formatting, tests, Clippy, release build, and privacy scan
+<p>Every pull request and release follows verifiable checks documented in <a href="${REPO_URL}/blob/main/CONTRIBUTING.md"><code>CONTRIBUTING.md</code></a>.</p>
+
+<h2 id="checks">Verification commands</h2>
+${codeBlock({
+  lang: "bash",
+  label: "Terminal",
+  code: `# 1. Rust formatting, workspace tests, Clippy (-D warnings), rustdoc, release build
 ./scripts/check-release.sh
 
-# WebAssembly clippy &amp; static site + docs + playground assembly
-cargo clippy -p rustdb-wasm --target wasm32-unknown-unknown -- -D warnings
-./scripts/build-web.sh
+# 2. Verify all 57 documented CLI examples match target/release/rustdb-cli
+node scripts/docs/examples.mjs --check
 
-# Reproducible release benchmarks
-./benchmarks/run.sh</pre></div>
-<p>See <code>CONTRIBUTING.md</code> and <code>docs/internal/CAPABILITY-LEDGER.md</code> for commit conventions and verification gates.</p>
+# 3. Verify roadmap data, ROADMAP.md sync, and benchmark validator tests
+node scripts/site/sync-roadmap.mjs --check
+node --test scripts/site/roadmap.test.mjs scripts/bench/
+
+# 4. Verify contrast tokens and Vercel-equivalent static site build
+node scripts/site/check-contrast.mjs
+scripts/site/vercel-sim.sh`,
+})}
+
+<h2 id="release-policy">Release &amp; versioning policy</h2>
+<ul>
+  <li><strong>No silent unsigned publication:</strong> Production macOS releases require Developer ID Application signing, Apple <code>notarytool</code> Accepted status, stapling, post-staple SHA-256 checksums, and a validated release manifest (<code>.github/workflows/release.yml</code>).</li>
+  <li><strong>Immutable versions:</strong> Published release assets are never overwritten silently; fixes ship under a new version tag.</li>
+  <li><strong>Benchmarks:</strong> Shared CI runs only <code>BENCH_SMOKE=1</code> correctness and schema checks; published numbers come from recorded non-smoke runs validated by <code>scripts/bench/validate.mjs</code>.</li>
+</ul>
 `,
   },
 ];

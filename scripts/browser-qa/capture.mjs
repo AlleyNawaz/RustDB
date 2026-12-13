@@ -25,7 +25,7 @@ const BASE = opt("base", "http://127.0.0.1:4173");
 const OUT = path.resolve(opt("out", "qa-captures"));
 const ROUTES = opt(
   "routes",
-  "/,/docs/,/docs/getting-started/first-query/,/docs/sql/select/,/benchmarks/,/roadmap/,/downloads/,/changelog/"
+  "/,/docs/,/docs/quickstart/,/docs/getting-started/install/,/docs/sql/select/,/docs/compatibility/,/docs/operations/troubleshooting/,/benchmarks/,/roadmap/,/downloads/,/changelog/,/studio/,/playground/"
 ).split(",");
 const WIDTHS = opt("widths", "390,1440").split(",").map(Number);
 const THEMES = opt("themes", "light").split(",");

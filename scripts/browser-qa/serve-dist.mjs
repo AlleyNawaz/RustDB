@@ -51,10 +51,7 @@ function applyHeaders(res, urlPath) {
 }
 
 function redirectTarget(urlPath) {
-  for (const r of vercel.redirects || []) {
-    if (r.source === urlPath || r.source === urlPath.replace(/\/$/, "")) return r.destination;
-  }
-  return null;
+  return (vercel.redirects || []).find((rule) => rule.source === urlPath);
 }
 
 function send(res, status, file, urlPath) {
@@ -70,8 +67,10 @@ const server = http.createServer((req, res) => {
 
   const redirect = redirectTarget(urlPath);
   if (redirect) {
-    res.statusCode = 308;
-    res.setHeader("Location", redirect);
+    res.statusCode = redirect.statusCode ?? (redirect.permanent ? 308 : 307);
+    const target = new URL(redirect.destination, url);
+    for (const [key, value] of url.searchParams) target.searchParams.append(key, value);
+    res.setHeader("Location", target.origin === url.origin ? `${target.pathname}${target.search}${target.hash}` : target.href);
     return res.end();
   }
 

@@ -679,6 +679,43 @@ main:focus {
   opacity: 1;
 }
 
+/* ---------- Downloads, changelog, and Studio ---------- */
+.page-body > .prose:first-child > h2:first-child {
+  margin-top: 0;
+  padding-top: 0;
+}
+.download-release,
+.history-entry + .history-entry {
+  margin-block: var(--s-6);
+  padding-top: var(--s-5);
+  border-top: 1px solid var(--border);
+}
+.download-release > p,
+.history-entry > p,
+.history-entry > ul,
+.download-asset {
+  margin-top: var(--s-3);
+}
+.download-asset {
+  padding: var(--s-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-tech);
+}
+.download-asset .btn {
+  overflow-wrap: anywhere;
+}
+.studio-screenshot {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-tech);
+  overflow: hidden;
+}
+.studio-screenshot img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
 /* ---------- Code blocks ---------- */
 .code {
   margin: 0;
@@ -1106,6 +1143,27 @@ details.disclosure[open] > summary::before {
   color: var(--text);
   text-decoration: underline;
 }
+.docs-toc-mobile {
+  display: none;
+  margin-top: var(--s-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-tech);
+  padding: 0 var(--s-4);
+  background: var(--surface);
+}
+.docs-toc-mobile > summary {
+  font-size: var(--fs-small);
+  color: var(--text-2);
+}
+.docs-toc-mobile ul {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 var(--s-3);
+  font-size: var(--fs-small);
+}
+.docs-toc-mobile li + li {
+  margin-top: var(--s-2);
+}
 .docs-nav-toggle {
   display: none;
 }
@@ -1143,6 +1201,9 @@ details.disclosure[open] > summary::before {
   }
   .docs-toc {
     display: none;
+  }
+  .docs-toc-mobile {
+    display: block;
   }
 }
 @media (max-width: 899px) {
@@ -2091,6 +2152,20 @@ details.disclosure[open] > summary::before {
     grid-template-columns: 1fr;
     gap: 2px;
   }
+}
+
+.doc-figure {
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-tech);
+  overflow: hidden;
+  background: var(--surface);
+}
+.doc-figure figcaption {
+  padding: var(--s-2) var(--s-4);
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-small);
+  color: var(--text-2);
 }
 
 /* ---------- Utility ---------- */

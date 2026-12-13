@@ -2,7 +2,7 @@ name: RustDB CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, overhaul/product-experience]
   pull_request:
     branches: [main]
 
@@ -12,7 +12,7 @@ permissions:
 jobs:
   rust-check:
     name: Format, Clippy, Test, Docs, and Release Build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -43,3 +43,23 @@ jobs:
 
       - name: Verify static editorial site, docs portal, and playground assembly
         run: bash scripts/build-web.sh --prebuilt-ok
+
+      - name: Check benchmark data, roadmap, release manifest, contrast, and CLI examples
+        run: |
+          node --test scripts/bench/*.test.mjs scripts/site/*.test.mjs
+          node scripts/site/sync-roadmap.mjs --check
+          node scripts/release/release-manifest.mjs validate site/data/release-manifest.json
+          node scripts/site/check-contrast.mjs
+          node scripts/docs/examples.mjs --check
+
+      - name: Simulate the Vercel upload and build
+        run: bash scripts/site/vercel-sim.sh
+
+      - name: Check browser interactions and responsive layouts
+        run: |
+          node scripts/browser-qa/serve-dist.mjs &
+          server_pid=$!
+          trap 'kill "$server_pid"' EXIT
+          curl --retry 10 --retry-connrefused --fail --silent --show-error http://127.0.0.1:4173/ --output /dev/null
+          node scripts/browser-qa/interactions.mjs
+          node scripts/browser-qa/capture.mjs --out "$RUNNER_TEMP/rustdb-site-qa" --themes light,dark --strict

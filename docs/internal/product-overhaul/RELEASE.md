@@ -85,7 +85,7 @@ Runner labels were checked against the actions/runner-images README on 2026-12-1
 2. `git tag -a vX.Y.Z -m "RustDB X.Y.Z" <commit> && git push origin vX.Y.Z`.
 3. Approve the `release` environment. Wait for the draft release.
 4. Download a DMG and check `shasum -a 256 -c SHA256SUMS`, `gh attestation verify RustDB-X.Y.Z-macos-arm64.dmg --repo AlleyNawaz/RustDB`, `spctl -a -t open --context context:primary-signature -vv <dmg>`, and `xcrun stapler validate <dmg>`. Install it on a clean Mac account from the downloaded (quarantined) file.
-5. Publish the draft by hand. Point the site at `release-manifest.json` only after publishing, because its URLs are the public `/releases/download/vX.Y.Z/...` URLs.
+5. Publish the draft by hand. Merge the published release's entry into `site/data/release-manifest.json` only after publishing, because the entry links to the public `/releases/download/vX.Y.Z/...` assets. The site build validates this file before rendering Downloads and serving `/release-manifest.json`.
 
 **Rollback**: never replace or delete published assets. Mark a bad release as such in its notes (or unpublish the draft), fix it, and ship a new version (X.Y.Z+1). The manifest generator refuses to overwrite an existing version (`--base`).
 

@@ -161,7 +161,7 @@ export function renderRoadmap({ roadmap, site }) {
     counts.released === 0
       ? `<div class="notice is-info rm-release-note">
     <p class="notice-title">Current release state: 0 items marked Released</p>
-    <p>No tagged GitHub release has been published yet. Engine and tooling work that is already merged on <code>main</code> appears below as <strong>In progress</strong> with commit and test evidence until the first signed release ships. See <a href="/downloads/">Downloads</a> and <a href="/changelog/">Changelog</a>.</p>
+    <p>Engine and tooling work may appear as <strong>In progress</strong> with commit and test evidence until it is included in a verified public release. See <a href="/downloads/">Downloads</a> for installer availability.</p>
   </div>`
       : ""
   }

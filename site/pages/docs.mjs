@@ -1,43 +1,23 @@
-// Documentation shell: sidebar, article, on-page outline, pager.
+// Documentation shell: sidebar, article, desktop sticky outline, compact mobile outline, pager.
 
 import { escapeHtml, slugify, stripHtml } from "../lib/html.mjs";
-import { renderLayout } from "../lib/layout.mjs";
+import { renderLayout, REPO_URL } from "../lib/layout.mjs";
 
-/** Add ids and anchor links to h2/h3, and return the outline. */
+/** Add ids and anchor links to h2/h3, and return the h2 outline. */
 export function addHeadingAnchors(html) {
   const outline = [];
   const used = new Set();
-  const out = html.replace(/<(h[23])(\s+id="([^"]+)")?([^>]*)>([\s\S]*?)<\/\1>/gi, (m, tag, _idAttr, id, rest, inner) => {
-    let slug = id || slugify(stripHtml(inner));
-    while (used.has(slug)) slug += "-x";
-    used.add(slug);
-    if (tag.toLowerCase() === "h2") outline.push({ id: slug, text: stripHtml(inner) });
-    return `<${tag} id="${slug}"${rest}>${inner}<a class="anchor" href="#${slug}" aria-label="Link to this section">#</a></${tag}>`;
-  });
+  const out = html.replace(
+    /<(h[23])(\s+id="([^"]+)")?([^>]*)>([\s\S]*?)<\/\1>/gi,
+    (_m, tag, _idAttr, id, rest, inner) => {
+      let slug = id || slugify(stripHtml(inner));
+      while (used.has(slug)) slug += "-x";
+      used.add(slug);
+      if (tag.toLowerCase() === "h2") outline.push({ id: slug, text: stripHtml(inner) });
+      return `<${tag} id="${slug}"${rest}>${inner}<a class="anchor" href="#${slug}" aria-label="Link to this section">#</a></${tag}>`;
+    }
+  );
   return { html: out, outline };
-}
-
-/** Temporary: convert markup written for the previous stylesheet. Removed once docs content is rewritten. */
-export function upgradeLegacyDocMarkup(html) {
-  let lastHeading = "Table";
-  return html
-    .replace(
-      /<div class="code-block"><div class="code-block-head"><span>([^<]*)<\/span>(<button[^>]*>Copy<\/button>)?<\/div><pre>([\s\S]*?)<\/pre><\/div>/g,
-      (m, lang, btn, code) => {
-        const output = lang.trim().toLowerCase() === "output";
-        return `<figure class="code${output ? " is-output" : ""}"><div class="code-head"><span>${lang}</span>${
-          btn && !output ? '<button type="button" class="copy-btn" data-copy>Copy</button>' : ""
-        }</div><pre tabindex="0"><code>${code}</code></pre></figure>`;
-      }
-    )
-    .replace(/<h2[^>]*>([\s\S]*?)<\/h2>|<div class="table-wrap">\s*<table class="data-table">/g, (m, heading) => {
-      if (heading !== undefined) {
-        lastHeading = stripHtml(heading);
-        return m;
-      }
-      return `<div class="table-scroll" role="region" aria-label="${escapeHtml(lastHeading)}" tabindex="0"><table class="data">`;
-    })
-    .replace(/class="callout"/g, 'class="notice is-info"');
 }
 
 export function renderDocsSidebar(groups, pageMap, currentSlug) {
@@ -61,11 +41,17 @@ function docsToggle() {
 }
 
 export function renderDocPage({ page, body, prev, next, groups, pageMap, site }) {
-  const { html, outline } = addHeadingAnchors(upgradeLegacyDocMarkup(body));
-  const toc = outline.length
-    ? `<aside class="docs-toc" aria-label="On this page"><h2>On this page</h2><ul>${outline
-        .map((h) => `<li><a href="#${h.id}">${escapeHtml(h.text)}</a></li>`)
-        .join("")}</ul></aside>`
+  const { html, outline } = addHeadingAnchors(body);
+  const outlineItems = outline
+    .map((h) => `<li><a href="#${h.id}">${escapeHtml(h.text)}</a></li>`)
+    .join("");
+
+  const tocDesktop = outline.length
+    ? `<aside class="docs-toc" aria-label="On this page"><h2>On this page</h2><ul>${outlineItems}</ul></aside>`
+    : "";
+
+  const tocMobile = outline.length > 1
+    ? `<details class="disclosure docs-toc-mobile"><summary>On this page (${outline.length} sections)</summary><ul>${outlineItems}</ul></details>`
     : "";
 
   const pager = `<nav class="docs-pager" aria-label="Previous and next pages">${
@@ -81,13 +67,14 @@ export function renderDocPage({ page, body, prev, next, groups, pageMap, site })
       <h1>${escapeHtml(page.title)}</h1>
       <p class="lead">${escapeHtml(page.description)}</p>
       <div class="doc-facts">
-        <span>Applies to: <strong>engine ${escapeHtml(site.engineVersion)}</strong> (unreleased, built from source)</span>
-        <span>Docs revision: <a href="https://github.com/AlleyNawaz/RustDB/commit/${escapeHtml(site.commit)}"><code>${escapeHtml(site.commitShort)}</code></a></span>
+        <span>Applies to <strong>engine ${escapeHtml(site.engineVersion)}</strong>${site.engineReleased ? "" : " (unreleased preview)"}</span>
+        <span>Revision: <a href="${REPO_URL}/commit/${escapeHtml(site.commit)}"><code>${escapeHtml(site.commitShort)}</code></a></span>
       </div>
+      ${tocMobile}
       <div class="prose">${html}</div>
       ${pager}
     </article>
-    ${toc}
+    ${tocDesktop}
   </div>
 </div>`;
 
@@ -120,10 +107,10 @@ export function renderDocsIndex({ groups, pageMap, site, intro }) {
     <article class="docs-main">
       ${docsToggle()}
       <h1>RustDB documentation</h1>
-      <p class="lead">Install RustDB, run a first query, and look up exactly what the engine supports today.</p>
+      <p class="lead">Install RustDB, run a first query, look up supported SQL, and fix common errors.</p>
       <div class="doc-facts">
-        <span>Applies to: <strong>engine ${escapeHtml(site.engineVersion)}</strong> (unreleased, built from source)</span>
-        <span>Docs revision: <code>${escapeHtml(site.commitShort)}</code></span>
+        <span>Applies to <strong>engine ${escapeHtml(site.engineVersion)}</strong>${site.engineReleased ? "" : " (unreleased preview)"}</span>
+        <span>Revision: <a href="${REPO_URL}/commit/${escapeHtml(site.commit)}"><code>${escapeHtml(site.commitShort)}</code></a></span>
       </div>
       ${intro}
       <div class="prose docs-index">${sections}</div>
@@ -133,7 +120,8 @@ export function renderDocsIndex({ groups, pageMap, site, intro }) {
 
   return renderLayout({
     title: "Documentation",
-    description: "Install RustDB, run a first query, and look up the supported SQL, CLI commands, storage format, and limits.",
+    description:
+      "Install RustDB, run a first query, and look up the supported SQL, CLI commands, storage format, troubleshooting, and limits.",
     path: "/docs/",
     activeNav: "docs",
     content,

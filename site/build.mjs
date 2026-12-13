@@ -7,17 +7,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { validateManifest } from "../scripts/release/release-manifest.mjs";
 import { DOC_GROUPS, DOC_PAGES } from "./docs-data.mjs";
-import {
-  renderChangelogPage,
-  renderDownloadsPage,
-  renderStudioPage,
-  stripHtml,
-} from "./pages.mjs";
+import { stripHtml } from "./lib/html.mjs";
+import { ORIGIN } from "./lib/layout.mjs";
 import { renderDocPage, renderDocsIndex } from "./pages/docs.mjs";
 import { renderHome } from "./pages/home.mjs";
 import { renderRoadmap } from "./pages/roadmap.mjs";
 import { renderBenchmarks } from "./pages/benchmarks.mjs";
+import { renderDownloads } from "./pages/downloads.mjs";
+import { renderChangelog } from "./pages/changelog.mjs";
+import { renderStudio } from "./pages/studio.mjs";
 import { loadBenchmarks } from "./lib/bench.mjs";
 import { loadRoadmap } from "./lib/roadmap.mjs";
 import { renderNotFound } from "./pages/not-found.mjs";
@@ -92,17 +92,21 @@ function main() {
   const wasmBytes = fs.statSync(wasmBinaryPath).size;
   const wasmSizeKb = `${Math.round(wasmBytes / 1024)} KB`;
 
-  const manifest = readJson("benchmarks/results/latest/manifest.json");
-  const metrics = readJson("benchmarks/results/latest/metrics.json");
-  const correctness = readJson("benchmarks/results/latest/correctness.json");
-  if (!correctness.all_passed) {
-    throw new Error("Refusing to publish benchmark results with correctness.all_passed !== true.");
+  const legacyManifest = readJson("benchmarks/results/latest/manifest.json");
+  if (!readJson("benchmarks/results/latest/correctness.json").all_passed) {
+    throw new Error("Refusing to publish legacy benchmark results that failed correctness checks.");
   }
+  const releaseManifest = readJson("site/data/release-manifest.json");
+  const manifestCheck = validateManifest(releaseManifest);
+  if (!manifestCheck.ok) throw new Error(`Invalid release manifest:\n${manifestCheck.errors.join("\n")}`);
 
+  const releases = [...releaseManifest.releases].sort((a, b) => b.date.localeCompare(a.date));
+  const hasSignedRelease = releases.some((release) => release.channel !== "unsigned-preview");
   const site = siteFacts();
+  site.engineReleased = releases.some((release) => release.version === site.engineVersion);
   const bench = loadBenchmarks();
   const roadmap = loadRoadmap();
-  const ctx = { manifest, metrics, correctness, wasmBytes, wasmSizeKb, site, bench, roadmap };
+  const ctx = { wasmSizeKb, site, bench, roadmap, releases, hasSignedRelease };
 
   fs.rmSync(DIST, { recursive: true, force: true });
   ensureDir(DIST);
@@ -144,11 +148,12 @@ function main() {
 
   // 4. Render primary editorial pages
   writeOut("index.html", renderHome(ctx));
-  writeOut("benchmarks/index.html", renderBenchmarks({ bench, site, legacyManifest: manifest }));
-  writeOut("downloads/index.html", renderDownloadsPage(ctx));
-  writeOut("studio/index.html", renderStudioPage(ctx));
+  writeOut("benchmarks/index.html", renderBenchmarks({ bench, site, legacyManifest }));
+  writeOut("downloads/index.html", renderDownloads(ctx));
+  writeOut("release-manifest.json", `${JSON.stringify(releaseManifest, null, 2)}\n`);
+  writeOut("studio/index.html", renderStudio(ctx));
   writeOut("roadmap/index.html", renderRoadmap(ctx));
-  writeOut("changelog/index.html", renderChangelogPage(ctx));
+  writeOut("changelog/index.html", renderChangelog({ site, changelog: fs.readFileSync(path.join(ROOT, "CHANGELOG.md"), "utf8") }));
   writeOut("404.html", renderNotFound({ site }));
 
   // 5. Render all documentation portal pages in canonical sidebar order
@@ -192,7 +197,7 @@ function main() {
 
   writeOut(
     "docs/index.html",
-    renderDocsIndex({ groups: DOC_GROUPS, pageMap, site, intro: docsIntro() })
+    renderDocsIndex({ groups: DOC_GROUPS, pageMap, site, intro: docsIntro(hasSignedRelease) })
   );
 
   // Add top-level product pages to docs search so users searching for benchmarks/downloads/playground find them
@@ -208,7 +213,7 @@ function main() {
     {
       title: "Benchmarks & Raw JSON Results",
       section: "Product",
-      description: "Reproducible release benchmark measurements, hardware manifest, and honest write costs.",
+      description: "Reproducible benchmark measurements, hardware, and whole-snapshot write costs.",
       url: "/benchmarks/",
       headings: ["Throughput Overview", "Full Workload Metrics", "Hardware Manifest", "Reproduce Locally"],
       body: "PrimaryKeyIndexScan SeqScan ORDER BY LIMIT MemoryStore NativeFileStore reopen benchmark harness.",
@@ -216,15 +221,15 @@ function main() {
     {
       title: "Downloads & Source Build",
       section: "Product",
-      description: "Build rustdb-cli and rustdb-server from source with Cargo or package SHA-256 archives.",
+      description: "Check macOS installer availability, build the CLI and Studio server, or package a local archive.",
       url: "/downloads/",
-      headings: ["Build from Source", "SHA-256 Release Archive", "Verified Platform Matrix"],
-      body: "cargo build release workspace locked macOS arm64 Linux Ubuntu package-release.sh.",
+      headings: ["macOS installer", "Build from source", "Build a local archive"],
+      body: "DMG SHA-256 notarization cargo build release workspace locked macOS arm64 x86_64 Linux Ubuntu package-release.sh.",
     },
     {
       title: "Roadmap",
       section: "Project",
-      description: "Now (Verified), Next (Planned), and Later (Proposed) engineering milestones.",
+      description: "Engineering milestones with status, dependencies, and implementation evidence.",
       url: "/roadmap/",
       headings: ["Now", "Next", "Later"],
       body: "WAL write-ahead logging foreign keys transactions JOIN aggregates B+ tree.",
@@ -232,9 +237,9 @@ function main() {
     {
       title: "Changelog",
       section: "Project",
-      description: "Release history for RustDB Developer Preview.",
+      description: "Development milestones and changes in RustDB, with source commits.",
       url: "/changelog/",
-      headings: ["v0.2.0-dev", "v0.1.0"],
+      headings: ["Unreleased", "v0.2.0-dev", "v0.1.0"],
       body: "Developer preview release notes commits EXPLAIN doctor primary key index.",
     }
   );
@@ -249,7 +254,9 @@ function main() {
   copyFileSafe(wasmBinaryPath, path.join(DIST, "playground/wasm/rustdb_wasm_bg.wasm"));
 
   const rawWorkbenchHtml = fs.readFileSync(path.join(ROOT, "web/index.html"), "utf8");
-  const portalHeadInject = `  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+  const portalHeadInject = `  <meta name="description" content="Run RustDB SQL in a browser with WebAssembly and browser-local database storage.">
+  <link rel="canonical" href="${ORIGIN}/playground/">
+  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="/assets/playground-chrome.css">
   <script src="/assets/playground-mode.js"></script>`;
@@ -293,11 +300,11 @@ function main() {
   ];
   const sitemapXml = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${canonicalUrls.map((u) => `  <url><loc>https://rustdb.vercel.app${u}</loc></url>`).join("\n")}
+${canonicalUrls.map((u) => `  <url><loc>${ORIGIN}${u}</loc></url>`).join("\n")}
 </urlset>
 `;
   writeOut("sitemap.xml", sitemapXml);
-  writeOut("robots.txt", "User-agent: *\nAllow: /\nSitemap: https://rustdb.vercel.app/sitemap.xml\n");
+  writeOut("robots.txt", `User-agent: *\nAllow: /\nSitemap: ${ORIGIN}/sitemap.xml\n`);
 
   // 8. Build-time Automated Integrity, Link, CSP, Em-Dash & Privacy Audits
   verifyDist(DIST);
@@ -307,9 +314,9 @@ ${canonicalUrls.map((u) => `  <url><loc>https://rustdb.vercel.app${u}</loc></url
   );
 }
 
-function docsIntro() {
+function docsIntro(hasSignedRelease) {
   return `<ol class="task-list" aria-label="Start with a task">
-  <li><a href="${ROUTES.install}">Install RustDB</a><span>Build the CLI and Studio server from source. Prebuilt macOS downloads are not published yet.</span></li>
+  <li><a href="${ROUTES.install}">Install RustDB</a><span>${hasSignedRelease ? "Download the macOS installer or build the CLI and Studio server from source." : "Build the CLI and Studio server from source."}</span></li>
   <li><a href="${ROUTES.quickstart}">Run your first query</a><span>Create a database file, add a table and rows, query them, and check they persist.</span></li>
   <li><a href="${ROUTES.compatibility}">Read supported SQL</a><span>What the parser accepts today, what it rejects, and the hard limits.</span></li>
   <li><a href="${ROUTES.troubleshooting}">Fix a problem</a><span>Exit codes, lock conflicts, and common error messages.</span></li>

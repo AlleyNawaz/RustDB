@@ -5,6 +5,38 @@
   "trailingSlash": true,
   "buildCommand": "bash scripts/build-web.sh --prebuilt-ok",
   "outputDirectory": "dist",
+  "redirects": [
+    {
+      "source": "/docs/getting-started/first-query",
+      "destination": "/docs/quickstart/",
+      "permanent": true
+    },
+    {
+      "source": "/docs/getting-started/first-query/",
+      "destination": "/docs/quickstart/",
+      "permanent": true
+    },
+    {
+      "source": "/docs/getting-started/restart",
+      "destination": "/docs/quickstart/#persistence",
+      "permanent": true
+    },
+    {
+      "source": "/docs/getting-started/restart/",
+      "destination": "/docs/quickstart/#persistence",
+      "permanent": true
+    },
+    {
+      "source": "/docs/getting-started/server",
+      "destination": "/docs/operations/local-server/",
+      "permanent": true
+    },
+    {
+      "source": "/docs/getting-started/server/",
+      "destination": "/docs/operations/local-server/",
+      "permanent": true
+    }
+  ],
   "headers": [
     {
       "source": "/playground/wasm/(.*)\\.wasm",
