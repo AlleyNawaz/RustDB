@@ -196,16 +196,36 @@ function closeConfirmDialog() {
   }
 }
 
-/* Theme Handling (verified Dark & Light parity) */
+/* Theme Handling (verified Dark & Light parity, synced with Data Foundry site) */
 function initTheme() {
-  const saved = localStorage.getItem("rustdb_theme");
-  const initial = saved === "light" ? "light" : "dark";
-  applyTheme(initial);
+  let saved = null;
+  try {
+    saved = localStorage.getItem("rustdb-theme") || localStorage.getItem("rustdb_theme");
+  } catch {
+    saved = null;
+  }
+  const attr = document.documentElement.getAttribute("data-theme");
+  let initial = "dark";
+  if (saved === "light" || saved === "dark") {
+    initial = saved;
+  } else if (attr === "light" || attr === "dark") {
+    initial = attr;
+  } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) {
+    initial = "light";
+  }
+  applyTheme(initial, saved === "light" || saved === "dark");
 }
 
-function applyTheme(theme) {
+function applyTheme(theme, persist = true) {
   document.documentElement.setAttribute("data-theme", theme);
-  localStorage.setItem("rustdb_theme", theme);
+  if (persist) {
+    try {
+      localStorage.setItem("rustdb-theme", theme);
+      localStorage.setItem("rustdb_theme", theme);
+    } catch {
+      // Storage may be disabled in private contexts.
+    }
+  }
   const nextLabel = theme === "dark" ? "Light Theme" : "Dark Theme";
   el["theme-toggle"].textContent = nextLabel;
   el["theme-toggle"].setAttribute("aria-label", `Switch to ${theme === "dark" ? "light" : "dark"} theme`);
