@@ -2,7 +2,7 @@ name: RustDB CI
 
 on:
   push:
-    branches: [main, overhaul/product-experience]
+    branches: [main, overhaul/product-experience, "feat/**"]
   pull_request:
     branches: [main]
 

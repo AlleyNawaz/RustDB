@@ -20,6 +20,7 @@ on:
     branches:
       - main
       - "overhaul/**"
+      - "feat/**"
     paths:
       - "crates/**"
       - "packaging/**"
