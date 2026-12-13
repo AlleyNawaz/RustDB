@@ -1,0 +1,2 @@
+# Smoke-mode runs (BENCH_SMOKE=1) use tiny op counts and are never publishable.
+results/smoke/
