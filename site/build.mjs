@@ -9,7 +9,6 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { DOC_GROUPS, DOC_PAGES } from "./docs-data.mjs";
 import {
-  renderBenchmarksPage,
   renderChangelogPage,
   renderDownloadsPage,
   renderStudioPage,
@@ -18,6 +17,7 @@ import {
 import { renderDocPage, renderDocsIndex } from "./pages/docs.mjs";
 import { renderHome } from "./pages/home.mjs";
 import { renderRoadmap } from "./pages/roadmap.mjs";
+import { renderBenchmarks } from "./pages/benchmarks.mjs";
 import { loadBenchmarks } from "./lib/bench.mjs";
 import { loadRoadmap } from "./lib/roadmap.mjs";
 import { renderNotFound } from "./pages/not-found.mjs";
@@ -124,17 +124,27 @@ function main() {
     copyFileSafe(src, path.join(DIST, "assets/screenshots", name));
   }
 
-  // 3. Copy raw benchmark JSON artifacts
-  for (const file of ["manifest.json", "metrics.json", "correctness.json"]) {
+  // 3. Copy validated benchmark v1 artifacts (+ preserved legacy run clearly separated)
+  if (bench.state === "ok") {
     copyFileSafe(
-      path.join(ROOT, "benchmarks/results/latest", file),
-      path.join(DIST, "benchmarks/raw", file)
+      path.join(ROOT, "benchmarks/results/summary.json"),
+      path.join(DIST, "benchmarks/raw/summary.json")
     );
+    copyFileSafe(
+      path.join(ROOT, bench.resultsRel),
+      path.join(DIST, "benchmarks/raw/results.json")
+    );
+  }
+  for (const file of ["manifest.json", "metrics.json", "correctness.json"]) {
+    const legacySrc = path.join(ROOT, "benchmarks/results/latest", file);
+    if (fs.existsSync(legacySrc)) {
+      copyFileSafe(legacySrc, path.join(DIST, "benchmarks/raw/legacy", file));
+    }
   }
 
   // 4. Render primary editorial pages
   writeOut("index.html", renderHome(ctx));
-  writeOut("benchmarks/index.html", renderBenchmarksPage(ctx));
+  writeOut("benchmarks/index.html", renderBenchmarks({ bench, site, legacyManifest: manifest }));
   writeOut("downloads/index.html", renderDownloadsPage(ctx));
   writeOut("studio/index.html", renderStudioPage(ctx));
   writeOut("roadmap/index.html", renderRoadmap(ctx));
