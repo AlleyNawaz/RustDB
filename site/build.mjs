@@ -12,12 +12,13 @@ import {
   renderBenchmarksPage,
   renderChangelogPage,
   renderDownloadsPage,
-  renderHomePage,
   renderRoadmapPage,
   renderStudioPage,
   stripHtml,
 } from "./pages.mjs";
 import { renderDocPage, renderDocsIndex } from "./pages/docs.mjs";
+import { renderHome } from "./pages/home.mjs";
+import { loadBenchmarks } from "./lib/bench.mjs";
 import { renderNotFound } from "./pages/not-found.mjs";
 import { ROUTES } from "./lib/routes.mjs";
 
@@ -98,7 +99,8 @@ function main() {
   }
 
   const site = siteFacts();
-  const ctx = { manifest, metrics, correctness, wasmBytes, wasmSizeKb, site };
+  const bench = loadBenchmarks();
+  const ctx = { manifest, metrics, correctness, wasmBytes, wasmSizeKb, site, bench };
 
   fs.rmSync(DIST, { recursive: true, force: true });
   ensureDir(DIST);
@@ -129,7 +131,7 @@ function main() {
   }
 
   // 4. Render primary editorial pages
-  writeOut("index.html", renderHomePage(ctx));
+  writeOut("index.html", renderHome(ctx));
   writeOut("benchmarks/index.html", renderBenchmarksPage(ctx));
   writeOut("downloads/index.html", renderDownloadsPage(ctx));
   writeOut("studio/index.html", renderStudioPage(ctx));
