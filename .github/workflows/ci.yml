@@ -41,6 +41,9 @@ jobs:
       - name: Build release binaries
         run: cargo build --release --workspace --locked
 
+      - name: Install website build dependencies
+        run: npm ci --include=dev
+
       - name: Verify static editorial site, docs portal, and playground assembly
         run: bash scripts/build-web.sh --prebuilt-ok
 

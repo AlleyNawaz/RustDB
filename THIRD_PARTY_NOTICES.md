@@ -17,7 +17,9 @@ The workspace uses the following verified direct third-party crates (resolved fr
 
 Total resolved Cargo packages across workspace and dev-dependencies: `71` (see `Cargo.lock` for exact transitive versions).
 
-## Website fonts
+## Website assets
+
+The homepage query illustration uses [Three.js](https://github.com/mrdoob/three.js) under the MIT license. Its license ships at `/assets/licenses/LICENSE-Three.js.txt`. The site uses [esbuild](https://github.com/evanw/esbuild), also under the MIT license, to bundle the illustration. See `package-lock.json` for installed versions.
 
 The public website (`site/assets/fonts/`) self-hosts latin subsets of IBM Plex Sans (400, 400 italic, 500, 600) and IBM Plex Mono (400, 500), taken from the `@fontsource/ibm-plex-sans` 5.3.1 and `@fontsource/ibm-plex-mono` 5.3.2 packages. Copyright IBM Corp. Licensed under the SIL Open Font License 1.1; the licence texts ship next to the font files (`LICENSE-IBM-Plex-Sans.txt`, `LICENSE-IBM-Plex-Mono.txt`).
 

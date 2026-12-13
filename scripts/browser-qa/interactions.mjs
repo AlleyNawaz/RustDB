@@ -160,13 +160,31 @@ async function main() {
     await page.viewport(1440, 900);
     await page.goto(`${BASE}/`);
     check("home demo shows one panel after enhancement", (await page.eval(`[...document.querySelectorAll(".demo-panel")].filter(p => !p.hidden).length`)) === 1);
+    const animated = await until(page, `document.querySelector("[data-query-scene]").dataset.renderer === "webgl"`);
+    check("home shows the WebGL illustration or its static fallback", animated || await page.eval(`getComputedStyle(document.querySelector(".query-scene-static")).visibility === "visible"`));
+    if (animated) {
+      await page.click("[data-scene-pause]");
+      check("the Three.js animation can be paused", (await page.eval(`document.querySelector("[data-scene-pause]").textContent`)) === "Play motion");
+      await page.click("[data-scene-pause]");
+      check("the Three.js animation can be resumed", (await page.eval(`document.querySelector("[data-scene-pause]").textContent`)) === "Pause motion");
+    }
     await page.click("#demo-tab-query");
     await page.key("ArrowRight");
     check("ArrowRight moves to the Plan tab", (await page.eval(`document.activeElement.id`)) === "demo-tab-plan");
     check("Plan panel is shown", (await page.eval(`!document.getElementById("demo-panel-plan").hidden`)));
     check("Plan panel contains real EXPLAIN output", /PrimaryKeyIndexScan/.test(await page.eval(`document.getElementById("demo-panel-plan").textContent`)));
+    check("Plan tab changes the illustration", await page.eval(`document.querySelector("[data-query-scene]").dataset.mode === "plan" && document.querySelector("[data-scene-caption]").textContent.includes("primary-key")`));
     await page.key("End");
     check("End moves to the last tab", (await page.eval(`document.activeElement.id`)) === "demo-tab-error");
+    check("Constraint tab changes the illustration", await page.eval(`document.querySelector("[data-query-scene]").dataset.mode === "error"`));
+
+    await page.media({ reducedMotion: "reduce" });
+    check("changing to reduced motion shows the still illustration", await until(page, `getComputedStyle(document.querySelector(".query-scene-static")).visibility === "visible" && getComputedStyle(document.querySelector("[data-scene-pause]")).display === "none"`));
+    await page.viewport(320, 840, { mobile: true });
+    await page.goto(`${BASE}/`);
+    check("reduced motion skips loading Three.js", await page.eval(`!performance.getEntriesByType("resource").some((entry) => new URL(entry.name).pathname === "/assets/query-scene.js")`));
+    check("the illustration fits inside the narrow mobile layout", await page.eval(`document.querySelector("[data-query-scene]").getBoundingClientRect().right <= document.documentElement.clientWidth`));
+    await page.media({ reducedMotion: "no-preference" });
 
     // --- Roadmap filters, URL query, empty state, reset, disclosure ---
     await page.viewport(1440, 900);

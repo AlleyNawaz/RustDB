@@ -8,9 +8,9 @@ import { sourceLink } from "../lib/bench.mjs";
 
 function demoPanel() {
   const tabs = [
-    { id: "query", label: "Query", s: step("first-session", "select-done") },
-    { id: "plan", label: "Plan", s: step("first-session", "explain") },
-    { id: "error", label: "Constraint", s: step("first-session", "duplicate") },
+    { id: "query", label: "Query", illustration: "Filter matching rows", s: step("first-session", "select-done") },
+    { id: "plan", label: "Plan", illustration: "Follow a primary-key lookup", s: step("first-session", "explain") },
+    { id: "error", label: "Constraint", illustration: "Reject a duplicate key", s: step("first-session", "duplicate") },
   ];
   return `<div class="demo" data-demo>
   <div class="demo-head">
@@ -18,10 +18,16 @@ function demoPanel() {
       ${tabs
         .map(
           (t, i) =>
-            `<button type="button" role="tab" id="demo-tab-${t.id}" aria-controls="demo-panel-${t.id}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}">${t.label}</button>`
+            `<button type="button" role="tab" id="demo-tab-${t.id}" data-mode="${t.id}" data-illustration="${t.illustration}" aria-controls="demo-panel-${t.id}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}">${t.label}</button>`
         )
         .join("")}
     </div>
+  </div>
+  <div class="query-scene" data-query-scene data-mode="query" data-renderer="static">
+    <div class="query-scene-static" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+    <canvas aria-hidden="true"></canvas>
+    <button type="button" class="query-scene-pause" data-scene-pause hidden>Pause motion</button>
+    <p class="query-scene-caption"><span>SQL illustration</span><strong data-scene-caption>${tabs[0].illustration}</strong></p>
   </div>
   ${tabs
     .map(
@@ -31,9 +37,9 @@ function demoPanel() {
   </div>`
     )
     .join("")}
-  <p class="demo-caption">Recorded output from <code>${escapeHtml(RECORDING.version.replace(/ \(.*/, ""))}</code> at commit <code>${escapeHtml(
+  <p class="demo-caption">CLI output recorded with <code>${escapeHtml(RECORDING.version.replace(/ \(.*/, ""))}</code> at commit <code>${escapeHtml(
     RECORDING.commit.slice(0, 7)
-  )}</code>. Not a live terminal.</p>
+  )}</code>.</p>
 </div>`;
 }
 
@@ -74,14 +80,14 @@ export function renderHome({ site, bench, hasSignedRelease }) {
     <div class="hero-copy">
       <p class="hero-status"><span class="status" data-status="preview">Developer preview</span><span>Engine ${escapeHtml(
         site.engineVersion
-      )}${site.engineReleased ? "" : ", unreleased"}. <a href="/changelog/">What changed</a></span></p>
-      <h1>A single-file SQL database engine, written in Rust and small enough to read.</h1>
-      <p class="hero-lead">RustDB keeps your tables in one <code>.rdb</code> file and runs a deliberately small SQL subset: typed tables, primary keys, filtered and sorted queries, and <code>EXPLAIN</code>. Use it from the command line, a local Studio, Rust code, or the browser.</p>
+      )}${site.engineReleased ? "" : " unreleased"} · <a href="/changelog/">Changelog</a></span></p>
+      <h1>A single-file SQL database, written in Rust.</h1>
+      <p class="hero-lead">Create typed tables, query them with a focused SQL subset, and store everything in one <code>.rdb</code> file. Use RustDB from the CLI, Studio, Rust, or your browser.</p>
       <div class="btn-row">
         <a class="btn btn-primary" href="${hasSignedRelease ? "/downloads/" : ROUTES.install}">Install RustDB</a>
         <a class="btn btn-secondary" href="${ROUTES.quickstart}">Run your first query</a>
       </div>
-      <p class="hero-note">${hasSignedRelease ? "Install on macOS or build from source with Cargo." : `Build from source with Cargo. See <a href="/downloads/">Downloads</a> for macOS installer status.`} Or <a href="/playground/">try the browser playground</a>.</p>
+      <p class="hero-note">${hasSignedRelease ? "Install on macOS or build with Cargo." : "Build from source with Cargo."} Or <a href="/playground/">try the browser playground</a>.</p>
     </div>
     <div class="hero-demo">
       ${demoPanel()}
@@ -89,7 +95,7 @@ export function renderHome({ site, bench, hasSignedRelease }) {
   </div>
 </section>
 
-<section class="section" aria-labelledby="today">
+<section class="section" aria-labelledby="today" data-enter>
   <div class="container split">
     <div class="split-head">
       <h2 id="today">What RustDB does today</h2>
@@ -121,7 +127,7 @@ export function renderHome({ site, bench, hasSignedRelease }) {
   </div>
 </section>
 
-<section class="section" aria-labelledby="path">
+<section class="section" aria-labelledby="path" data-enter>
   <div class="container">
     <div class="section-head">
       <h2 id="path">From install to result</h2>
@@ -156,7 +162,7 @@ export function renderHome({ site, bench, hasSignedRelease }) {
   </div>
 </section>
 
-<section class="section" aria-labelledby="file">
+<section class="section" aria-labelledby="file" data-enter>
   <div class="container split">
     <div class="split-head">
       <h2 id="file">One file you can inspect</h2>
@@ -169,7 +175,7 @@ export function renderHome({ site, bench, hasSignedRelease }) {
   </div>
 </section>
 
-<section class="section" aria-labelledby="perf">
+<section class="section" aria-labelledby="perf" data-enter>
   <div class="container">
     <div class="section-head">
       <h2 id="perf">Performance, with its cost stated</h2>
@@ -178,7 +184,7 @@ export function renderHome({ site, bench, hasSignedRelease }) {
   </div>
 </section>
 
-<section class="section" aria-labelledby="next">
+<section class="section" aria-labelledby="next" data-enter>
   <div class="container">
     <div class="section-head">
       <h2 id="next">Choose your next step</h2>

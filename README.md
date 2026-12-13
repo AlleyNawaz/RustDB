@@ -13,7 +13,7 @@ RustDB does **not** use SQLite, MySQL, PostgreSQL, or any external embedded data
 - **University Records Demonstration (`UniversityService`):** Normalized 4-table university schema (`departments`, `students`, `courses`, `enrollments`) with synthetic data, linked enrollments view, and explicit application-side referential integrity and uniqueness checks.
 - **Command-Line Interface & REPL (`crates/cli`):** `create`, `seed`, `open` (multiline REPL with `.tables`, `.schema`, `.inspect`, `.backup`, `.help`, `.exit`), `exec`, `script`, `tables`, `schema`, `inspect`, read-only `doctor [db_path]`, `backup`, validated `restore --confirm`, `--version`, and structured exit codes (`0`/`2`/`3`/`4`).
 - **Database Workbench GUI (`crates/server` + `web/`):** Loopback-only (`127.0.0.1`) Axum HTTP server with anti-CSRF token, dark/light themes, table explorer, schema viewer, SQL editor, results grid, university CRUD tabs, educational AST-checked role simulator (`Viewer`, `Editor`, `Admin`), and live Engine Inspector (tokens, AST JSON, execution steps, `RUSTDB01` hex dump).
-- **Product site, documentation, and browser playground (`site/` + `crates/wasm`):** The zero-dependency site builder assembles task-based docs with CLI-verified examples (`/docs/`), reproducible benchmark results (`/benchmarks/`), installer status and source build instructions (`/downloads/`), and the IndexedDB-backed WebAssembly playground (`/playground/`).
+- **Product site, documentation, and browser playground (`site/` + `crates/wasm`):** The static site includes an interactive Three.js query illustration, task-based docs with CLI-verified examples (`/docs/`), reproducible benchmark results (`/benchmarks/`), and the IndexedDB-backed WebAssembly playground (`/playground/`).
 - **Reproducible Release Benchmarks (`benchmarks/`):** Seeded release harness measuring PK hash lookup (`467k ops/s`), `SeqScan` (`112k ops/s`), compound `WHERE + ORDER BY LIMIT` (`44k ops/s`), ephemeral insert, whole-snapshot atomic disk insert (`111.6 ops/s`), and database reopen with raw JSON artifacts.
 
 ## Workbench Screenshots
@@ -40,7 +40,7 @@ rustdb/
 │   ├── server/                # Local 127.0.0.1 Axum workbench server (rustdb-server)
 │   └── wasm/                  # wasm-bindgen adapter for browser playground (rustdb-wasm)
 ├── web/                       # Static HTML/CSS/ES-module workbench UI + compiled web/wasm/ bundle
-├── site/                      # Zero-dependency editorial site & 32-page searchable docs builder -> dist/
+├── site/                      # Product site and searchable docs builder -> dist/
 ├── benchmarks/                # Reproducible release benchmark runner and raw JSON results
 ├── examples/                  # Sample RustDB scripts (university.rsql, demo.rsql)
 ├── mysql/                     # Independent MySQL reference DDL, seed, CRUD, JOIN, integrity, DCL scripts
@@ -128,6 +128,7 @@ See [docs/sql-subset.md](docs/sql-subset.md) for the complete grammar, operator 
 
 Build and serve the static WebAssembly playground locally:
 ```bash
+npm ci
 ./scripts/build-web.sh
 python3 -m http.server 4173 --bind 127.0.0.1 -d dist
 # Open http://127.0.0.1:4173

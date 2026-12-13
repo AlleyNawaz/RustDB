@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Reproduce the Vercel build environment locally: copy only the files Vercel would
 # upload (tracked and untracked-unignored files minus .vercelignore), hide cargo and
-# wasm-pack, and run the configured build command. Catches builds that depend on files
+# wasm-pack, and run the configured install and build commands. Catches builds that depend on files
 # Vercel never receives.
 set -euo pipefail
 
@@ -41,12 +41,16 @@ NODE
 # Vercel's build image has node but no Rust toolchain or wasm-pack.
 NODE_DIR="$(dirname "$(command -v node)")"
 SIM_PATH="$NODE_DIR:/usr/bin:/bin"
+INSTALL_CMD="$(node -e 'console.log(require("./vercel.json").installCommand || "")')"
 BUILD_CMD="$(node -e 'console.log(require("./vercel.json").buildCommand)')"
 COMMIT="$(git rev-parse HEAD)"
 echo "Simulating Vercel build in $WORK"
 echo "  build command: $BUILD_CMD"
 (
   cd "$WORK"
+  if [ -n "$INSTALL_CMD" ]; then
+    env -i PATH="$SIM_PATH" VERCEL=1 npm_config_cache="$WORK/.npm" npm_config_userconfig="$WORK/.npmrc" bash -c "$INSTALL_CMD"
+  fi
   env -i PATH="$SIM_PATH" HOME="$WORK" VERCEL=1 VERCEL_GIT_COMMIT_SHA="$COMMIT" bash -c "$BUILD_CMD"
 )
 test -f "$WORK/dist/index.html" || { echo "dist/index.html missing"; exit 1; }

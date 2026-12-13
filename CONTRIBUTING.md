@@ -14,7 +14,7 @@ Thank you for your interest in RustDB. Every contribution should keep the core R
 Prerequisites:
 - Stable Rust toolchain (`rustc` and `cargo`, edition `2024`)
 - Optional: `rustup target add wasm32-unknown-unknown` and `wasm-pack` for browser playground rebuilds
-- Optional: Node.js (`v20+`) for rebuilding the static product website and docs portal (`node site/build.mjs`)
+- For website builds: Node.js (`v20+`) and npm. Run `npm ci` to install the graphics build dependencies before running `node site/build.mjs` or `scripts/build-web.sh`.
 
 Run the full verification suite before opening a PR or pushing:
 

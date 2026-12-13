@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Zero-dependency static site builder & verifier for RustDB Developer Preview.
+// Static site builder & verifier for RustDB Developer Preview.
 // Assembles editorial pages, searchable documentation portal, benchmark artifacts, and
 // the compiled WebAssembly Playground into dist/.
 
@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { buildSync } from "esbuild";
 import { validateManifest } from "../scripts/release/release-manifest.mjs";
 import { DOC_GROUPS, DOC_PAGES } from "./docs-data.mjs";
 import { stripHtml } from "./lib/html.mjs";
@@ -113,6 +114,15 @@ function main() {
 
   // 1. Copy static site assets (including fonts and their licenses)
   copyDir(path.join(ROOT, "site/assets"), path.join(DIST, "assets"));
+  buildSync({
+    entryPoints: [path.join(ROOT, "site/graphics/query-scene.mjs")],
+    outfile: path.join(DIST, "assets/query-scene.js"),
+    bundle: true,
+    format: "esm",
+    minify: true,
+    legalComments: "eof",
+  });
+  copyFileSafe(path.join(ROOT, "node_modules/three/LICENSE"), path.join(DIST, "assets/licenses/LICENSE-Three.js.txt"));
 
   // 2. Copy verified screenshots
   const screenshotNames = [

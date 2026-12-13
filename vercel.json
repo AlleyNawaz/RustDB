@@ -3,6 +3,7 @@
   "framework": null,
   "cleanUrls": true,
   "trailingSlash": true,
+  "installCommand": "npm ci --include=dev",
   "buildCommand": "bash scripts/build-web.sh --prebuilt-ok",
   "outputDirectory": "dist",
   "redirects": [
