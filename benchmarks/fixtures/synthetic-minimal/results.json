@@ -1,0 +1,334 @@
+{
+  "schema_version": "rustdb-bench-result/v1",
+  "synthetic": true,
+  "synthetic_note": "SYNTHETIC TEST FIXTURE. Hand-picked round numbers, not a measurement. Used only by scripts/bench/validate.test.mjs. Never publish.",
+  "smoke": false,
+  "run_id": "SYNTHETIC-FIXTURE-0000",
+  "measured_at": "2000-01-01T00:00:00Z",
+  "finished_at": "2000-01-01T00:00:01Z",
+  "provenance": {
+    "source_commit": "0000000000000000000000000000000000000000",
+    "source_dirty": false,
+    "harness_commit": "0000000000000000000000000000000000000000",
+    "harness_dirty": false,
+    "engine_name": "SYNTHETIC-FIXTURE (not a measurement)",
+    "engine_version": "0.0.0-synthetic",
+    "executable_digest": {
+      "algorithm": "sha256",
+      "value": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "build_profile": "release",
+    "engine_build_inputs_dirty": false,
+    "toolchain": {
+      "rustc": "synthetic"
+    }
+  },
+  "environment": {
+    "os_version": "synthetic",
+    "cpu_model": "synthetic",
+    "architecture": "synthetic",
+    "logical_cores": 1,
+    "ram_bytes": 1,
+    "storage": {
+      "device_model": null,
+      "device_model_null_reason": "synthetic fixture"
+    },
+    "thermal_state_at_start": null,
+    "thermal_state_at_start_null_reason": "synthetic fixture",
+    "environment_notes": [
+      "Synthetic fixture; no environment was measured."
+    ]
+  },
+  "methodology": {
+    "execution_mode": "embedded",
+    "transport": "in-process",
+    "concurrency": 1,
+    "load_generation": {
+      "model": "closed-loop",
+      "clients": 1,
+      "coordinated_omission": "synthetic fixture"
+    },
+    "repetitions_per_workload": 5,
+    "workload_order": "synthetic",
+    "warmup_policy": "synthetic",
+    "percentile_method": "nearest-rank: rank = ceil(p/100 * N)",
+    "throughput_method": "successful_ops / wall_seconds",
+    "aggregation_method": "median and min/max across repetitions",
+    "latency_unit": "microseconds",
+    "raw_sample_unit": "nanoseconds"
+  },
+  "config_paths": [
+    {
+      "path": "synthetic",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  ],
+  "excluded_workloads": [],
+  "workloads": [
+    {
+      "workload_id": "SYNTH-01",
+      "title": "Synthetic fixture workload (not a measurement)",
+      "status": "included",
+      "workload_definition": {
+        "operation": "none (synthetic)",
+        "sql_template": "SELECT 1; -- synthetic"
+      },
+      "dataset": {
+        "dataset_seed": 0,
+        "rows": 0,
+        "row_shape": "synthetic",
+        "indexes": "none"
+      },
+      "storage_backend": "none",
+      "execution_mode": "embedded",
+      "transport": "in-process",
+      "connection_count": 1,
+      "concurrency": 1,
+      "batch_size": 1,
+      "durability": "none (synthetic)",
+      "sync_policy": "none (synthetic)",
+      "transaction_boundaries": "none (synthetic)",
+      "isolation": null,
+      "isolation_null_reason": "synthetic fixture",
+      "cache_state": "synthetic",
+      "warmup": {
+        "definition": "none (synthetic)",
+        "ops_per_repetition": 0
+      },
+      "measurement": {
+        "definition": "4 synthetic samples per repetition",
+        "ops_per_repetition": 4
+      },
+      "units": {
+        "latency": "microseconds",
+        "raw_samples": "nanoseconds",
+        "throughput": "operations_per_second",
+        "wall_time": "seconds",
+        "bytes": "bytes"
+      },
+      "correctness": {
+        "passed": true,
+        "checks": [
+          {
+            "scope": "setup",
+            "name": "synthetic",
+            "passed": true,
+            "detail": "synthetic fixture"
+          }
+        ]
+      },
+      "repetitions": [
+        {
+          "repetition_index": 0,
+          "sequence_position": 0,
+          "warmup_ops": 0,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 4,
+          "successful_ops": 4,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 1000000,
+          "wall_seconds": 0.001,
+          "throughput_ops_per_second": 4000,
+          "latency_us": {
+            "min": 1,
+            "p50": 2,
+            "p95": 4,
+            "p99": 4,
+            "max": 4
+          },
+          "sample_count": 4,
+          "raw_samples": {
+            "path": "samples/SYNTH-01/rep-0.txt",
+            "format": "text/plain; one unsigned integer per line",
+            "unit": "nanoseconds",
+            "count": 4,
+            "sha256": "1a7350ae58b302d118f92c93bc4491c29b415978a2b7adecd7c873139c86f242"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "synthetic fixture: nothing was measured",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "synthetic fixture: nothing was measured"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 1,
+          "sequence_position": 0,
+          "warmup_ops": 0,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 4,
+          "successful_ops": 4,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 1000000,
+          "wall_seconds": 0.001,
+          "throughput_ops_per_second": 4000,
+          "latency_us": {
+            "min": 1,
+            "p50": 2,
+            "p95": 4,
+            "p99": 4,
+            "max": 4
+          },
+          "sample_count": 4,
+          "raw_samples": {
+            "path": "samples/SYNTH-01/rep-1.txt",
+            "format": "text/plain; one unsigned integer per line",
+            "unit": "nanoseconds",
+            "count": 4,
+            "sha256": "1a7350ae58b302d118f92c93bc4491c29b415978a2b7adecd7c873139c86f242"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "synthetic fixture: nothing was measured",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "synthetic fixture: nothing was measured"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 2,
+          "sequence_position": 0,
+          "warmup_ops": 0,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 4,
+          "successful_ops": 4,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 1000000,
+          "wall_seconds": 0.001,
+          "throughput_ops_per_second": 4000,
+          "latency_us": {
+            "min": 1,
+            "p50": 2,
+            "p95": 4,
+            "p99": 4,
+            "max": 4
+          },
+          "sample_count": 4,
+          "raw_samples": {
+            "path": "samples/SYNTH-01/rep-2.txt",
+            "format": "text/plain; one unsigned integer per line",
+            "unit": "nanoseconds",
+            "count": 4,
+            "sha256": "1a7350ae58b302d118f92c93bc4491c29b415978a2b7adecd7c873139c86f242"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "synthetic fixture: nothing was measured",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "synthetic fixture: nothing was measured"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 3,
+          "sequence_position": 0,
+          "warmup_ops": 0,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 4,
+          "successful_ops": 4,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 1000000,
+          "wall_seconds": 0.001,
+          "throughput_ops_per_second": 4000,
+          "latency_us": {
+            "min": 1,
+            "p50": 2,
+            "p95": 4,
+            "p99": 4,
+            "max": 4
+          },
+          "sample_count": 4,
+          "raw_samples": {
+            "path": "samples/SYNTH-01/rep-3.txt",
+            "format": "text/plain; one unsigned integer per line",
+            "unit": "nanoseconds",
+            "count": 4,
+            "sha256": "1a7350ae58b302d118f92c93bc4491c29b415978a2b7adecd7c873139c86f242"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "synthetic fixture: nothing was measured",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "synthetic fixture: nothing was measured"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 4,
+          "sequence_position": 0,
+          "warmup_ops": 0,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 4,
+          "successful_ops": 4,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 1000000,
+          "wall_seconds": 0.001,
+          "throughput_ops_per_second": 4000,
+          "latency_us": {
+            "min": 1,
+            "p50": 2,
+            "p95": 4,
+            "p99": 4,
+            "max": 4
+          },
+          "sample_count": 4,
+          "raw_samples": {
+            "path": "samples/SYNTH-01/rep-4.txt",
+            "format": "text/plain; one unsigned integer per line",
+            "unit": "nanoseconds",
+            "count": 4,
+            "sha256": "1a7350ae58b302d118f92c93bc4491c29b415978a2b7adecd7c873139c86f242"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "synthetic fixture: nothing was measured",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "synthetic fixture: nothing was measured"
+          },
+          "failure_examples": []
+        }
+      ],
+      "aggregate": {
+        "method": "median and min/max across repetitions",
+        "repetitions": 5,
+        "throughput_ops_per_second": {
+          "median": 4000,
+          "min": 4000,
+          "max": 4000,
+          "n": 5
+        },
+        "latency_p50_us": {
+          "median": 2,
+          "min": 2,
+          "max": 2,
+          "n": 5
+        },
+        "latency_p95_us": {
+          "median": 4,
+          "min": 4,
+          "max": 4,
+          "n": 5
+        },
+        "latency_p99_us": {
+          "median": 4,
+          "min": 4,
+          "max": 4,
+          "n": 5
+        },
+        "pooled_latency_us": {
+          "method": "nearest-rank over all samples",
+          "sample_count": 20,
+          "p50": 2,
+          "p95": 4,
+          "p99": 4
+        }
+      }
+    }
+  ]
+}
