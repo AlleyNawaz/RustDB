@@ -30,12 +30,12 @@ Resume rule: read this file, `AUDIT.md`, and `git log --oneline main..HEAD` befo
 - Rust workspace tests, formatting, and native and WebAssembly Clippy passed.
 - Site and benchmark tests passed (59), as did contrast checks (56), docs example checks (57), roadmap sync, manifest validation, and the Vercel build simulation.
 - Headless Chromium checks covered both themes, keyboard navigation, legacy redirects, benchmark and roadmap filters, and a browser SQL write that persisted across reload. The sitemap canonicals and fragment links were checked against the built pages.
+- The overhaul went live on `main` at `6c031d9`. Production CI and both unsigned macOS packaging jobs passed. GitHub's `release` environment requires repository-owner review and accepts only `v*` tags.
 
 ## Blockers
 
 | Blocker | Affects | Next action |
 |---|---|---|
-| No Apple Developer ID identity or notarization credentials on this machine or in repo secrets | Signed and notarized DMG, production download | Owner provisions the secrets listed in `RELEASE.md` |
+| The `release` environment awaits Apple Developer ID and notarization secrets | First signed and notarized macOS release | Owner adds the secrets listed in `RELEASE.md` directly to the GitHub environment |
 | Screenshots referenced by the brief were not attached | Screenshot-by-screenshot comparison | Comparison uses the running site instead |
-| Releases, tags, and merging to `main` are not covered by the authorization given | Public release, production deploy of the overhaul | Owner merges the branch or authorizes a release |
 | Local x86_64 launcher link fails (Swift CLT ships arm64-only compatibility libs) | Local Intel app build only | CI builds x86_64 on macos-15-intel (passed) |

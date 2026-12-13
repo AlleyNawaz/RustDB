@@ -106,13 +106,15 @@ async function main() {
       ["restart", "/docs/quickstart/#persistence"],
       ["server", "/docs/operations/local-server/"],
     ]) {
-      const responses = await Promise.all(["", "/"].map((slash) => fetch(
-        `${BASE}/docs/getting-started/${slug}${slash}`,
+      const legacyPath = `/docs/getting-started/${slug}`;
+      const [bare, canonical] = await Promise.all([legacyPath, `${legacyPath}/`].map((route) => fetch(
+        `${BASE}${route}`,
         { redirect: "manual" },
       )));
-      check(`${slug} redirects permanently with and without a trailing slash`, responses.every(
-        (res) => res.status === 308 && res.headers.get("location") === destination,
-      ));
+      check(`${slug} redirects permanently with and without a trailing slash`,
+        bare.status === 308 && canonical.status === 308 &&
+        new URL(bare.headers.get("location"), BASE).href === new URL(`${legacyPath}/`, BASE).href &&
+        new URL(canonical.headers.get("location"), BASE).href === new URL(destination, BASE).href);
     }
     await page.goto(`${BASE}/docs/getting-started/first-query/`);
     check("old first-query URL redirects to /docs/quickstart/", (await page.eval(`location.pathname`)) === "/docs/quickstart/", await page.eval(`location.pathname`));

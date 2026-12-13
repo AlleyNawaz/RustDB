@@ -65,6 +65,13 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
   let urlPath = decodeURIComponent(url.pathname);
 
+  // Vercel canonicalizes a slashless legacy route before its configured redirect.
+  if (vercel.trailingSlash && !urlPath.endsWith("/") && redirectTarget(`${urlPath}/`)) {
+    res.statusCode = 308;
+    res.setHeader("Location", `${url.pathname}/${url.search}`);
+    return res.end();
+  }
+
   const redirect = redirectTarget(urlPath);
   if (redirect) {
     res.statusCode = redirect.statusCode ?? (redirect.permanent ? 308 : 307);
