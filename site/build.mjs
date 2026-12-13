@@ -5,20 +5,21 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { DOC_GROUPS, DOC_PAGES } from "./docs-data.mjs";
 import {
   renderBenchmarksPage,
   renderChangelogPage,
-  renderDocPage,
-  renderDocsIndexPage,
   renderDownloadsPage,
   renderHomePage,
-  renderNotFoundPage,
   renderRoadmapPage,
   renderStudioPage,
   stripHtml,
 } from "./pages.mjs";
+import { renderDocPage, renderDocsIndex } from "./pages/docs.mjs";
+import { renderNotFound } from "./pages/not-found.mjs";
+import { ROUTES } from "./lib/routes.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
@@ -43,6 +44,40 @@ function readJson(relPath) {
   return JSON.parse(fs.readFileSync(path.join(ROOT, relPath), "utf8"));
 }
 
+function copyDir(src, dest) {
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    const from = path.join(src, entry.name);
+    const to = path.join(dest, entry.name);
+    if (entry.isDirectory()) copyDir(from, to);
+    else copyFileSafe(from, to);
+  }
+}
+
+/** Facts about this build, derived from the repository rather than typed by hand. */
+function siteFacts() {
+  const cargo = fs.readFileSync(path.join(ROOT, "Cargo.toml"), "utf8");
+  const ws = cargo.split("[workspace.package]")[1] || "";
+  const engineVersion = (ws.match(/^version\s*=\s*"([^"]+)"/m) || [])[1];
+  if (!engineVersion) throw new Error("Could not read [workspace.package] version from Cargo.toml");
+  const types = fs.readFileSync(path.join(ROOT, "crates/engine/src/codec.rs"), "utf8");
+  const formatVersion = (types.match(/pub const SNAPSHOT_VERSION:\s*u16\s*=\s*(\d+)/) || [])[1];
+  if (!formatVersion) throw new Error("Could not read SNAPSHOT_VERSION from crates/engine/src/codec.rs");
+  let commit = process.env.VERCEL_GIT_COMMIT_SHA || process.env.GITHUB_SHA || "";
+  if (!commit) {
+    try {
+      commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim();
+    } catch {
+      commit = "unknown";
+    }
+  }
+  return {
+    engineVersion,
+    formatLabel: `RUSTDB01 v${formatVersion}`,
+    commit,
+    commitShort: commit.slice(0, 7),
+  };
+}
+
 function main() {
   const wasmBinaryPath = path.join(ROOT, "web/wasm/rustdb_wasm_bg.wasm");
   const wasmJsPath = path.join(ROOT, "web/wasm/rustdb_wasm.js");
@@ -62,16 +97,14 @@ function main() {
     throw new Error("Refusing to publish benchmark results with correctness.all_passed !== true.");
   }
 
-  const ctx = { manifest, metrics, correctness, wasmBytes, wasmSizeKb };
+  const site = siteFacts();
+  const ctx = { manifest, metrics, correctness, wasmBytes, wasmSizeKb, site };
 
   fs.rmSync(DIST, { recursive: true, force: true });
   ensureDir(DIST);
 
-  // 1. Copy static site assets
-  const assetDir = path.join(ROOT, "site/assets");
-  for (const name of fs.readdirSync(assetDir)) {
-    copyFileSafe(path.join(assetDir, name), path.join(DIST, "assets", name));
-  }
+  // 1. Copy static site assets (including fonts and their licenses)
+  copyDir(path.join(ROOT, "site/assets"), path.join(DIST, "assets"));
 
   // 2. Copy verified screenshots
   const screenshotNames = [
@@ -97,13 +130,12 @@ function main() {
 
   // 4. Render primary editorial pages
   writeOut("index.html", renderHomePage(ctx));
-  writeOut("docs/index.html", renderDocsIndexPage());
   writeOut("benchmarks/index.html", renderBenchmarksPage(ctx));
   writeOut("downloads/index.html", renderDownloadsPage(ctx));
   writeOut("studio/index.html", renderStudioPage(ctx));
   writeOut("roadmap/index.html", renderRoadmapPage());
   writeOut("changelog/index.html", renderChangelogPage(ctx));
-  writeOut("404.html", renderNotFoundPage());
+  writeOut("404.html", renderNotFound({ site }));
 
   // 5. Render all documentation portal pages in canonical sidebar order
   const pageMap = new Map(DOC_PAGES.map((p) => [p.slug, p]));
@@ -123,7 +155,10 @@ function main() {
     const prev = i > 0 ? orderedPages[i - 1] : null;
     const next = i + 1 < orderedPages.length ? orderedPages[i + 1] : null;
     const renderedBody = page.body.replaceAll("{{WASM_SIZE_KB}}", wasmSizeKb);
-    writeOut(`docs/${page.slug}/index.html`, renderDocPage(page, prev, next, renderedBody));
+    writeOut(
+      `docs/${page.slug}/index.html`,
+      renderDocPage({ page, body: renderedBody, prev, next, groups: DOC_GROUPS, pageMap, site })
+    );
 
     const headings = [];
     const h2Re = /<h2[^>]*>([\s\S]*?)<\/h2>/gi;
@@ -140,6 +175,11 @@ function main() {
       body: stripHtml(renderedBody).slice(0, 2400),
     });
   }
+
+  writeOut(
+    "docs/index.html",
+    renderDocsIndex({ groups: DOC_GROUPS, pageMap, site, intro: docsIntro() })
+  );
 
   // Add top-level product pages to docs search so users searching for benchmarks/downloads/playground find them
   searchIndex.push(
@@ -251,6 +291,15 @@ ${canonicalUrls.map((u) => `  <url><loc>https://rustdb.vercel.app${u}</loc></url
   console.log(
     `Built RustDB site + ${orderedPages.length}-page docs portal + /playground/ (${wasmSizeKb} WASM) into dist/.`
   );
+}
+
+function docsIntro() {
+  return `<ol class="task-list" aria-label="Start with a task">
+  <li><a href="${ROUTES.install}">Install RustDB</a><span>Build the CLI and Studio server from source. Prebuilt macOS downloads are not published yet.</span></li>
+  <li><a href="${ROUTES.quickstart}">Run your first query</a><span>Create a database file, add a table and rows, query them, and check they persist.</span></li>
+  <li><a href="${ROUTES.compatibility}">Read supported SQL</a><span>What the parser accepts today, what it rejects, and the hard limits.</span></li>
+  <li><a href="${ROUTES.troubleshooting}">Fix a problem</a><span>Exit codes, lock conflicts, and common error messages.</span></li>
+</ol>`;
 }
 
 function walkFiles(dir, out = []) {

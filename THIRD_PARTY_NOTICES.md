@@ -17,6 +17,10 @@ The workspace uses the following verified direct third-party crates (resolved fr
 
 Total resolved Cargo packages across workspace and dev-dependencies: `71` (see `Cargo.lock` for exact transitive versions).
 
+## Website fonts
+
+The public website (`site/assets/fonts/`) self-hosts latin subsets of IBM Plex Sans (400, 400 italic, 500, 600) and IBM Plex Mono (400, 500), taken from the `@fontsource/ibm-plex-sans` 5.3.1 and `@fontsource/ibm-plex-mono` 5.3.2 packages. Copyright IBM Corp. Licensed under the SIL Open Font License 1.1; the licence texts ship next to the font files (`LICENSE-IBM-Plex-Sans.txt`, `LICENSE-IBM-Plex-Mono.txt`).
+
 ## Trademark Notice
 
 "Rust" and the Rust logo are trademarks of the Rust Foundation. RustDB is an independent project and is not affiliated with or endorsed by the Rust Foundation, PostgreSQL, MySQL, SQLite, or Redis.

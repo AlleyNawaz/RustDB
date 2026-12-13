@@ -98,7 +98,7 @@ export function renderLayout({ title, description, activeNav = "", canonicalPath
   <meta property="og:url" content="https://rustdb.vercel.app${escapeHtml(canonicalPath)}">
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
   <script src="/assets/theme-init.js"></script>
-  <link rel="stylesheet" href="/assets/site.css">
+  <link rel="stylesheet" href="/assets/legacy.css">
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to content</a>
@@ -196,7 +196,7 @@ export function renderLayout({ title, description, activeNav = "", canonicalPath
     </div>
   </footer>
 
-  <script src="/assets/site.js" defer></script>
+  <script src="/assets/legacy.js" defer></script>
 </body>
 </html>
 `;

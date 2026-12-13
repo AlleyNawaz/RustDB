@@ -1,197 +1,290 @@
-/* RustDB Site Interactions: Theme Toggle, Mobile Menu, Copy Buttons, Hero Cutaway, Architecture Inspector, Docs Search */
+/* Shared site behaviour. Loaded deferred on every page; no dependencies.
+   Every feature degrades to plain links and readable content without JavaScript. */
 (() => {
-  const root = document.documentElement;
+  "use strict";
+
   const THEME_KEY = "rustdb_site_theme";
+  const root = document.documentElement;
 
-  function applyTheme(theme) {
-    root.setAttribute("data-theme", theme);
-    const btns = document.querySelectorAll("[data-theme-toggle]");
-    btns.forEach((btn) => {
-      const next = theme === "dark" ? "Light" : "Dark";
-      btn.textContent = next;
-      btn.setAttribute("aria-label", `Switch to ${next.toLowerCase()} theme`);
-      btn.setAttribute("aria-pressed", String(theme === "dark"));
-    });
+  /* ---------- Theme ---------- */
+  const themeButtons = document.querySelectorAll("[data-theme-toggle]");
+  function syncThemeButtons() {
+    const dark = root.getAttribute("data-theme") === "dark";
+    themeButtons.forEach((btn) => btn.setAttribute("aria-pressed", String(dark)));
   }
-
-  const saved = (() => {
-    try {
-      return localStorage.getItem(THEME_KEY);
-    } catch {
-      return null;
-    }
-  })();
-  const initialTheme =
-    saved === "dark" || saved === "light"
-      ? saved
-      : window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
-        ? "dark"
-        : "light";
-  applyTheme(initialTheme);
-
-  document.addEventListener("click", (e) => {
-    const toggle = e.target.closest("[data-theme-toggle]");
-    if (toggle) {
-      const current = root.getAttribute("data-theme") === "dark" ? "dark" : "light";
-      const next = current === "dark" ? "light" : "dark";
-      applyTheme(next);
+  themeButtons.forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      root.setAttribute("data-theme", next);
       try {
         localStorage.setItem(THEME_KEY, next);
       } catch {
-        // Ignore storage restrictions in private browsing.
+        /* storage unavailable: choice lasts for this page view only */
       }
-      return;
-    }
+      syncThemeButtons();
+    })
+  );
+  syncThemeButtons();
 
-    const menuBtn = e.target.closest("[data-mobile-menu-toggle]");
-    if (menuBtn) {
-      const drawer = document.getElementById("mobile-drawer");
-      if (drawer) {
-        const open = drawer.classList.toggle("open");
-        menuBtn.setAttribute("aria-expanded", String(open));
+  /* ---------- Mobile menu ---------- */
+  const menuBtn = document.querySelector("[data-menu-toggle]");
+  const menu = document.getElementById("mobile-menu");
+  function setMenu(open, { restoreFocus = true } = {}) {
+    if (!menuBtn || !menu) return;
+    menu.hidden = !open;
+    menuBtn.setAttribute("aria-expanded", String(open));
+    if (open) {
+      const first = menu.querySelector("a");
+      if (first) first.focus();
+    } else if (restoreFocus) {
+      menuBtn.focus();
+    }
+  }
+  if (menuBtn && menu) {
+    menuBtn.addEventListener("click", () => setMenu(menu.hidden));
+    menu.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMenu(false);
       }
-      return;
-    }
-
-    const docsNavBtn = e.target.closest("[data-docs-nav-toggle]");
-    if (docsNavBtn) {
-      const sidebar = document.getElementById("docs-sidebar");
-      if (sidebar) {
-        const open = sidebar.classList.toggle("open");
-        docsNavBtn.setAttribute("aria-expanded", String(open));
+    });
+    document.addEventListener("click", (e) => {
+      if (!menu.hidden && !menu.contains(e.target) && !menuBtn.contains(e.target)) {
+        setMenu(false, { restoreFocus: false });
       }
-      return;
-    }
+    });
+    window.matchMedia("(min-width: 1024px)").addEventListener("change", (e) => {
+      if (e.matches && !menu.hidden) setMenu(false, { restoreFocus: false });
+    });
+  }
 
-    const copyBtn = e.target.closest("[data-copy-code]");
-    if (copyBtn) {
-      const block = copyBtn.closest(".code-block");
-      const code = block ? block.querySelector("pre") : null;
-      if (code && navigator.clipboard) {
-        navigator.clipboard.writeText(code.textContent || "").then(() => {
-          const prev = copyBtn.textContent;
-          copyBtn.textContent = "Copied";
-          setTimeout(() => {
-            copyBtn.textContent = prev;
-          }, 1400);
-        });
+  /* ---------- Docs navigation drawer (narrow screens) ---------- */
+  const docsToggle = document.querySelector("[data-docs-nav-toggle]");
+  const docsNav = document.getElementById("docs-sidebar");
+  if (docsToggle && docsNav) {
+    docsToggle.addEventListener("click", () => {
+      const open = !docsNav.classList.contains("is-open");
+      docsNav.classList.toggle("is-open", open);
+      docsToggle.setAttribute("aria-expanded", String(open));
+      if (open) {
+        const current = docsNav.querySelector('[aria-current="page"]') || docsNav.querySelector("a");
+        if (current) current.focus();
       }
+    });
+    docsNav.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && docsNav.classList.contains("is-open")) {
+        docsNav.classList.remove("is-open");
+        docsToggle.setAttribute("aria-expanded", "false");
+        docsToggle.focus();
+      }
+    });
+  }
+
+  /* ---------- Copy buttons ---------- */
+  async function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
       return;
     }
-
-    const cutawayTab = e.target.closest("[data-cutaway-tab]");
-    if (cutawayTab) {
-      const target = cutawayTab.getAttribute("data-cutaway-tab");
-      document.querySelectorAll("[data-cutaway-tab]").forEach((t) => {
-        t.setAttribute("aria-selected", String(t === cutawayTab));
-      });
-      document.querySelectorAll("[data-cutaway-pane]").forEach((pane) => {
-        pane.hidden = pane.getAttribute("data-cutaway-pane") !== target;
-      });
-      return;
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    if (!ok) throw new Error("copy command rejected");
+  }
+  document.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-copy]");
+    if (!btn) return;
+    const code = btn.closest(".code")?.querySelector("pre code, pre");
+    if (!code) return;
+    if (!btn.dataset.label) btn.dataset.label = btn.textContent;
+    try {
+      await copyText(code.textContent.replace(/\n$/, ""));
+      btn.dataset.state = "copied";
+      btn.textContent = "Copied";
+    } catch {
+      btn.dataset.state = "failed";
+      btn.textContent = "Copy failed, select the text";
     }
-
-    const archBtn = e.target.closest("[data-arch-step]");
-    if (archBtn) {
-      const title = archBtn.getAttribute("data-arch-title") || "";
-      const desc = archBtn.getAttribute("data-arch-desc") || "";
-      const src = archBtn.getAttribute("data-arch-src") || "";
-      document.querySelectorAll("[data-arch-step]").forEach((b) => {
-        b.setAttribute("aria-pressed", String(b === archBtn));
-      });
-      const tEl = document.getElementById("arch-detail-title");
-      const dEl = document.getElementById("arch-detail-desc");
-      const sEl = document.getElementById("arch-detail-src");
-      if (tEl) tEl.textContent = title;
-      if (dEl) dEl.textContent = desc;
-      if (sEl) sEl.textContent = src;
-    }
+    clearTimeout(btn._t);
+    btn._t = setTimeout(() => {
+      delete btn.dataset.state;
+      btn.textContent = btn.dataset.label;
+    }, 2200);
   });
 
-  // Client-side documentation search (indexes titles, headings, and body text)
-  const searchInput = document.getElementById("docs-search-input");
-  const searchResults = document.getElementById("docs-search-results");
-  if (searchInput && searchResults) {
-    let indexPromise = null;
-    const loadIndex = () => {
-      if (!indexPromise) {
-        indexPromise = fetch("/search-index.json")
-          .then((r) => (r.ok ? r.json() : []))
-          .catch(() => []);
-      }
-      return indexPromise;
-    };
+  /* ---------- Search ---------- */
+  const dialog = document.getElementById("search-dialog");
+  const input = document.getElementById("search-input");
+  const list = document.getElementById("search-results");
+  const status = document.getElementById("search-status");
+  const openers = document.querySelectorAll("[data-search-open]");
+  let index = null;
+  let indexPromise = null;
+  let lastOpener = null;
+  let active = -1;
 
-    const renderMatches = (docs, rawQuery) => {
-      const q = rawQuery.trim().toLowerCase();
-      searchResults.replaceChildren();
-      if (!q) {
-        searchResults.hidden = true;
-        return;
-      }
-      const terms = q.split(/\s+/).filter(Boolean);
-      const scored = [];
-      for (const doc of docs) {
-        const titleL = (doc.title || "").toLowerCase();
-        const descL = (doc.description || "").toLowerCase();
-        const bodyL = (doc.body || "").toLowerCase();
-        const headingsL = (doc.headings || []).join(" ").toLowerCase();
-        let score = 0;
-        let matchedAll = true;
-        for (const term of terms) {
-          if (titleL.includes(term)) score += 10;
-          else if (headingsL.includes(term)) score += 6;
-          else if (descL.includes(term)) score += 4;
-          else if (bodyL.includes(term)) score += 1;
-          else {
-            matchedAll = false;
-            break;
-          }
-        }
-        if (matchedAll && score > 0) {
-          scored.push({ doc, score });
-        }
-      }
-      scored.sort((a, b) => b.score - a.score);
-      searchResults.hidden = false;
-      if (scored.length === 0) {
-        const empty = document.createElement("div");
-        empty.className = "docs-search-empty";
-        empty.textContent = `No documentation pages match "${rawQuery.trim()}".`;
-        searchResults.appendChild(empty);
-        return;
-      }
-      for (const { doc } of scored.slice(0, 8)) {
-        const link = document.createElement("a");
-        link.className = "docs-search-item";
-        link.href = doc.url;
-        const strong = document.createElement("strong");
-        strong.textContent = doc.title;
-        const span = document.createElement("span");
-        span.textContent = `${doc.section} · ${doc.description}`;
-        link.appendChild(strong);
-        link.appendChild(span);
-        searchResults.appendChild(link);
-      }
-    };
+  function loadIndex() {
+    if (!indexPromise) {
+      indexPromise = fetch("/search-index.json", { cache: "force-cache" })
+        .then((r) => {
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          return r.json();
+        })
+        .then((data) => {
+          index = data.map((d) => ({
+            ...d,
+            _title: d.title.toLowerCase(),
+            _head: d.headings.join(" ").toLowerCase(),
+            _body: d.body.toLowerCase(),
+          }));
+          return index;
+        })
+        .catch((err) => {
+          indexPromise = null;
+          throw err;
+        });
+    }
+    return indexPromise;
+  }
 
-    searchInput.addEventListener("input", async () => {
-      const docs = await loadIndex();
-      renderMatches(docs, searchInput.value);
+  function escapeHtml(s) {
+    return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+  }
+
+  function excerpt(doc, terms) {
+    const body = doc.body;
+    const lower = doc._body;
+    let pos = -1;
+    for (const t of terms) {
+      pos = lower.indexOf(t);
+      if (pos >= 0) break;
+    }
+    if (pos < 0) return escapeHtml(doc.description);
+    const start = Math.max(0, pos - 60);
+    let text = (start > 0 ? "…" : "") + body.slice(start, start + 170) + "…";
+    text = escapeHtml(text);
+    for (const t of terms) {
+      const re = new RegExp(`(${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi");
+      text = text.replace(re, "<mark>$1</mark>");
+    }
+    return text;
+  }
+
+  function search(q) {
+    const terms = q.toLowerCase().split(/\s+/).filter((t) => t.length > 1);
+    if (!terms.length) return [];
+    const scored = [];
+    for (const doc of index) {
+      let score = 0;
+      let all = true;
+      for (const t of terms) {
+        let s = 0;
+        if (doc._title.includes(t)) s += 10;
+        if (doc._head.includes(t)) s += 4;
+        if (doc._body.includes(t)) s += 1;
+        if (!s) all = false;
+        score += s;
+      }
+      if (all && score) scored.push({ doc, score });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, 8).map((s) => ({ ...s.doc, _excerpt: excerpt(s.doc, terms) }));
+  }
+
+  function setActive(i) {
+    const items = list.querySelectorAll("a");
+    items.forEach((a, n) => a.setAttribute("aria-selected", String(n === i)));
+    active = i;
+    if (items[i]) {
+      input.setAttribute("aria-activedescendant", items[i].id);
+      items[i].scrollIntoView({ block: "nearest" });
+    } else {
+      input.removeAttribute("aria-activedescendant");
+    }
+  }
+
+  function render(q) {
+    list.innerHTML = "";
+    active = -1;
+    input.removeAttribute("aria-activedescendant");
+    if (q.trim().length < 2) {
+      status.textContent = "Type at least two characters. Use arrow keys to choose and Enter to open.";
+      input.setAttribute("aria-expanded", "false");
+      return;
+    }
+    const results = search(q);
+    if (!results.length) {
+      status.textContent = `No pages match "${q.trim()}". Try a SQL keyword, a CLI command, or "install".`;
+      input.setAttribute("aria-expanded", "false");
+      return;
+    }
+    status.textContent = `${results.length} result${results.length === 1 ? "" : "s"}`;
+    list.innerHTML = results
+      .map(
+        (r, i) => `<li role="presentation"><a id="sr-${i}" role="option" aria-selected="false" href="${r.url}">
+          <span class="sr-section">${escapeHtml(r.section)}</span>
+          <span class="sr-title">${escapeHtml(r.title)}</span>
+          <span class="sr-excerpt">${r._excerpt}</span></a></li>`
+      )
+      .join("");
+    input.setAttribute("aria-expanded", "true");
+  }
+
+  function openSearch(opener) {
+    if (!dialog || dialog.open) return;
+    lastOpener = opener || document.activeElement;
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+    input.value = "";
+    render("");
+    input.focus();
+    loadIndex().catch(() => {
+      status.textContent = "Search is unavailable right now. Browse the documentation index instead.";
     });
+  }
 
-    document.addEventListener("keydown", (e) => {
-      if (
-        e.key === "/" &&
-        document.activeElement &&
-        !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)
-      ) {
+  if (dialog && input) {
+    openers.forEach((b) => b.addEventListener("click", () => openSearch(b)));
+    dialog.addEventListener("close", () => {
+      if (lastOpener && typeof lastOpener.focus === "function") lastOpener.focus();
+    });
+    dialog.addEventListener("click", (e) => {
+      if (e.target === dialog) dialog.close();
+    });
+    input.addEventListener("input", async () => {
+      try {
+        await loadIndex();
+        render(input.value);
+      } catch {
+        status.textContent = "Search is unavailable right now. Browse the documentation index instead.";
+      }
+    });
+    input.addEventListener("keydown", (e) => {
+      const items = list.querySelectorAll("a");
+      if (e.key === "ArrowDown") {
         e.preventDefault();
-        searchInput.focus();
-      } else if (e.key === "Escape" && document.activeElement === searchInput) {
-        searchInput.value = "";
-        searchResults.hidden = true;
-        searchInput.blur();
+        if (items.length) setActive((active + 1) % items.length);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        if (items.length) setActive((active - 1 + items.length) % items.length);
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        const target = items[active >= 0 ? active : 0];
+        if (target) window.location.assign(target.href);
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      const tag = (e.target.tagName || "").toLowerCase();
+      const typing = tag === "input" || tag === "textarea" || tag === "select" || e.target.isContentEditable;
+      if ((e.key === "/" && !typing) || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k")) {
+        e.preventDefault();
+        openSearch(document.activeElement);
       }
     });
   }
