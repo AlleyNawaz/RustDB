@@ -1,5 +1,10 @@
 /target/
-/crates/
+/crates/cli/
+/crates/server/
+/crates/wasm/
+/crates/engine/tests/
+/crates/engine/examples/
+/crates/engine/Cargo.toml
 /mysql/
 /tests/
 /examples/
@@ -12,7 +17,7 @@
 /backups/
 /dist-release/
 /.github/
-Cargo.toml
+/crates/*/Cargo.toml
 Cargo.lock
 *.rdb
 *.rdb.lock
@@ -22,3 +27,4 @@ Cargo.lock
 private-submission/
 .env
 .env.*
+/packaging/
