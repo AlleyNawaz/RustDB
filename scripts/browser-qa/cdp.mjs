@@ -8,7 +8,6 @@ import os from "node:os";
 import path from "node:path";
 
 const CANDIDATES = [
-  process.env.BROWSER_BIN,
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/Applications/Chromium.app/Contents/MacOS/Chromium",
   "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
@@ -16,13 +15,14 @@ const CANDIDATES = [
   "/usr/bin/chromium",
   "/usr/bin/chromium-browser",
   "/usr/bin/google-chrome",
-].filter(Boolean);
+];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function findBrowser() {
-  const bin = CANDIDATES.find((p) => fs.existsSync(p));
+  const bin = process.env.BROWSER_BIN || CANDIDATES.find((p) => fs.existsSync(p));
   if (!bin) throw new Error("No Chromium-family browser found. Set BROWSER_BIN.");
+  fs.accessSync(bin, fs.constants.X_OK);
   return bin;
 }
 
@@ -240,11 +240,17 @@ export async function launchBrowser({ port = 9333 } = {}) {
       "--hide-scrollbars",
       "about:blank",
     ],
-    { stdio: "ignore" }
+    { stdio: ["ignore", "ignore", "pipe"] }
   );
+  let stderr = "";
+  let spawnError;
+  proc.stderr.setEncoding("utf8").on("data", (chunk) => {
+    stderr = (stderr + chunk).slice(-4000);
+  });
+  proc.once("error", (error) => { spawnError = error; });
 
   let version;
-  for (let i = 0; i < 80; i++) {
+  for (let i = 0; i < 80 && !spawnError && proc.exitCode === null && proc.signalCode === null; i++) {
     try {
       version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
       break;
@@ -253,8 +259,9 @@ export async function launchBrowser({ port = 9333 } = {}) {
     }
   }
   if (!version) {
-    proc.kill();
-    throw new Error("Browser did not expose a DevTools endpoint.");
+    await close();
+    const detail = spawnError?.message || stderr.trim();
+    throw new Error(`${bin} did not expose a DevTools endpoint.${detail ? `\n${detail}` : ""}`);
   }
 
   async function newPage() {
@@ -270,9 +277,11 @@ export async function launchBrowser({ port = 9333 } = {}) {
   }
 
   async function close() {
-    const exited = new Promise((resolve) => proc.once("exit", resolve));
-    proc.kill();
-    await Promise.race([exited, sleep(3000)]);
+    if (!spawnError && proc.exitCode === null && proc.signalCode === null) {
+      const exited = new Promise((resolve) => proc.once("exit", resolve));
+      proc.kill();
+      await Promise.race([exited, sleep(3000)]);
+    }
     try {
       fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch {
