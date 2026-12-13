@@ -1,0 +1,481 @@
+{
+  "schema_version": 1,
+  "reviewed": "2026-12-13",
+  "policy": "Status follows verifiable evidence. Released requires a published GitHub release tag and implementation or test links. Merged-but-unreleased work stays In progress. No delivery dates are committed and priorities may change.",
+  "milestones": [
+    {
+      "id": "M1",
+      "order": 1,
+      "title": "First published developer preview",
+      "summary": "Ship the audited RustDB engine, CLI, Studio, validated benchmarks, documentation, and macOS installer as a tagged, signed, and notarized GitHub release.",
+      "target_version": null,
+      "items": [
+        "sql-core",
+        "storage-v1",
+        "pk-index",
+        "cli-tooling",
+        "studio-playground",
+        "bench-v1",
+        "macos-app",
+        "site-overhaul",
+        "signed-release"
+      ]
+    },
+    {
+      "id": "M2",
+      "order": 2,
+      "title": "Incremental storage and core relational constraints",
+      "summary": "Remove whole-file write amplification on durable inserts and move foreign-key and unique constraints into the core engine.",
+      "target_version": null,
+      "items": [
+        "wal-pages",
+        "fk-unique",
+        "joins-aggregates"
+      ]
+    },
+    {
+      "id": "M3",
+      "order": 3,
+      "title": "Longer-term research directions",
+      "summary": "Exploratory areas under investigation once incremental storage and core relational constraints are settled.",
+      "target_version": null,
+      "items": [
+        "transactions",
+        "btree-indexes",
+        "hardened-server",
+        "kv-mode"
+      ]
+    }
+  ],
+  "items": [
+    {
+      "id": "sql-core",
+      "title": "Core SQL subset",
+      "category": "SQL",
+      "status": "in-progress",
+      "stage_note": "Merged on main, unreleased",
+      "description": "CREATE TABLE, single-row INSERT, single-table SELECT with compound WHERE (AND, OR, NOT, parentheses, IS NULL), ORDER BY (NULLS LAST), LIMIT and OFFSET, UPDATE and DELETE with required WHERE, and EXPLAIN.",
+      "acceptance": [
+        "Parser, validator, and executor tests pass on main",
+        "Every documented SQL statement has a recorded, CI-checked CLI example",
+        "Published in a tagged release"
+      ],
+      "evidence": [
+        {
+          "label": "Commit 5c46859 (compound WHERE, ORDER BY, LIMIT, EXPLAIN)",
+          "url": "https://github.com/AlleyNawaz/RustDB/commit/5c46859"
+        },
+        {
+          "label": "index_sql_and_explain.rs integration tests",
+          "url": "https://github.com/AlleyNawaz/RustDB/blob/main/crates/engine/tests/index_sql_and_explain.rs"
+        },
+        {
+          "label": "core_and_disk_matrix.rs test matrix",
+          "url": "https://github.com/AlleyNawaz/RustDB/blob/main/crates/engine/tests/core_and_disk_matrix.rs"
+        }
+      ],
+      "dependencies": [],
+      "last_reviewed": "2026-12-13",
+      "target_version": null,
+      "release_url": null
+    },
+    {
+      "id": "storage-v1",
+      "title": "RUSTDB01 v1 single-file storage",
+      "category": "Storage",
+      "status": "in-progress",
+      "stage_note": "Merged on main, unreleased",
+      "description": "One deterministic binary .rdb file per database. Writes encode a complete snapshot to a sibling temp file, call sync_all, and atomically rename over the target while holding an OS advisory lock.",
+      "acceptance": [
+        "Every-byte truncation and write failpoint tests pass",
+        "Separate-process restart persistence verified by tests",
+        "Binary header and payload format documented byte by byte",
+        "Published in a tagged release"
+      ],
+      "evidence": [
+        {
+          "label": "Commit e5f987c (RUSTDB01 codec and NativeFileStore)",
+          "url": "https://github.com/AlleyNawaz/RustDB/commit/e5f987c"
+        },
+        {
+          "label": "crates/engine/src/storage.rs",
+          "url": "https://github.com/AlleyNawaz/RustDB/blob/main/crates/engine/src/storage.rs"
+        },
+        {
+          "label": "cli_and_restart.rs restart tests",
+          "url": "https://github.com/AlleyNawaz/RustDB/blob/main/crates/cli/tests/cli_and_restart.rs"
+        }
+      ],
+      "dependencies": [],
+      "last_reviewed": "2026-12-13",
+      "target_version": null,
+      "release_url": null
+    },
+    {
+      "id": "pk-index",
+      "title": "In-memory primary-key hash index",
+      "category": "Engine",
+      "status": "in-progress",
+      "stage_note": "Merged on main, unreleased",
+      "description": "Rebuilt on open for every table with a PRIMARY KEY. Equality lookups on the primary key use PrimaryKeyIndexScan instead of scanning every row.",
+      "acceptance": [
+        "PrimaryKeyIndexScan results verified against full table scans",
+        "Measured against SeqScan in the release benchmark harness",
+        "Published in a tagged release"
+      ],
+      "evidence": [
+        {
+          "label": "Commit 5c46859 (PK hash index and EXPLAIN)",
+          "url": "https://github.com/AlleyNawaz/RustDB/commit/5c46859"
+        },
+        {
+          "label": "Benchmark B02-indexed vs B02-seqscan",
+          "url": "/benchmarks/"
+        }
+      ],
+      "dependencies": ["sql-core"],
+      "last_reviewed": "2026-12-13",
+      "target_version": null,
+      "release_url": null
+    },
+    {
+      "id": "cli-tooling",
+      "title": "CLI, doctor diagnostics, and exit codes",
+      "category": "Tooling",
+      "status": "in-progress",
+      "stage_note": "Merged on main, unreleased",
+      "description": "rustdb-cli subcommands for create, seed, open (REPL), exec, script, tables, schema, inspect, backup, validated restore, read-only doctor, and structured exit codes (0, 2, 3, 4).",
+      "acceptance": [
+        "CLI and REPL tests pass across all subcommands",
+        "All exit codes and error messages verified against recorded docs examples",
+        "Published in a tagged release"
+      ],
+      "evidence": [
+        {
+          "label": "Commit c5c382b (--version, doctor, exit codes)",
+          "url": "https://github.com/AlleyNawaz/RustDB/commit/c5c382b"
+        },
+        {
+          "label": "Commit 7fc71be (REPL, backup, restore)",
+          "url": "https://github.com/AlleyNawaz/RustDB/commit/7fc71be"
+        }
+      ],
+      "dependencies": ["storage-v1"],
+      "last_reviewed": "2026-12-13",
+      "target_version": null,
+      "release_url": null
+    },
+    {
+      "id": "studio-playground",
+      "title": "Local Studio server and WebAssembly playground",
+      "category": "Tooling",
+      "status": "in-progress",
+      "stage_note": "Merged on main, unreleased",
+      "description": "rustdb-server serves the Studio UI on 127.0.0.1 against a local .rdb file with Host/Origin and token checks. The same pure-Rust engine compiled to WebAssembly powers the browser playground using local IndexedDB.",
+      "acceptance": [
+        "Loopback server API and CSRF tests pass",
+        "WebAssembly build compiles with zero Clippy warnings and loads at /playground/",
+        "Published in a tagged release"
+      ],
+      "evidence": [
+        {
+          "label": "Commit 9282fe4 (loopback Axum server)",
+          "url": "https://github.com/AlleyNawaz/RustDB/commit/9282fe4"
+        },
+        {
+          "label": "Commit bb79a69 (WebAssembly adapter)",
+          "url": "https://github.com/AlleyNawaz/RustDB/commit/bb79a69"
+        },
+        {
+          "label": "Live Browser Playground",
+          "url": "/playground/"
+        }
+      ],
+      "dependencies": ["sql-core", "storage-v1"],
+      "last_reviewed": "2026-12-13",
+      "target_version": null,
+      "release_url": null
+    },
+    {
+      "id": "bench-v1",
+      "title": "Validated benchmark schema and raw evidence",
+      "category": "Benchmarks",
+      "status": "in-progress",
+      "stage_note": "On overhaul branch",
+      "description": "Versioned result schema with provenance, raw per-operation samples, rotated repetitions, correctness verification, and a validator that rejects incomplete, inconsistent, or synthetic data.",
+      "acceptance": [
+        "49 validator and summary tests pass",
+        "Clean-tree release baseline recorded and validated",
+        "Website charts and accessible tables built strictly from validated summaries"
+      ],
+      "evidence": [
+        {
+          "label": "Commit 7db7272 (result schema v1 harness)",
+          "url": "https://github.com/AlleyNawaz/RustDB/commit/7db7272"
+        },
+        {
+          "label": "Commit 3977c4e (benchmark validator and tests)",
+          "url": "https://github.com/AlleyNawaz/RustDB/commit/3977c4e"
+        },
+        {
+          "label": "Commit 707584b (clean-tree baseline run)",
+          "url": "https://github.com/AlleyNawaz/RustDB/commit/707584b"
+        }
+      ],
+      "dependencies": ["pk-index"],
+      "last_reviewed": "2026-12-13",
+      "target_version": null,
+      "release_url": null
+    },
+    {
+      "id": "macos-app",
+      "title": "macOS launcher app and DMG installer",
+      "category": "Distribution",
+      "status": "in-progress",
+      "stage_note": "On overhaul branch (unsigned preview built)",
+      "description": "Native Swift/AppKit RustDB.app launcher supervising the bundled rustdb-server and opening Studio, with bundled rustdb-cli. CI builds unsigned developer-preview DMGs for Apple Silicon and Intel.",
+      "acceptance": [
+        "Local arm64 install, launch, persistence, quit, port-conflict, and lock-conflict checks pass",
+        "GitHub Actions builds and verifies unsigned DMGs on both arm64 and x86_64 runners",
+        "Merged to main"
+      ],
+      "evidence": [
+        {
+          "label": "Commit 5b0111f (RustDB.app launcher bundle)",
+          "url": "https://github.com/AlleyNawaz/RustDB/commit/5b0111f"
+        },
+        {
+          "label": "Commit a356241 (DMG build, verify, install tests)",
+          "url": "https://github.com/AlleyNawaz/RustDB/commit/a356241"
+        },
+        {
+          "label": "CI run 49107616929 (arm64 and x86_64 success)",
+          "url": "https://github.com/AlleyNawaz/RustDB/actions/runs/49107616929"
+        }
+      ],
+      "dependencies": ["studio-playground", "cli-tooling"],
+      "last_reviewed": "2026-12-13",
+      "target_version": null,
+      "release_url": null
+    },
+    {
+      "id": "site-overhaul",
+      "title": "Product website, roadmap, and task-based docs",
+      "category": "Website",
+      "status": "in-progress",
+      "stage_note": "On overhaul branch",
+      "description": "Shared design system, self-hosted IBM Plex typography, task-based documentation with CLI-verified examples, evidence-linked roadmap, readable benchmark explorer, and manifest-driven downloads page.",
+      "acceptance": [
+        "All routes verified in desktop and mobile browsers across light and dark themes",
+        "Documented CLI examples pass automated drift checks",
+        "Merged to main and deployed on Vercel"
+      ],
+      "evidence": [
+        {
+          "label": "Commit 35ebf0d (design system and page shell)",
+          "url": "https://github.com/AlleyNawaz/RustDB/commit/35ebf0d"
+        },
+        {
+          "label": "Commit 037032d (rebuilt home page)",
+          "url": "https://github.com/AlleyNawaz/RustDB/commit/037032d"
+        }
+      ],
+      "dependencies": ["bench-v1", "macos-app"],
+      "last_reviewed": "2026-12-13",
+      "target_version": null,
+      "release_url": null
+    },
+    {
+      "id": "signed-release",
+      "title": "Signed and notarized macOS GitHub release",
+      "category": "Distribution",
+      "status": "blocked",
+      "stage_note": "Blocked on Apple credentials",
+      "description": "First tagged release publishing Developer ID signed, Apple-notarized, and stapled DMGs for Apple Silicon and Intel with SHA-256 checksums, build provenance attestations, and a verified release manifest.",
+      "acceptance": [
+        "Developer ID Application signing verified with strict codesign checks",
+        "xcrun notarytool returns Accepted and stapler validates each DMG",
+        "Browser-downloaded quarantined DMG launches cleanly on macOS",
+        "Release manifest updated from final published bytes"
+      ],
+      "blocker": "No Apple Developer ID Application certificate or App Store Connect API notarization credentials are provisioned on this host or in the repository release environment.",
+      "affected": "Public production macOS DMG download on /downloads/ and first tagged GitHub release.",
+      "next_action": "Maintainer creates a protected GitHub release environment with the seven documented secrets and runs .github/workflows/release.yml on a version tag.",
+      "evidence": [
+        {
+          "label": "Commit 75666f6 (protected release workflow and notarization script)",
+          "url": "https://github.com/AlleyNawaz/RustDB/commit/75666f6"
+        },
+        {
+          "label": "Commit 20ca9e5 (validated release manifest generator)",
+          "url": "https://github.com/AlleyNawaz/RustDB/commit/20ca9e5"
+        }
+      ],
+      "dependencies": ["macos-app"],
+      "last_reviewed": "2026-12-13",
+      "target_version": null,
+      "release_url": null
+    },
+    {
+      "id": "wal-pages",
+      "title": "Write-ahead log and incremental page storage",
+      "category": "Storage",
+      "status": "next",
+      "priority": 1,
+      "stage_note": "Priority 1 after preview release",
+      "description": "Replace whole-snapshot file rewrites on every write with checksummed write-ahead logging and fixed-size pages so durable insert cost stops growing linearly with database size.",
+      "acceptance": [
+        "Append-only WAL with CRC32 record checksums and checkpoint compaction",
+        "Crash-recovery test suite covering torn WAL frames and partial checkpoints",
+        "Documented migration or compatibility path for existing RUSTDB01 v1 files",
+        "Measured durable insert improvement captured in the benchmark harness"
+      ],
+      "evidence": [
+        {
+          "label": "Current bottleneck: B04-insert-disk (~119 inserts/s whole-snapshot sync)",
+          "url": "/benchmarks/"
+        },
+        {
+          "label": "Current durability boundary documentation",
+          "url": "/docs/concepts/durability/"
+        }
+      ],
+      "dependencies": ["storage-v1"],
+      "last_reviewed": "2026-12-13",
+      "target_version": null,
+      "release_url": null
+    },
+    {
+      "id": "fk-unique",
+      "title": "Engine-enforced FOREIGN KEY and UNIQUE constraints",
+      "category": "SQL",
+      "status": "next",
+      "priority": 2,
+      "stage_note": "Priority 2 after preview release",
+      "description": "Move referential integrity and non-primary unique column enforcement from the UniversityService demo wrapper into core DDL parsing, catalog metadata, and write validation.",
+      "acceptance": [
+        "CREATE TABLE accepts UNIQUE and REFERENCES (RESTRICT) clauses",
+        "INSERT, UPDATE, and DELETE enforce referential integrity atomically inside crates/engine",
+        "Error codes and compatibility matrix updated with tested CLI examples"
+      ],
+      "evidence": [
+        {
+          "label": "Current application-layer rules in crates/engine/src/service.rs",
+          "url": "https://github.com/AlleyNawaz/RustDB/blob/main/crates/engine/src/service.rs"
+        },
+        {
+          "label": "Compatibility Matrix (unsupported DDL constraints)",
+          "url": "/docs/compatibility/"
+        }
+      ],
+      "dependencies": ["sql-core"],
+      "last_reviewed": "2026-12-13",
+      "target_version": null,
+      "release_url": null
+    },
+    {
+      "id": "joins-aggregates",
+      "title": "Inner/left JOIN and core aggregates",
+      "category": "SQL",
+      "status": "next",
+      "priority": 3,
+      "stage_note": "Priority 3 after preview release",
+      "description": "Add INNER JOIN, LEFT JOIN, COUNT, SUM, MIN, MAX, AVG, and GROUP BY to the parser, validator, executor, and EXPLAIN plans.",
+      "acceptance": [
+        "Parser and AST support INNER/LEFT JOIN with ON predicates and GROUP BY aggregates",
+        "EXPLAIN reports actual join and aggregation operators",
+        "SQL NULL behavior matches documented three-valued rules across joins and aggregates"
+      ],
+      "evidence": [
+        {
+          "label": "Current rejection: JOIN returns unsupported_syntax",
+          "url": "/docs/compatibility/"
+        },
+        {
+          "label": "Reference MySQL JOIN queries in mysql/04_relationships.sql",
+          "url": "https://github.com/AlleyNawaz/RustDB/blob/main/mysql/04_relationships.sql"
+        }
+      ],
+      "dependencies": ["sql-core"],
+      "last_reviewed": "2026-12-13",
+      "target_version": null,
+      "release_url": null
+    },
+    {
+      "id": "transactions",
+      "title": "Multi-statement transactions and isolation",
+      "category": "Engine",
+      "status": "research",
+      "stage_note": "Open design question",
+      "description": "Explicit BEGIN, COMMIT, and ROLLBACK transactions with a documented isolation level beyond single-statement autocommit.",
+      "question": "How should multi-statement transaction state interact with the planned WAL and page storage, and should concurrent readers use snapshot isolation or single-writer locks?",
+      "evidence": [
+        {
+          "label": "Current single-statement commit model",
+          "url": "/docs/concepts/durability/"
+        }
+      ],
+      "dependencies": ["wal-pages"],
+      "last_reviewed": "2026-12-13",
+      "target_version": null,
+      "release_url": null
+    },
+    {
+      "id": "btree-indexes",
+      "title": "Persistent on-disk B+ tree indexes",
+      "category": "Engine",
+      "status": "research",
+      "stage_note": "Open design question",
+      "description": "Ordered on-disk B+ tree indexes supporting range predicates, secondary columns, and faster reopen without rebuilding hash maps in memory.",
+      "question": "What page layout and fan-out work cleanly with RustDB's typed Value keys (i64, UTF-8 text, bool) while keeping the index code readable and bounded?",
+      "evidence": [
+        {
+          "label": "Current in-memory PK hash index in crates/engine/src/catalog.rs",
+          "url": "https://github.com/AlleyNawaz/RustDB/blob/main/crates/engine/src/catalog.rs"
+        }
+      ],
+      "dependencies": ["wal-pages", "pk-index"],
+      "last_reviewed": "2026-12-13",
+      "target_version": null,
+      "release_url": null
+    },
+    {
+      "id": "hardened-server",
+      "title": "Authenticated remote server and typed client SDKs",
+      "category": "Tooling",
+      "status": "research",
+      "stage_note": "Open design question",
+      "description": "Parameterized queries, authentication, role-based access enforcement on the server, TLS operations guidance, and client libraries for Rust, TypeScript, and Python.",
+      "question": "Should RustDB remain primarily an embedded single-file engine with a local Studio, or define a compact binary/HTTP wire protocol with explicit bind parameters?",
+      "evidence": [
+        {
+          "label": "Current loopback-only server boundaries",
+          "url": "https://github.com/AlleyNawaz/RustDB/blob/main/SECURITY.md"
+        }
+      ],
+      "dependencies": ["transactions"],
+      "last_reviewed": "2026-12-13",
+      "target_version": null,
+      "release_url": null
+    },
+    {
+      "id": "kv-mode",
+      "title": "Optional key-value command mode",
+      "category": "Engine",
+      "status": "research",
+      "stage_note": "Open design question",
+      "description": "Separate explicit GET, SET, DEL, EXISTS, and TTL operations with documented memory accounting and independent key-value benchmarks.",
+      "question": "Does a dedicated key-value command family belong inside rustdb-engine or as a separate storage mode, and can it be benchmarked cleanly against Redis with matched persistence semantics?",
+      "evidence": [
+        {
+          "label": "Benchmark methodology on unmatched comparisons",
+          "url": "/benchmarks/"
+        }
+      ],
+      "dependencies": ["wal-pages"],
+      "last_reviewed": "2026-12-13",
+      "target_version": null,
+      "release_url": null
+    }
+  ]
+}
