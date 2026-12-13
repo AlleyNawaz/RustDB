@@ -257,6 +257,12 @@
     dialog.addEventListener("click", (e) => {
       if (e.target === dialog) dialog.close();
     });
+    dialog.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        dialog.close();
+      }
+    });
     input.addEventListener("input", async () => {
       try {
         await loadIndex();
