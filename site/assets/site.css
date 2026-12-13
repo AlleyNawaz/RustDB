@@ -2354,21 +2354,8 @@ details.disclosure[open] > summary::before {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  @view-transition {
-    navigation: auto;
-  }
-  #main {
-    view-transition-name: page-content;
-  }
-  ::view-transition-old(root),
-  ::view-transition-new(root) {
-    animation: none;
-  }
-  ::view-transition-old(page-content) {
-    animation: page-fade-out 140ms ease-in both;
-  }
-  ::view-transition-new(page-content) {
-    animation: demo-in 270ms ease-out both;
+  #main:not(:focus-within) > :is(.page-head, .container) {
+    animation: demo-in 290ms ease-out;
   }
   .btn,
   .ctl {
@@ -2385,9 +2372,6 @@ details.disclosure[open] > summary::before {
   .mobile-menu:not([hidden]),
   .search-dialog[open] {
     animation: demo-in var(--t-panel) ease-out;
-  }
-  @keyframes page-fade-out {
-    to { opacity: 0; }
   }
 }
 
