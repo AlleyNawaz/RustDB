@@ -67,6 +67,10 @@ done
 install -m 0644 "$ROOT/LICENSE" "$CONTENTS/Resources/LICENSE"
 install -m 0644 "$ROOT/THIRD_PARTY_NOTICES.md" "$CONTENTS/Resources/THIRD_PARTY_NOTICES.md"
 
+log "Generating Data Foundry AppIcon.icns"
+swift -module-cache-path "$BUILD_DIR/swift-module-cache" "$ROOT/scripts/macos/make-icon.swift" "$BUILD_DIR/AppIcon.icns"
+install -m 0644 "$BUILD_DIR/AppIcon.icns" "$CONTENTS/Resources/AppIcon.icns"
+
 sed -e "s/@VERSION@/$SHORT_VERSION/g" \
   -e "s/@BUILD_VERSION@/$SHORT_VERSION/g" \
   -e "s/@MIN_OS@/$MACOS_MIN_OS/g" \

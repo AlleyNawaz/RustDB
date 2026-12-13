@@ -107,8 +107,10 @@ run_check "dmg: README.txt" test -s "$MNT/README.txt"
 plist_get() { /usr/libexec/PlistBuddy -c "Print :$1" "$C/Info.plist"; }
 run_check "plist: lint" plutil -lint "$C/Info.plist"
 run_check "plist: bundle id" test "$(plist_get CFBundleIdentifier)" = "$BUNDLE_ID"
+run_check "plist: CFBundleIconFile" test "$(plist_get CFBundleIconFile)" = "AppIcon"
 run_check "plist: version ${VERSION%%-*}" test "$(plist_get CFBundleShortVersionString)" = "${VERSION%%-*}"
 run_check "plist: LSMinimumSystemVersion $MACOS_MIN_OS" test "$(plist_get LSMinimumSystemVersion)" = "$MACOS_MIN_OS"
+run_check "bundle: Resources/AppIcon.icns" test -s "$C/Resources/AppIcon.icns"
 for asset in index.html app.js styles.css transport.js; do
   run_check "bundle: web/$asset" test -s "$C/Resources/web/$asset"
 done
