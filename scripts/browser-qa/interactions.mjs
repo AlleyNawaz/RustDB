@@ -214,15 +214,15 @@ async function main() {
     check("benchmarks shows 3 separated workload panels", (await page.eval(`document.querySelectorAll("[data-bench-panel]").length`)) === 3);
     check("default metric shows Higher is better", /Higher is better/.test(await page.eval(`document.querySelector("[data-panel-dir]").textContent`)));
     await page.click('[data-bench-metric="latency_p99"]');
-    await sleep(350);
+    const selectedP99 = await until(page, `location.search === "?metric=latency_p99"`);
     check("switching to p99 updates direction to Lower is better", /Lower is better/.test(await page.eval(`document.querySelector("[data-panel-dir]").textContent`)));
     check("p99 value updates with us unit", /us$/.test(await page.eval(`document.querySelector('[data-bench-row="B02-indexed"] [data-row-median]').textContent.trim()`)));
-    check("URL reflects ?metric=latency_p99", (await page.eval(`location.search`)) === "?metric=latency_p99");
+    check("URL reflects ?metric=latency_p99", selectedP99);
     await page.goto(`${BASE}/benchmarks/?metric=latency_p50&group=writes`);
-    await sleep(350);
+    const selectedP50 = await until(page, `document.querySelector('[data-bench-metric="latency_p50"]').getAttribute("aria-pressed") === "true"`);
     const visPanels = await page.eval(`[...document.querySelectorAll("[data-bench-panel]")].filter(p => !p.hidden).map(p => p.dataset.benchPanel)`);
     check("URL restores group=writes", visPanels.length === 1 && visPanels[0] === "writes", visPanels.join(","));
-    check("URL restores metric=latency_p50", (await page.eval(`document.querySelector('[data-bench-metric="latency_p50"]').getAttribute("aria-pressed")`)) === "true");
+    check("URL restores metric=latency_p50", selectedP50);
     await page.click('[data-bench-row="B04-insert-disk"] details summary');
     check("per-repetition details disclosure opens", await page.eval(`document.querySelector('[data-bench-row="B04-insert-disk"] details').open`));
 
