@@ -135,6 +135,26 @@ async function main() {
     await page.key("End");
     check("End moves to the last tab", (await page.eval(`document.activeElement.id`)) === "demo-tab-error");
 
+    // --- Roadmap filters, URL query, empty state, reset, disclosure ---
+    await page.viewport(1440, 900);
+    await page.goto(`${BASE}/roadmap/`);
+    const totalRm = await page.eval(`document.querySelectorAll("[data-roadmap-item]").length`);
+    check("roadmap renders all items upfront", totalRm >= 10, `${totalRm} items`);
+    await page.click('[data-filter-status="next"]');
+    const nextVis = await page.eval(`document.querySelectorAll("[data-roadmap-item]:not([hidden])").length`);
+    check("status=next filters visible items", nextVis > 0 && nextVis < totalRm, `${nextVis} visible`);
+    check("URL reflects ?status=next", (await page.eval(`location.search`)) === "?status=next");
+    await page.goto(`${BASE}/roadmap/?status=next&category=SQL`);
+    const sqlNext = await page.eval(`document.querySelectorAll("[data-roadmap-item]:not([hidden])").length`);
+    check("URL query restores status + category filters on reload", sqlNext > 0 && sqlNext <= nextVis, `${sqlNext} visible`);
+    await page.click('[data-filter-status="released"]');
+    check("Released filter shows honest empty state", !(await page.eval(`document.querySelector("[data-roadmap-empty]").hidden`)));
+    await page.click('[data-roadmap-empty] [data-roadmap-reset]');
+    const afterReset = await page.eval(`document.querySelectorAll("[data-roadmap-item]:not([hidden])").length`);
+    check("Reset restores all roadmap items", afterReset === totalRm, `${afterReset}/${totalRm}`);
+    await page.click('#item-signed-release details summary');
+    check("disclosure expands item scope and evidence", await page.eval(`document.querySelector("#item-signed-release details").open`));
+
     check("no console errors on visited pages", page.consoleErrors.length === 0, page.consoleErrors.slice(0, 2).join(" | "));
   } finally {
     await close();
