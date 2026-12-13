@@ -1,0 +1,912 @@
+{
+  "schema_version": "rustdb-bench-summary/v1",
+  "generated_from": {
+    "results_path": "benchmarks/results/runs/20261213T120822Z-75666f63917d/results.json",
+    "results_sha256": "70e4ed63dfc03d4cf8dc54fb1f7b914f601961217b6285e5f6bd072bf9e62c17",
+    "result_schema_version": "rustdb-bench-result/v1",
+    "validated": true
+  },
+  "run": {
+    "run_id": "20261213T120822Z-75666f63917d",
+    "measured_at": "2026-12-13T12:08:22Z",
+    "source_commit": "75666f63917df465687ba9082007a79585363ae4",
+    "source_dirty": false,
+    "engine_build_inputs_dirty": false,
+    "harness_commit": "7db72725310d5317585f5095ef35088d3ef562b8",
+    "harness_dirty": false,
+    "harness_sha256": "a3abda84db2071dc1292695b477777655a8a0ea320ba7427bc220057ca2cb001",
+    "engine_name": "rustdb-engine",
+    "engine_version": "0.1.0",
+    "build_profile": "release",
+    "executable_sha256": "cbf6735b9c66733a102090d35f08308c0c0c6c30ed20b1180e92671c8286f300",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "os": "macOS 27.2.1",
+    "cpu_model": "Apple M1",
+    "architecture": "aarch64",
+    "logical_cores": 8,
+    "ram_bytes": 8589934592,
+    "storage": {
+      "benchmark_directory": "/var/folders/7z/m9b5hdqn2zldntlg5wcg5bx40000gn/T/.tmpmwxe00",
+      "benchmark_directory_note": "tempfile::tempdir() under the OS temp directory; all .rdb files are created there and removed at exit",
+      "filesystem_device": "/dev/disk3s5",
+      "mount_point": "/System/Volumes/Data",
+      "filesystem_type_and_flags": "apfs, local, journaled, nobrowse, protect, root data",
+      "available_bytes": 3354624000,
+      "capacity_used_percent": 99,
+      "device_model": null,
+      "device_model_null_reason": "not collected: the harness does not query diskutil/system_profiler for the physical device model or interface"
+    },
+    "load_average_at_start": "{ 8.59 5.52 4.94 }",
+    "load_average_at_end": "{ 8.30 5.52 4.94 }",
+    "environment_notes": [
+      "Developer workstation, not a controlled benchmark lab.",
+      "Background load was not controlled; load averages at start and end are recorded above.",
+      "CPU frequency scaling, core placement (performance vs efficiency cores) and thermal throttling were not controlled; the harness does not pin threads.",
+      "Single process, single thread; the OS page cache was not purged.",
+      "Numbers describe this machine and commit only and are not comparable with other engines or machines."
+    ]
+  },
+  "methodology": {
+    "execution_mode": "embedded",
+    "transport": "in-process",
+    "concurrency": 1,
+    "load_generation": {
+      "model": "closed-loop",
+      "clients": 1,
+      "think_time_ns": 0,
+      "coordinated_omission": "closed-loop single client: the next operation starts only after the previous returns, so latency excludes queueing that an open-loop arrival schedule would expose. Percentiles describe service time, not response time under a fixed offered load"
+    },
+    "repetitions_per_workload": 5,
+    "workload_order": "rotated: repetition r runs the workload list starting at offset r mod N, so every workload occupies every position once over N repetitions",
+    "warmup_policy": "each measured repetition is immediately preceded by its own warmup operations of the same workload; warmup results are verified but excluded from samples",
+    "percentile_method": "nearest-rank on raw nanosecond samples: rank = ceil(p/100 * N), value = sorted[rank-1]; reported in microseconds with 3 decimals (exact nanoseconds)",
+    "throughput_method": "successful_ops / wall_seconds of the measured loop",
+    "aggregation_method": "median and min/max across repetitions of per-repetition values; pooled percentiles over all samples are reported separately",
+    "high_variance_threshold_spread_pct": 10
+  },
+  "comparisons": {
+    "external_engines": [],
+    "note": "No cross-engine comparison has been run. A fair comparison needs matched semantics, durability settings, transport and hardware; none is claimed."
+  },
+  "workloads": [
+    {
+      "id": "B02-indexed",
+      "title": "Embedded primary-key point lookup",
+      "status": "included",
+      "operation": "Single-statement SELECT of one row by primary key through Engine::execute (SQL parse + plan + PrimaryKeyIndexScan)",
+      "sql_template": "SELECT id, label, score FROM items WHERE id = {k};",
+      "expected_plan": "PrimaryKeyIndexScan",
+      "storage_backend": "MemoryStore",
+      "execution_mode": "embedded",
+      "transport": "in-process",
+      "concurrency": 1,
+      "durability": "none: read-only workload on an in-memory MemoryStore",
+      "sync_policy": "not applicable: no writes",
+      "transaction_boundaries": "one autocommit statement per operation",
+      "cache_state": "warm: table resident in process memory; per-repetition warmup runs immediately before measurement",
+      "dataset": {
+        "seed": 20261212,
+        "rows": 1000,
+        "row_shape": "items(id INTEGER PRIMARY KEY, label TEXT NOT NULL, score INTEGER NOT NULL, active BOOLEAN NOT NULL); row i = (i, 'item_{i:04}_payload_fixed_32b', 7*i, i % 2 = 0)",
+        "indexes": "in-memory primary-key hash index on items.id (rebuilt on open); no secondary indexes"
+      },
+      "ops_per_repetition": 10000,
+      "warmup_ops_per_repetition": 1000,
+      "measurement_definition": "10000 sequential lookups per repetition; per-op latency covers Engine::execute only; wall time covers the whole loop including per-op result verification",
+      "correctness": {
+        "passed": true,
+        "checks_run": 7,
+        "failed_checks": []
+      },
+      "repetitions": 5,
+      "sample_counts": {
+        "per_repetition": [
+          10000,
+          10000,
+          10000,
+          10000,
+          10000
+        ],
+        "total": 50000
+      },
+      "failed_ops_total": 0,
+      "raw_files": [
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B02-indexed/rep-0.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B02-indexed/rep-1.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B02-indexed/rep-2.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B02-indexed/rep-3.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B02-indexed/rep-4.txt"
+      ],
+      "metrics": [
+        {
+          "key": "throughput",
+          "label": "Throughput",
+          "unit": "operations_per_second",
+          "direction": "higher_is_better",
+          "per_repetition": [
+            656582.651,
+            723997.154,
+            696253.592,
+            739576.592,
+            429348.089
+          ],
+          "median": 696253.592,
+          "min": 429348.089,
+          "max": 739576.592,
+          "spread_pct_of_median": 44.557,
+          "high_variance": true,
+          "method": "successful_ops / wall_seconds; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        },
+        {
+          "key": "latency_p50",
+          "label": "Latency p50",
+          "unit": "microseconds",
+          "direction": "lower_is_better",
+          "per_repetition": [
+            1.25,
+            1.167,
+            1.167,
+            1.167,
+            1.291
+          ],
+          "median": 1.167,
+          "min": 1.167,
+          "max": 1.291,
+          "spread_pct_of_median": 10.626,
+          "high_variance": true,
+          "method": "nearest-rank p50 within each repetition; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        },
+        {
+          "key": "latency_p95",
+          "label": "Latency p95",
+          "unit": "microseconds",
+          "direction": "lower_is_better",
+          "per_repetition": [
+            1.5,
+            1.375,
+            1.417,
+            1.333,
+            3.625
+          ],
+          "median": 1.417,
+          "min": 1.333,
+          "max": 3.625,
+          "spread_pct_of_median": 161.75,
+          "high_variance": true,
+          "method": "nearest-rank p95 within each repetition; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        },
+        {
+          "key": "latency_p99",
+          "label": "Latency p99",
+          "unit": "microseconds",
+          "direction": "lower_is_better",
+          "per_repetition": [
+            2.25,
+            1.5,
+            3.542,
+            1.459,
+            4.917
+          ],
+          "median": 2.25,
+          "min": 1.459,
+          "max": 4.917,
+          "spread_pct_of_median": 153.689,
+          "high_variance": true,
+          "method": "nearest-rank p99 within each repetition; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        }
+      ],
+      "pooled_latency_us": {
+        "unit": "microseconds",
+        "direction": "lower_is_better",
+        "sample_count": 50000,
+        "p50": 1.208,
+        "p95": 1.625,
+        "p99": 3.667,
+        "method": "nearest-rank percentiles over the union of all successful samples from all measured repetitions"
+      }
+    },
+    {
+      "id": "B02-seqscan",
+      "title": "Embedded non-indexed equality lookup (full scan)",
+      "status": "included",
+      "operation": "Single-statement SELECT filtered on a non-indexed column through Engine::execute (SeqScan + Filter over 1,000 rows)",
+      "sql_template": "SELECT id, label, score FROM items WHERE score = {7k};",
+      "expected_plan": "SeqScan",
+      "storage_backend": "MemoryStore",
+      "execution_mode": "embedded",
+      "transport": "in-process",
+      "concurrency": 1,
+      "durability": "none: read-only workload on an in-memory MemoryStore",
+      "sync_policy": "not applicable: no writes",
+      "transaction_boundaries": "one autocommit statement per operation",
+      "cache_state": "warm: table resident in process memory; per-repetition warmup runs immediately before measurement",
+      "dataset": {
+        "seed": 20261212,
+        "rows": 1000,
+        "row_shape": "items(id INTEGER PRIMARY KEY, label TEXT NOT NULL, score INTEGER NOT NULL, active BOOLEAN NOT NULL); row i = (i, 'item_{i:04}_payload_fixed_32b', 7*i, i % 2 = 0)",
+        "indexes": "primary-key hash index on items.id exists but is not usable for score; no index on score"
+      },
+      "ops_per_repetition": 10000,
+      "warmup_ops_per_repetition": 1000,
+      "measurement_definition": "10000 sequential lookups per repetition; per-op latency covers Engine::execute only; wall time covers the whole loop including per-op result verification",
+      "correctness": {
+        "passed": true,
+        "checks_run": 7,
+        "failed_checks": []
+      },
+      "repetitions": 5,
+      "sample_counts": {
+        "per_repetition": [
+          10000,
+          10000,
+          10000,
+          10000,
+          10000
+        ],
+        "total": 50000
+      },
+      "failed_ops_total": 0,
+      "raw_files": [
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B02-seqscan/rep-0.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B02-seqscan/rep-1.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B02-seqscan/rep-2.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B02-seqscan/rep-3.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B02-seqscan/rep-4.txt"
+      ],
+      "metrics": [
+        {
+          "key": "throughput",
+          "label": "Throughput",
+          "unit": "operations_per_second",
+          "direction": "higher_is_better",
+          "per_repetition": [
+            191028.353,
+            199154.755,
+            197090.938,
+            195919.967,
+            98530.823
+          ],
+          "median": 195919.967,
+          "min": 98530.823,
+          "max": 199154.755,
+          "spread_pct_of_median": 51.36,
+          "high_variance": true,
+          "method": "successful_ops / wall_seconds; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        },
+        {
+          "key": "latency_p50",
+          "label": "Latency p50",
+          "unit": "microseconds",
+          "direction": "lower_is_better",
+          "per_repetition": [
+            4.833,
+            4.75,
+            4.75,
+            4.75,
+            4.917
+          ],
+          "median": 4.75,
+          "min": 4.75,
+          "max": 4.917,
+          "spread_pct_of_median": 3.516,
+          "high_variance": false,
+          "method": "nearest-rank p50 within each repetition; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        },
+        {
+          "key": "latency_p95",
+          "label": "Latency p95",
+          "unit": "microseconds",
+          "direction": "lower_is_better",
+          "per_repetition": [
+            5.083,
+            4.959,
+            4.959,
+            5,
+            15.042
+          ],
+          "median": 5,
+          "min": 4.959,
+          "max": 15.042,
+          "spread_pct_of_median": 201.66,
+          "high_variance": true,
+          "method": "nearest-rank p95 within each repetition; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        },
+        {
+          "key": "latency_p99",
+          "label": "Latency p99",
+          "unit": "microseconds",
+          "direction": "lower_is_better",
+          "per_repetition": [
+            13,
+            5.292,
+            11.625,
+            8.334,
+            59.667
+          ],
+          "median": 11.625,
+          "min": 5.292,
+          "max": 59.667,
+          "spread_pct_of_median": 467.742,
+          "high_variance": true,
+          "method": "nearest-rank p99 within each repetition; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        }
+      ],
+      "pooled_latency_us": {
+        "unit": "microseconds",
+        "direction": "lower_is_better",
+        "sample_count": 50000,
+        "p50": 4.792,
+        "p95": 5.292,
+        "p99": 19.791,
+        "method": "nearest-rank percentiles over the union of all successful samples from all measured repetitions"
+      }
+    },
+    {
+      "id": "B09-ordered",
+      "title": "Filtered scan with compound WHERE, ORDER BY DESC, LIMIT 20",
+      "status": "included",
+      "operation": "Single-statement SELECT: SeqScan + Filter (active AND score >= 3500) + Sort (score DESC) + Limit 20 through Engine::execute",
+      "sql_template": "SELECT id, label, score FROM items WHERE active = TRUE AND score >= 3500 ORDER BY score DESC LIMIT 20;",
+      "expected_plan": "SeqScan",
+      "storage_backend": "MemoryStore",
+      "execution_mode": "embedded",
+      "transport": "in-process",
+      "concurrency": 1,
+      "durability": "none: read-only workload on an in-memory MemoryStore",
+      "sync_policy": "not applicable: no writes",
+      "transaction_boundaries": "one autocommit statement per operation",
+      "cache_state": "warm: table resident in process memory; per-repetition warmup runs immediately before measurement",
+      "dataset": {
+        "seed": 20261212,
+        "rows": 1000,
+        "row_shape": "items(id INTEGER PRIMARY KEY, label TEXT NOT NULL, score INTEGER NOT NULL, active BOOLEAN NOT NULL); row i = (i, 'item_{i:04}_payload_fixed_32b', 7*i, i % 2 = 0)",
+        "indexes": "primary-key hash index on items.id (not usable for this predicate); no secondary indexes"
+      },
+      "ops_per_repetition": 2000,
+      "warmup_ops_per_repetition": 200,
+      "measurement_definition": "2000 sequential executions per repetition; per-op latency covers Engine::execute only; wall time covers the whole loop including per-op result verification",
+      "correctness": {
+        "passed": true,
+        "checks_run": 7,
+        "failed_checks": []
+      },
+      "repetitions": 5,
+      "sample_counts": {
+        "per_repetition": [
+          2000,
+          2000,
+          2000,
+          2000,
+          2000
+        ],
+        "total": 10000
+      },
+      "failed_ops_total": 0,
+      "raw_files": [
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B09-ordered/rep-0.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B09-ordered/rep-1.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B09-ordered/rep-2.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B09-ordered/rep-3.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B09-ordered/rep-4.txt"
+      ],
+      "metrics": [
+        {
+          "key": "throughput",
+          "label": "Throughput",
+          "unit": "operations_per_second",
+          "direction": "higher_is_better",
+          "per_repetition": [
+            60423.72,
+            62582.546,
+            61102.442,
+            62841.785,
+            30392.673
+          ],
+          "median": 61102.442,
+          "min": 30392.673,
+          "max": 62841.785,
+          "spread_pct_of_median": 53.106,
+          "high_variance": true,
+          "method": "successful_ops / wall_seconds; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        },
+        {
+          "key": "latency_p50",
+          "label": "Latency p50",
+          "unit": "microseconds",
+          "direction": "lower_is_better",
+          "per_repetition": [
+            14.25,
+            14.125,
+            14.208,
+            14.125,
+            14.417
+          ],
+          "median": 14.208,
+          "min": 14.125,
+          "max": 14.417,
+          "spread_pct_of_median": 2.055,
+          "high_variance": false,
+          "method": "nearest-rank p50 within each repetition; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        },
+        {
+          "key": "latency_p95",
+          "label": "Latency p95",
+          "unit": "microseconds",
+          "direction": "lower_is_better",
+          "per_repetition": [
+            14.959,
+            14.583,
+            14.791,
+            14.583,
+            40.042
+          ],
+          "median": 14.791,
+          "min": 14.583,
+          "max": 40.042,
+          "spread_pct_of_median": 172.125,
+          "high_variance": true,
+          "method": "nearest-rank p95 within each repetition; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        },
+        {
+          "key": "latency_p99",
+          "label": "Latency p99",
+          "unit": "microseconds",
+          "direction": "lower_is_better",
+          "per_repetition": [
+            45,
+            33.459,
+            42.042,
+            34.334,
+            260.917
+          ],
+          "median": 42.042,
+          "min": 33.459,
+          "max": 260.917,
+          "spread_pct_of_median": 541.026,
+          "high_variance": true,
+          "method": "nearest-rank p99 within each repetition; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        }
+      ],
+      "pooled_latency_us": {
+        "unit": "microseconds",
+        "direction": "lower_is_better",
+        "sample_count": 10000,
+        "p50": 14.208,
+        "p95": 35.084,
+        "p99": 54.833,
+        "method": "nearest-rank percentiles over the union of all successful samples from all measured repetitions"
+      }
+    },
+    {
+      "id": "B04-insert-memory",
+      "title": "Single-row primary-key INSERT, ephemeral MemoryStore",
+      "status": "included",
+      "operation": "Single-statement INSERT of one row through Engine::execute into an empty table on a fresh MemoryStore (candidate snapshot + PK uniqueness check + in-memory commit)",
+      "sql_template": "INSERT INTO bench_ins VALUES ({i}, 'row_{i:04}_payload_32_bytes_pad', {3i});",
+      "expected_plan": null,
+      "storage_backend": "MemoryStore",
+      "execution_mode": "embedded",
+      "transport": "in-process",
+      "concurrency": 1,
+      "durability": "none: memory-only, data is lost when the process exits",
+      "sync_policy": "no file I/O and no fsync",
+      "transaction_boundaries": "one autocommit statement per operation",
+      "cache_state": "fresh engine per repetition; allocator and code paths warmed by the per-repetition warmup",
+      "dataset": {
+        "seed": 20261212,
+        "rows": 500,
+        "row_shape": "bench_ins(id INTEGER PRIMARY KEY, body TEXT NOT NULL, score INTEGER NOT NULL); row i = (i, 'row_{i:04}_payload_32_bytes_pad', 3*i)",
+        "indexes": "in-memory primary-key hash index on bench_ins.id"
+      },
+      "ops_per_repetition": 500,
+      "warmup_ops_per_repetition": 50,
+      "measurement_definition": "500 sequential inserts per repetition into a fresh engine; per-op latency covers Engine::execute only; wall time covers the whole insert loop",
+      "correctness": {
+        "passed": true,
+        "checks_run": 10,
+        "failed_checks": []
+      },
+      "repetitions": 5,
+      "sample_counts": {
+        "per_repetition": [
+          500,
+          500,
+          500,
+          500,
+          500
+        ],
+        "total": 2500
+      },
+      "failed_ops_total": 0,
+      "raw_files": [
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B04-insert-memory/rep-0.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B04-insert-memory/rep-1.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B04-insert-memory/rep-2.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B04-insert-memory/rep-3.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B04-insert-memory/rep-4.txt"
+      ],
+      "expected_plan_null_reason": "no query plan is asserted for this workload",
+      "metrics": [
+        {
+          "key": "throughput",
+          "label": "Throughput",
+          "unit": "operations_per_second",
+          "direction": "higher_is_better",
+          "per_repetition": [
+            29858.099,
+            30503.304,
+            32864.737,
+            30551.919,
+            31496.392
+          ],
+          "median": 30551.919,
+          "min": 29858.099,
+          "max": 32864.737,
+          "spread_pct_of_median": 9.841,
+          "high_variance": false,
+          "method": "successful_ops / wall_seconds; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        },
+        {
+          "key": "latency_p50",
+          "label": "Latency p50",
+          "unit": "microseconds",
+          "direction": "lower_is_better",
+          "per_repetition": [
+            29.583,
+            29.792,
+            29.25,
+            28.209,
+            29.166
+          ],
+          "median": 29.25,
+          "min": 28.209,
+          "max": 29.792,
+          "spread_pct_of_median": 5.412,
+          "high_variance": false,
+          "method": "nearest-rank p50 within each repetition; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        },
+        {
+          "key": "latency_p95",
+          "label": "Latency p95",
+          "unit": "microseconds",
+          "direction": "lower_is_better",
+          "per_repetition": [
+            56.708,
+            59.833,
+            55.084,
+            71.875,
+            55.5
+          ],
+          "median": 56.708,
+          "min": 55.084,
+          "max": 71.875,
+          "spread_pct_of_median": 29.61,
+          "high_variance": true,
+          "method": "nearest-rank p95 within each repetition; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        },
+        {
+          "key": "latency_p99",
+          "label": "Latency p99",
+          "unit": "microseconds",
+          "direction": "lower_is_better",
+          "per_repetition": [
+            136.709,
+            107.667,
+            64.292,
+            108.125,
+            82.834
+          ],
+          "median": 107.667,
+          "min": 64.292,
+          "max": 136.709,
+          "spread_pct_of_median": 67.26,
+          "high_variance": true,
+          "method": "nearest-rank p99 within each repetition; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        }
+      ],
+      "pooled_latency_us": {
+        "unit": "microseconds",
+        "direction": "lower_is_better",
+        "sample_count": 2500,
+        "p50": 29.416,
+        "p95": 57.042,
+        "p99": 112.667,
+        "method": "nearest-rank percentiles over the union of all successful samples from all measured repetitions"
+      }
+    },
+    {
+      "id": "B04-insert-disk",
+      "title": "Single-row primary-key INSERT, durable NativeFileStore (whole-snapshot rewrite per commit)",
+      "status": "included",
+      "operation": "Single-statement INSERT of one row through Engine::execute on a NativeFileStore; each commit encodes the full snapshot, writes it to a new temp file, sync_all, renames over the .rdb file and syncs the parent directory",
+      "sql_template": "INSERT INTO bench_ins VALUES ({i}, 'row_{i:04}_payload_32_bytes_pad', {3i});",
+      "expected_plan": null,
+      "storage_backend": "NativeFileStore",
+      "execution_mode": "embedded",
+      "transport": "in-process",
+      "concurrency": 1,
+      "durability": "durable on return: every INSERT returns only after its snapshot is synced and atomically renamed into place",
+      "sync_policy": "per commit: write temp file, File::sync_all (F_FULLFSYNC on macOS per Rust std), rename over target, fsync parent directory",
+      "transaction_boundaries": "one autocommit statement per operation; each statement is its own durable commit",
+      "cache_state": "new file per repetition in a temp directory; OS page cache not purged",
+      "dataset": {
+        "seed": 20261212,
+        "rows": 100,
+        "row_shape": "bench_ins(id INTEGER PRIMARY KEY, body TEXT NOT NULL, score INTEGER NOT NULL); row i = (i, 'row_{i:04}_payload_32_bytes_pad', 3*i)",
+        "indexes": "in-memory primary-key hash index on bench_ins.id"
+      },
+      "ops_per_repetition": 100,
+      "warmup_ops_per_repetition": 5,
+      "measurement_definition": "100 sequential durable inserts per repetition into a new file; per-op latency covers Engine::execute only (including its sync and rename); wall time covers the loop including a file-size stat after each insert",
+      "correctness": {
+        "passed": true,
+        "checks_run": 15,
+        "failed_checks": []
+      },
+      "repetitions": 5,
+      "sample_counts": {
+        "per_repetition": [
+          100,
+          100,
+          100,
+          100,
+          100
+        ],
+        "total": 500
+      },
+      "failed_ops_total": 0,
+      "raw_files": [
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B04-insert-disk/rep-0.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B04-insert-disk/rep-1.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B04-insert-disk/rep-2.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B04-insert-disk/rep-3.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B04-insert-disk/rep-4.txt"
+      ],
+      "expected_plan_null_reason": "no query plan is asserted for this workload",
+      "metrics": [
+        {
+          "key": "throughput",
+          "label": "Throughput",
+          "unit": "operations_per_second",
+          "direction": "higher_is_better",
+          "per_repetition": [
+            119.18,
+            118.194,
+            121.953,
+            126.322,
+            118.903
+          ],
+          "median": 119.18,
+          "min": 118.194,
+          "max": 126.322,
+          "spread_pct_of_median": 6.82,
+          "high_variance": false,
+          "method": "successful_ops / wall_seconds; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        },
+        {
+          "key": "latency_p50",
+          "label": "Latency p50",
+          "unit": "microseconds",
+          "direction": "lower_is_better",
+          "per_repetition": [
+            7937.958,
+            7913.416,
+            7921.375,
+            7861,
+            7964.625
+          ],
+          "median": 7921.375,
+          "min": 7861,
+          "max": 7964.625,
+          "spread_pct_of_median": 1.308,
+          "high_variance": false,
+          "method": "nearest-rank p50 within each repetition; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        },
+        {
+          "key": "latency_p95",
+          "label": "Latency p95",
+          "unit": "microseconds",
+          "direction": "lower_is_better",
+          "per_repetition": [
+            10556.625,
+            10946.5,
+            11143.083,
+            10015.125,
+            10636
+          ],
+          "median": 10636,
+          "min": 10015.125,
+          "max": 11143.083,
+          "spread_pct_of_median": 10.605,
+          "high_variance": true,
+          "method": "nearest-rank p95 within each repetition; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        },
+        {
+          "key": "latency_p99",
+          "label": "Latency p99",
+          "unit": "microseconds",
+          "direction": "lower_is_better",
+          "per_repetition": [
+            12637.834,
+            20916,
+            14368.334,
+            13985.583,
+            11889.75
+          ],
+          "median": 13985.583,
+          "min": 11889.75,
+          "max": 20916,
+          "spread_pct_of_median": 64.54,
+          "high_variance": true,
+          "method": "nearest-rank p99 within each repetition; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        },
+        {
+          "key": "logical_snapshot_bytes_written_per_op",
+          "label": "Snapshot bytes written per insert",
+          "unit": "bytes",
+          "direction": "lower_is_better",
+          "per_repetition": [
+            2902,
+            2902,
+            2902,
+            2902,
+            2902
+          ],
+          "median": 2902,
+          "min": 2902,
+          "max": 2902,
+          "spread_pct_of_median": 0,
+          "high_variance": false,
+          "method": "sum over successful commits of the .rdb file size measured right after the commit; every commit rewrites the whole snapshot. Excludes temp-file metadata, directory sync and filesystem/device write amplification"
+        }
+      ],
+      "pooled_latency_us": {
+        "unit": "microseconds",
+        "direction": "lower_is_better",
+        "sample_count": 500,
+        "p50": 7926.125,
+        "p95": 10762.209,
+        "p99": 14368.334,
+        "method": "nearest-rank percentiles over the union of all successful samples from all measured repetitions"
+      }
+    },
+    {
+      "id": "B14-reopen",
+      "title": "Database reopen: read, decode and validate a 1,000-row snapshot and rebuild the PK index",
+      "status": "included",
+      "operation": "NativeFileStore::open (lock, bounded read, decode validation) followed by Engine::open (load database, rebuild primary-key index)",
+      "sql_template": "(no SQL: Rust API calls NativeFileStore::open(path) then Engine::open(store))",
+      "expected_plan": null,
+      "storage_backend": "NativeFileStore",
+      "execution_mode": "embedded",
+      "transport": "in-process",
+      "concurrency": 1,
+      "durability": "none: read-only; the file is not modified",
+      "sync_policy": "not applicable: no writes",
+      "transaction_boundaries": "not applicable",
+      "cache_state": "warm OS page cache: the same file is read repeatedly; cold-cache reopen is not measured",
+      "dataset": {
+        "seed": 20261212,
+        "rows": 1000,
+        "row_shape": "items(id INTEGER PRIMARY KEY, label TEXT NOT NULL, score INTEGER NOT NULL, active BOOLEAN NOT NULL); row i = (i, 'item_{i:04}_payload_fixed_32b', 7*i, i % 2 = 0)",
+        "indexes": "primary-key hash index on items.id rebuilt during every open"
+      },
+      "ops_per_repetition": 200,
+      "warmup_ops_per_repetition": 10,
+      "measurement_definition": "200 sequential reopens per repetition; per-op latency covers NativeFileStore::open + Engine::open; engine drop and row-count verification are outside the per-op timer but inside wall time",
+      "correctness": {
+        "passed": true,
+        "checks_run": 11,
+        "failed_checks": []
+      },
+      "repetitions": 5,
+      "sample_counts": {
+        "per_repetition": [
+          200,
+          200,
+          200,
+          200,
+          200
+        ],
+        "total": 1000
+      },
+      "failed_ops_total": 0,
+      "raw_files": [
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B14-reopen/rep-0.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B14-reopen/rep-1.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B14-reopen/rep-2.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B14-reopen/rep-3.txt",
+        "benchmarks/results/runs/20261213T120822Z-75666f63917d/samples/B14-reopen/rep-4.txt"
+      ],
+      "expected_plan_null_reason": "no query plan is asserted for this workload",
+      "metrics": [
+        {
+          "key": "throughput",
+          "label": "Throughput",
+          "unit": "operations_per_second",
+          "direction": "higher_is_better",
+          "per_repetition": [
+            2014.059,
+            1886.806,
+            1965.817,
+            2020.734,
+            1576.02
+          ],
+          "median": 1965.817,
+          "min": 1576.02,
+          "max": 2020.734,
+          "spread_pct_of_median": 22.622,
+          "high_variance": true,
+          "method": "successful_ops / wall_seconds; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        },
+        {
+          "key": "latency_p50",
+          "label": "Latency p50",
+          "unit": "microseconds",
+          "direction": "lower_is_better",
+          "per_repetition": [
+            446.042,
+            471.166,
+            447.416,
+            449.125,
+            475.333
+          ],
+          "median": 449.125,
+          "min": 446.042,
+          "max": 475.333,
+          "spread_pct_of_median": 6.522,
+          "high_variance": false,
+          "method": "nearest-rank p50 within each repetition; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        },
+        {
+          "key": "latency_p95",
+          "label": "Latency p95",
+          "unit": "microseconds",
+          "direction": "lower_is_better",
+          "per_repetition": [
+            573.25,
+            654.875,
+            679.208,
+            595.833,
+            1156.459
+          ],
+          "median": 654.875,
+          "min": 573.25,
+          "max": 1156.459,
+          "spread_pct_of_median": 89.057,
+          "high_variance": true,
+          "method": "nearest-rank p95 within each repetition; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        },
+        {
+          "key": "latency_p99",
+          "label": "Latency p99",
+          "unit": "microseconds",
+          "direction": "lower_is_better",
+          "per_repetition": [
+            950.084,
+            838.292,
+            753.625,
+            642.209,
+            2049.208
+          ],
+          "median": 838.292,
+          "min": 642.209,
+          "max": 2049.208,
+          "spread_pct_of_median": 167.841,
+          "high_variance": true,
+          "method": "nearest-rank p99 within each repetition; per-repetition value; summary is median and min/max across repetitions (no averaging of percentiles)"
+        }
+      ],
+      "pooled_latency_us": {
+        "unit": "microseconds",
+        "direction": "lower_is_better",
+        "sample_count": 1000,
+        "p50": 457.458,
+        "p95": 725.334,
+        "p99": 1156.459,
+        "method": "nearest-rank percentiles over the union of all successful samples from all measured repetitions"
+      }
+    }
+  ],
+  "excluded_workloads": []
+}

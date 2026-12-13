@@ -1,0 +1,2311 @@
+{
+  "schema_version": "rustdb-bench-result/v1",
+  "synthetic": false,
+  "smoke": false,
+  "run_id": "20261213T120822Z-75666f63917d",
+  "measured_at": "2026-12-13T12:08:22Z",
+  "finished_at": "2026-12-13T12:08:29Z",
+  "run_wall_seconds": 6.513,
+  "provenance": {
+    "source_commit": "75666f63917df465687ba9082007a79585363ae4",
+    "source_dirty": false,
+    "source_dirty_path_count": 0,
+    "source_dirty_paths": [],
+    "engine_build_inputs_dirty": false,
+    "engine_build_inputs_dirty_paths": [],
+    "engine_build_inputs_checked": ["crates/engine/** (excluding the harness itself)", "Cargo.toml", "Cargo.lock", "rust-toolchain*"],
+    "harness_path": "crates/engine/examples/bench_harness.rs",
+    "harness_commit": "7db72725310d5317585f5095ef35088d3ef562b8",
+    "harness_dirty": false,
+    "harness_sha256": "a3abda84db2071dc1292695b477777655a8a0ea320ba7427bc220057ca2cb001",
+    "engine_name": "rustdb-engine",
+    "engine_version": "0.1.0",
+    "executable_path": "target/release/examples/bench_harness",
+    "executable_digest": {
+      "algorithm": "sha256",
+      "value": "cbf6735b9c66733a102090d35f08308c0c0c6c30ed20b1180e92671c8286f300"
+    },
+    "build_profile": "release",
+    "debug_assertions": false,
+    "workspace_profile_overrides_present": false,
+    "toolchain": {
+      "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+      "rustc_commit_hash": "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf",
+      "host": "aarch64-apple-darwin",
+      "llvm_version": "23.1.5",
+      "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+      "target_arch": "aarch64",
+      "target_os": "macos",
+      "collection_note": "rustc/cargo versions are read from PATH at run time; benchmarks/run.sh builds and runs with the same toolchain in one step"
+    }
+  },
+  "environment": {
+    "os_name": "macOS",
+    "os_version": "27.2.1",
+    "os_build": "26B131",
+    "kernel": "Darwin 27.2.0 Darwin Kernel Version 27.2.0: Wed Oct 14 23:46:57 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T8103",
+    "cpu_model": "Apple M1",
+    "architecture": "aarch64",
+    "logical_cores": 8,
+    "physical_cores": 8,
+    "performance_cores": 4,
+    "efficiency_cores": 4,
+    "ram_bytes": 8589934592,
+    "load_average_at_start": "{ 8.59 5.52 4.94 }",
+    "power_source": "Now drawing from 'AC Power'",
+    "thermal_state_at_start": null,
+    "thermal_state_at_start_null_reason": "pmset -g therm reported an error: Error:Failed to get thermal warning level with error code 0xe00002bc Error: Failed to get performance warning level with error code 0xe00002bc Error: No CPU power status with error code 0xe00002bc",
+    "load_average_at_end": "{ 8.30 5.52 4.94 }",
+    "thermal_state_at_end": null,
+    "thermal_state_at_end_null_reason": "pmset -g therm reported an error: Error:Failed to get thermal warning level with error code 0xe00002bc Error: Failed to get performance warning level with error code 0xe00002bc Error: No CPU power status with error code 0xe00002bc",
+    "storage": {
+      "benchmark_directory": "/var/folders/7z/m9b5hdqn2zldntlg5wcg5bx40000gn/T/.tmpmwxe00",
+      "benchmark_directory_note": "tempfile::tempdir() under the OS temp directory; all .rdb files are created there and removed at exit",
+      "filesystem_device": "/dev/disk3s5",
+      "mount_point": "/System/Volumes/Data",
+      "filesystem_type_and_flags": "apfs, local, journaled, nobrowse, protect, root data",
+      "available_bytes": 3354624000,
+      "capacity_used_percent": 99,
+      "device_model": null,
+      "device_model_null_reason": "not collected: the harness does not query diskutil/system_profiler for the physical device model or interface"
+    },
+    "timer": {
+      "source": "std::time::Instant (monotonic; mach_absolute_time / CLOCK_UPTIME_RAW on macOS, CLOCK_MONOTONIC on Linux)",
+      "observed_min_nonzero_delta_ns": 41,
+      "observed_median_back_to_back_delta_ns": 0,
+      "method": "20,000 back-to-back Instant::now() pairs measured at start of run"
+    },
+    "environment_notes": ["Developer workstation, not a controlled benchmark lab.", "Background load was not controlled; load averages at start and end are recorded above.", "CPU frequency scaling, core placement (performance vs efficiency cores) and thermal throttling were not controlled; the harness does not pin threads.", "Single process, single thread; the OS page cache was not purged.", "Numbers describe this machine and commit only and are not comparable with other engines or machines."]
+  },
+  "methodology": {
+    "execution_mode": "embedded",
+    "transport": "in-process",
+    "connection_count": 1,
+    "concurrency": 1,
+    "load_generation": {
+      "model": "closed-loop",
+      "clients": 1,
+      "think_time_ns": 0,
+      "coordinated_omission": "closed-loop single client: the next operation starts only after the previous returns, so latency excludes queueing that an open-loop arrival schedule would expose. Percentiles describe service time, not response time under a fixed offered load"
+    },
+    "repetitions_per_workload": 5,
+    "minimum_repetitions_for_publication": 5,
+    "workload_order": "rotated: repetition r runs the workload list starting at offset r mod N, so every workload occupies every position once over N repetitions",
+    "execution_order": [
+      ["B02-indexed", "B02-seqscan", "B09-ordered", "B04-insert-memory", "B04-insert-disk", "B14-reopen"],
+      ["B02-seqscan", "B09-ordered", "B04-insert-memory", "B04-insert-disk", "B14-reopen", "B02-indexed"],
+      ["B09-ordered", "B04-insert-memory", "B04-insert-disk", "B14-reopen", "B02-indexed", "B02-seqscan"],
+      ["B04-insert-memory", "B04-insert-disk", "B14-reopen", "B02-indexed", "B02-seqscan", "B09-ordered"],
+      ["B04-insert-disk", "B14-reopen", "B02-indexed", "B02-seqscan", "B09-ordered", "B04-insert-memory"]
+    ],
+    "warmup_policy": "each measured repetition is immediately preceded by its own warmup operations of the same workload; warmup results are verified but excluded from samples",
+    "timeout_policy": "no per-operation deadline; the harness never abandons an operation, so timeout_ops is always 0",
+    "failure_policy": "operations returning an error or a wrong result are counted in failed_ops, excluded from latency samples and throughput, and fail the workload correctness check",
+    "acceptance_policy": "a workload is included only if every setup, per-operation and post-repetition check passes and it has at least the minimum number of repetitions; otherwise status is excluded and aggregate is null",
+    "percentile_method": "nearest-rank on raw nanosecond samples: rank = ceil(p/100 * N), value = sorted[rank-1]; reported in microseconds with 3 decimals (exact nanoseconds)",
+    "throughput_method": "successful_ops / wall_seconds of the measured loop",
+    "aggregation_method": "median and min/max across repetitions of per-repetition values; pooled percentiles over all samples are reported separately",
+    "latency_unit": "microseconds",
+    "raw_sample_unit": "nanoseconds",
+    "dataset_seed": 20261212
+  },
+  "config_paths": [
+    {
+      "path": "crates/engine/examples/bench_harness.rs",
+      "sha256": "a3abda84db2071dc1292695b477777655a8a0ea320ba7427bc220057ca2cb001"
+    },
+    {
+      "path": "benchmarks/run.sh",
+      "sha256": "db51bb5652225cc5c8b24a2e4ee7939ff94fbf6f1388e6886b5c668de379ecfa"
+    },
+    {
+      "path": "Cargo.toml",
+      "sha256": "6ffc665b9b156502e32665e7232dbd6439b2b3696daceaf30a3f20857faf500d"
+    },
+    {
+      "path": "Cargo.lock",
+      "sha256": "f91d946619ba4335341d1bf7976a9cab38f644bc71674505783beb6daaa00a4e"
+    },
+    {
+      "path": "crates/engine/Cargo.toml",
+      "sha256": "852be0d7c96debaa97695b61ada3633bc5a4515c66a2048ad3b189f669bcc3dd"
+    }
+  ],
+  "raw_artifact_paths": {
+    "base": "relative to the directory containing this results.json",
+    "samples_glob": "samples/<workload_id>/rep-<repetition_index>.txt"
+  },
+  "excluded_workloads": [],
+  "workloads": [
+    {
+      "workload_id": "B02-indexed",
+      "title": "Embedded primary-key point lookup",
+      "status": "included",
+      "workload_definition": {
+        "operation": "Single-statement SELECT of one row by primary key through Engine::execute (SQL parse + plan + PrimaryKeyIndexScan)",
+        "sql_template": "SELECT id, label, score FROM items WHERE id = {k};",
+        "sql_example": "SELECT id, label, score FROM items WHERE id = 620;",
+        "key_distribution": "k uniform in [1, 1000] from a 64-bit LCG seeded with dataset_seed; the same key sequence is replayed in every repetition",
+        "expected_plan_first_operator": "PrimaryKeyIndexScan"
+      },
+      "dataset": {
+        "dataset_seed": 20261212,
+        "description": "1,000-row items table built in memory before measurement",
+        "rows": 1000,
+        "row_shape": "items(id INTEGER PRIMARY KEY, label TEXT NOT NULL, score INTEGER NOT NULL, active BOOLEAN NOT NULL); row i = (i, 'item_{i:04}_payload_fixed_32b', 7*i, i % 2 = 0)",
+        "key_value_sizes": "key: 8-byte INTEGER; label: 29-byte ASCII TEXT; score: 8-byte INTEGER; active: BOOLEAN",
+        "indexes": "in-memory primary-key hash index on items.id (rebuilt on open); no secondary indexes"
+      },
+      "storage_backend": "MemoryStore",
+      "execution_mode": "embedded",
+      "transport": "in-process",
+      "connection_count": 1,
+      "concurrency": 1,
+      "batch_size": 1,
+      "durability": "none: read-only workload on an in-memory MemoryStore",
+      "sync_policy": "not applicable: no writes",
+      "transaction_boundaries": "one autocommit statement per operation",
+      "isolation": null,
+      "isolation_null_reason": "not applicable: single connection issuing one autocommit statement at a time; no concurrent transactions are exercised",
+      "cache_state": "warm: table resident in process memory; per-repetition warmup runs immediately before measurement",
+      "warmup": {
+        "definition": "1000 lookups (first 1000 keys of the sequence), executed immediately before each measured repetition, verified but not recorded",
+        "ops_per_repetition": 1000
+      },
+      "measurement": {
+        "definition": "10000 sequential lookups per repetition; per-op latency covers Engine::execute only; wall time covers the whole loop including per-op result verification",
+        "ops_per_repetition": 10000,
+        "per_op_verification": "exactly one row returned, equal to (k, item label, 7k); rows_scanned == 1"
+      },
+      "units": {
+        "latency": "microseconds",
+        "raw_samples": "nanoseconds",
+        "throughput": "operations_per_second",
+        "wall_time": "seconds",
+        "bytes": "bytes"
+      },
+      "correctness": {
+        "passed": true,
+        "checks": [
+          {
+            "scope": "setup",
+            "name": "seed_dataset",
+            "passed": true,
+            "detail": "all 1000 seeded rows verified value-by-value"
+          },
+          {
+            "scope": "setup",
+            "name": "explain_plan",
+            "passed": true,
+            "detail": "EXPLAIN SELECT id, label, score FROM items WHERE id = 500; -> first operator PrimaryKeyIndexScan; expected PrimaryKeyIndexScan"
+          },
+          {
+            "scope": "repetition 0",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "10000/10000 measured ops verified (exactly one row returned, equal to (k, item label, 7k); rows_scanned == 1), 0 failed; warmup 1000/1000 ok"
+          },
+          {
+            "scope": "repetition 1",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "10000/10000 measured ops verified (exactly one row returned, equal to (k, item label, 7k); rows_scanned == 1), 0 failed; warmup 1000/1000 ok"
+          },
+          {
+            "scope": "repetition 2",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "10000/10000 measured ops verified (exactly one row returned, equal to (k, item label, 7k); rows_scanned == 1), 0 failed; warmup 1000/1000 ok"
+          },
+          {
+            "scope": "repetition 3",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "10000/10000 measured ops verified (exactly one row returned, equal to (k, item label, 7k); rows_scanned == 1), 0 failed; warmup 1000/1000 ok"
+          },
+          {
+            "scope": "repetition 4",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "10000/10000 measured ops verified (exactly one row returned, equal to (k, item label, 7k); rows_scanned == 1), 0 failed; warmup 1000/1000 ok"
+          }
+        ]
+      },
+      "repetitions": [
+        {
+          "repetition_index": 0,
+          "sequence_position": 0,
+          "warmup_ops": 1000,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 10000,
+          "successful_ops": 10000,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 15230375,
+          "wall_seconds": 0.015230375,
+          "throughput_ops_per_second": 656582.651,
+          "latency_us": {
+            "min": 1.042,
+            "p50": 1.250,
+            "p95": 1.500,
+            "p99": 2.250,
+            "max": 44.459
+          },
+          "sample_count": 10000,
+          "raw_samples": {
+            "path": "samples/B02-indexed/rep-0.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 10000,
+            "sha256": "7daa38b99a4eda548df5ab19c10e06bde6a5affd038e421ad8720aac27ab9365"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this MemoryStore workload"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 1,
+          "sequence_position": 5,
+          "warmup_ops": 1000,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 10000,
+          "successful_ops": 10000,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 13812209,
+          "wall_seconds": 0.013812209,
+          "throughput_ops_per_second": 723997.154,
+          "latency_us": {
+            "min": 1.041,
+            "p50": 1.167,
+            "p95": 1.375,
+            "p99": 1.500,
+            "max": 59.250
+          },
+          "sample_count": 10000,
+          "raw_samples": {
+            "path": "samples/B02-indexed/rep-1.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 10000,
+            "sha256": "457cc8c209dc50ac9061111faca778e3a2e1a2af8786ac6a608a2446039a56f8"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this MemoryStore workload"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 2,
+          "sequence_position": 4,
+          "warmup_ops": 1000,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 10000,
+          "successful_ops": 10000,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 14362583,
+          "wall_seconds": 0.014362583,
+          "throughput_ops_per_second": 696253.592,
+          "latency_us": {
+            "min": 1.041,
+            "p50": 1.167,
+            "p95": 1.417,
+            "p99": 3.542,
+            "max": 37.959
+          },
+          "sample_count": 10000,
+          "raw_samples": {
+            "path": "samples/B02-indexed/rep-2.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 10000,
+            "sha256": "7c62a298a4a0675e99b09251ff6a1f0af043626a7abb88abf471b26eeb9a9c9a"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this MemoryStore workload"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 3,
+          "sequence_position": 3,
+          "warmup_ops": 1000,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 10000,
+          "successful_ops": 10000,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 13521250,
+          "wall_seconds": 0.013521250,
+          "throughput_ops_per_second": 739576.592,
+          "latency_us": {
+            "min": 1.000,
+            "p50": 1.167,
+            "p95": 1.333,
+            "p99": 1.459,
+            "max": 42.500
+          },
+          "sample_count": 10000,
+          "raw_samples": {
+            "path": "samples/B02-indexed/rep-3.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 10000,
+            "sha256": "016e3120434f5eb7b465052dbbab45986ed2e26b867dc7e1d6bca536074879ed"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this MemoryStore workload"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 4,
+          "sequence_position": 2,
+          "warmup_ops": 1000,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 10000,
+          "successful_ops": 10000,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 23291125,
+          "wall_seconds": 0.023291125,
+          "throughput_ops_per_second": 429348.089,
+          "latency_us": {
+            "min": 1.083,
+            "p50": 1.291,
+            "p95": 3.625,
+            "p99": 4.917,
+            "max": 677.583
+          },
+          "sample_count": 10000,
+          "raw_samples": {
+            "path": "samples/B02-indexed/rep-4.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 10000,
+            "sha256": "07415cb0d4d6df03c5a3c8decac6e9cc6b0f318c45f04cb3962f100c3c8e14f0"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this MemoryStore workload"
+          },
+          "failure_examples": []
+        }
+      ],
+      "aggregate": {
+        "method": "median and min/max across measured repetitions of each per-repetition value (median of an even count = mean of the two middle values); per-repetition percentiles are never averaged",
+        "repetitions": 5,
+        "throughput_ops_per_second": {
+          "median": 696253.592,
+          "min": 429348.089,
+          "max": 739576.592,
+          "n": 5
+        },
+        "latency_p50_us": {
+          "median": 1.167,
+          "min": 1.167,
+          "max": 1.291,
+          "n": 5
+        },
+        "latency_p95_us": {
+          "median": 1.417,
+          "min": 1.333,
+          "max": 3.625,
+          "n": 5
+        },
+        "latency_p99_us": {
+          "median": 2.250,
+          "min": 1.459,
+          "max": 4.917,
+          "n": 5
+        },
+        "pooled_latency_us": {
+          "method": "nearest-rank percentiles over the union of all successful samples from all measured repetitions",
+          "sample_count": 50000,
+          "p50": 1.208,
+          "p95": 1.625,
+          "p99": 3.667
+        }
+      }
+    },
+    {
+      "workload_id": "B02-seqscan",
+      "title": "Embedded non-indexed equality lookup (full scan)",
+      "status": "included",
+      "workload_definition": {
+        "operation": "Single-statement SELECT filtered on a non-indexed column through Engine::execute (SeqScan + Filter over 1,000 rows)",
+        "sql_template": "SELECT id, label, score FROM items WHERE score = {7k};",
+        "sql_example": "SELECT id, label, score FROM items WHERE score = 4340;",
+        "key_distribution": "k uniform in [1, 1000] from a 64-bit LCG seeded with dataset_seed; the same key sequence is replayed in every repetition",
+        "expected_plan_first_operator": "SeqScan"
+      },
+      "dataset": {
+        "dataset_seed": 20261212,
+        "description": "1,000-row items table built in memory before measurement",
+        "rows": 1000,
+        "row_shape": "items(id INTEGER PRIMARY KEY, label TEXT NOT NULL, score INTEGER NOT NULL, active BOOLEAN NOT NULL); row i = (i, 'item_{i:04}_payload_fixed_32b', 7*i, i % 2 = 0)",
+        "key_value_sizes": "key: 8-byte INTEGER; label: 29-byte ASCII TEXT; score: 8-byte INTEGER; active: BOOLEAN",
+        "indexes": "primary-key hash index on items.id exists but is not usable for score; no index on score"
+      },
+      "storage_backend": "MemoryStore",
+      "execution_mode": "embedded",
+      "transport": "in-process",
+      "connection_count": 1,
+      "concurrency": 1,
+      "batch_size": 1,
+      "durability": "none: read-only workload on an in-memory MemoryStore",
+      "sync_policy": "not applicable: no writes",
+      "transaction_boundaries": "one autocommit statement per operation",
+      "isolation": null,
+      "isolation_null_reason": "not applicable: single connection issuing one autocommit statement at a time; no concurrent transactions are exercised",
+      "cache_state": "warm: table resident in process memory; per-repetition warmup runs immediately before measurement",
+      "warmup": {
+        "definition": "1000 lookups (first 1000 keys of the sequence), executed immediately before each measured repetition, verified but not recorded",
+        "ops_per_repetition": 1000
+      },
+      "measurement": {
+        "definition": "10000 sequential lookups per repetition; per-op latency covers Engine::execute only; wall time covers the whole loop including per-op result verification",
+        "ops_per_repetition": 10000,
+        "per_op_verification": "exactly one row returned, equal to (k, item label, 7k); rows_scanned == 1000"
+      },
+      "units": {
+        "latency": "microseconds",
+        "raw_samples": "nanoseconds",
+        "throughput": "operations_per_second",
+        "wall_time": "seconds",
+        "bytes": "bytes"
+      },
+      "correctness": {
+        "passed": true,
+        "checks": [
+          {
+            "scope": "setup",
+            "name": "seed_dataset",
+            "passed": true,
+            "detail": "all 1000 seeded rows verified value-by-value"
+          },
+          {
+            "scope": "setup",
+            "name": "explain_plan",
+            "passed": true,
+            "detail": "EXPLAIN SELECT id, label, score FROM items WHERE score = 3500; -> first operator SeqScan; expected SeqScan"
+          },
+          {
+            "scope": "repetition 0",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "10000/10000 measured ops verified (exactly one row returned, equal to (k, item label, 7k); rows_scanned == 1000), 0 failed; warmup 1000/1000 ok"
+          },
+          {
+            "scope": "repetition 1",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "10000/10000 measured ops verified (exactly one row returned, equal to (k, item label, 7k); rows_scanned == 1000), 0 failed; warmup 1000/1000 ok"
+          },
+          {
+            "scope": "repetition 2",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "10000/10000 measured ops verified (exactly one row returned, equal to (k, item label, 7k); rows_scanned == 1000), 0 failed; warmup 1000/1000 ok"
+          },
+          {
+            "scope": "repetition 3",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "10000/10000 measured ops verified (exactly one row returned, equal to (k, item label, 7k); rows_scanned == 1000), 0 failed; warmup 1000/1000 ok"
+          },
+          {
+            "scope": "repetition 4",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "10000/10000 measured ops verified (exactly one row returned, equal to (k, item label, 7k); rows_scanned == 1000), 0 failed; warmup 1000/1000 ok"
+          }
+        ]
+      },
+      "repetitions": [
+        {
+          "repetition_index": 0,
+          "sequence_position": 1,
+          "warmup_ops": 1000,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 10000,
+          "successful_ops": 10000,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 52348250,
+          "wall_seconds": 0.052348250,
+          "throughput_ops_per_second": 191028.353,
+          "latency_us": {
+            "min": 4.500,
+            "p50": 4.833,
+            "p95": 5.083,
+            "p99": 13.000,
+            "max": 97.333
+          },
+          "sample_count": 10000,
+          "raw_samples": {
+            "path": "samples/B02-seqscan/rep-0.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 10000,
+            "sha256": "527a4e191fa186cc936b874fffe6a8145d746eb21a3ab59747833a72cbf8ca97"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this MemoryStore workload"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 1,
+          "sequence_position": 0,
+          "warmup_ops": 1000,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 10000,
+          "successful_ops": 10000,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 50212208,
+          "wall_seconds": 0.050212208,
+          "throughput_ops_per_second": 199154.755,
+          "latency_us": {
+            "min": 4.458,
+            "p50": 4.750,
+            "p95": 4.959,
+            "p99": 5.292,
+            "max": 79.375
+          },
+          "sample_count": 10000,
+          "raw_samples": {
+            "path": "samples/B02-seqscan/rep-1.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 10000,
+            "sha256": "27ba664404abea9315fdbe6fc17d18f275a879f9064272671e1e93411b0fc4d5"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this MemoryStore workload"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 2,
+          "sequence_position": 5,
+          "warmup_ops": 1000,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 10000,
+          "successful_ops": 10000,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 50738000,
+          "wall_seconds": 0.050738000,
+          "throughput_ops_per_second": 197090.938,
+          "latency_us": {
+            "min": 4.458,
+            "p50": 4.750,
+            "p95": 4.959,
+            "p99": 11.625,
+            "max": 60.541
+          },
+          "sample_count": 10000,
+          "raw_samples": {
+            "path": "samples/B02-seqscan/rep-2.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 10000,
+            "sha256": "7e261279b77c9809ab93c398192d1d44820ab4d894516ff3e2e24f292d614f13"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this MemoryStore workload"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 3,
+          "sequence_position": 4,
+          "warmup_ops": 1000,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 10000,
+          "successful_ops": 10000,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 51041250,
+          "wall_seconds": 0.051041250,
+          "throughput_ops_per_second": 195919.967,
+          "latency_us": {
+            "min": 4.458,
+            "p50": 4.750,
+            "p95": 5.000,
+            "p99": 8.334,
+            "max": 69.459
+          },
+          "sample_count": 10000,
+          "raw_samples": {
+            "path": "samples/B02-seqscan/rep-3.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 10000,
+            "sha256": "ffab535a2a81ec5bdb07bdbf8e8cc45a09d0c4b6c7c98b1a551233147f539764"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this MemoryStore workload"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 4,
+          "sequence_position": 3,
+          "warmup_ops": 1000,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 10000,
+          "successful_ops": 10000,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 101491084,
+          "wall_seconds": 0.101491084,
+          "throughput_ops_per_second": 98530.823,
+          "latency_us": {
+            "min": 4.625,
+            "p50": 4.917,
+            "p95": 15.042,
+            "p99": 59.667,
+            "max": 7157.375
+          },
+          "sample_count": 10000,
+          "raw_samples": {
+            "path": "samples/B02-seqscan/rep-4.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 10000,
+            "sha256": "b75955122a25c41b76a6acd97f76367a644ceab394ecca6253ff25229fcfc7b5"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this MemoryStore workload"
+          },
+          "failure_examples": []
+        }
+      ],
+      "aggregate": {
+        "method": "median and min/max across measured repetitions of each per-repetition value (median of an even count = mean of the two middle values); per-repetition percentiles are never averaged",
+        "repetitions": 5,
+        "throughput_ops_per_second": {
+          "median": 195919.967,
+          "min": 98530.823,
+          "max": 199154.755,
+          "n": 5
+        },
+        "latency_p50_us": {
+          "median": 4.750,
+          "min": 4.750,
+          "max": 4.917,
+          "n": 5
+        },
+        "latency_p95_us": {
+          "median": 5.000,
+          "min": 4.959,
+          "max": 15.042,
+          "n": 5
+        },
+        "latency_p99_us": {
+          "median": 11.625,
+          "min": 5.292,
+          "max": 59.667,
+          "n": 5
+        },
+        "pooled_latency_us": {
+          "method": "nearest-rank percentiles over the union of all successful samples from all measured repetitions",
+          "sample_count": 50000,
+          "p50": 4.792,
+          "p95": 5.292,
+          "p99": 19.791
+        }
+      }
+    },
+    {
+      "workload_id": "B09-ordered",
+      "title": "Filtered scan with compound WHERE, ORDER BY DESC, LIMIT 20",
+      "status": "included",
+      "workload_definition": {
+        "operation": "Single-statement SELECT: SeqScan + Filter (active AND score >= 3500) + Sort (score DESC) + Limit 20 through Engine::execute",
+        "sql_template": "SELECT id, label, score FROM items WHERE active = TRUE AND score >= 3500 ORDER BY score DESC LIMIT 20;",
+        "sql_example": "SELECT id, label, score FROM items WHERE active = TRUE AND score >= 3500 ORDER BY score DESC LIMIT 20;",
+        "key_distribution": "fixed query text (no parameters)",
+        "expected_plan_first_operator": "SeqScan"
+      },
+      "dataset": {
+        "dataset_seed": 20261212,
+        "description": "1,000-row items table built in memory before measurement",
+        "rows": 1000,
+        "row_shape": "items(id INTEGER PRIMARY KEY, label TEXT NOT NULL, score INTEGER NOT NULL, active BOOLEAN NOT NULL); row i = (i, 'item_{i:04}_payload_fixed_32b', 7*i, i % 2 = 0)",
+        "key_value_sizes": "key: 8-byte INTEGER; label: 29-byte ASCII TEXT; score: 8-byte INTEGER; active: BOOLEAN",
+        "indexes": "primary-key hash index on items.id (not usable for this predicate); no secondary indexes"
+      },
+      "storage_backend": "MemoryStore",
+      "execution_mode": "embedded",
+      "transport": "in-process",
+      "connection_count": 1,
+      "concurrency": 1,
+      "batch_size": 1,
+      "durability": "none: read-only workload on an in-memory MemoryStore",
+      "sync_policy": "not applicable: no writes",
+      "transaction_boundaries": "one autocommit statement per operation",
+      "isolation": null,
+      "isolation_null_reason": "not applicable: single connection issuing one autocommit statement at a time; no concurrent transactions are exercised",
+      "cache_state": "warm: table resident in process memory; per-repetition warmup runs immediately before measurement",
+      "warmup": {
+        "definition": "200 executions of the query immediately before each measured repetition, verified but not recorded",
+        "ops_per_repetition": 200
+      },
+      "measurement": {
+        "definition": "2000 sequential executions per repetition; per-op latency covers Engine::execute only; wall time covers the whole loop including per-op result verification",
+        "ops_per_repetition": 2000,
+        "per_op_verification": "exactly 20 rows; row j has score 7000 - 14j and id = score / 7 (descending even ids from 1000)"
+      },
+      "units": {
+        "latency": "microseconds",
+        "raw_samples": "nanoseconds",
+        "throughput": "operations_per_second",
+        "wall_time": "seconds",
+        "bytes": "bytes"
+      },
+      "correctness": {
+        "passed": true,
+        "checks": [
+          {
+            "scope": "setup",
+            "name": "seed_dataset",
+            "passed": true,
+            "detail": "all 1000 seeded rows verified value-by-value"
+          },
+          {
+            "scope": "setup",
+            "name": "explain_plan",
+            "passed": true,
+            "detail": "EXPLAIN -> first operator SeqScan; expected SeqScan"
+          },
+          {
+            "scope": "repetition 0",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "2000/2000 measured ops verified (exactly 20 rows; row j has score 7000 - 14j and id = score / 7 (descending even ids from 1000)), 0 failed; warmup 200/200 ok"
+          },
+          {
+            "scope": "repetition 1",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "2000/2000 measured ops verified (exactly 20 rows; row j has score 7000 - 14j and id = score / 7 (descending even ids from 1000)), 0 failed; warmup 200/200 ok"
+          },
+          {
+            "scope": "repetition 2",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "2000/2000 measured ops verified (exactly 20 rows; row j has score 7000 - 14j and id = score / 7 (descending even ids from 1000)), 0 failed; warmup 200/200 ok"
+          },
+          {
+            "scope": "repetition 3",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "2000/2000 measured ops verified (exactly 20 rows; row j has score 7000 - 14j and id = score / 7 (descending even ids from 1000)), 0 failed; warmup 200/200 ok"
+          },
+          {
+            "scope": "repetition 4",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "2000/2000 measured ops verified (exactly 20 rows; row j has score 7000 - 14j and id = score / 7 (descending even ids from 1000)), 0 failed; warmup 200/200 ok"
+          }
+        ]
+      },
+      "repetitions": [
+        {
+          "repetition_index": 0,
+          "sequence_position": 2,
+          "warmup_ops": 200,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 2000,
+          "successful_ops": 2000,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 33099584,
+          "wall_seconds": 0.033099584,
+          "throughput_ops_per_second": 60423.720,
+          "latency_us": {
+            "min": 13.458,
+            "p50": 14.250,
+            "p95": 14.959,
+            "p99": 45.000,
+            "max": 163.583
+          },
+          "sample_count": 2000,
+          "raw_samples": {
+            "path": "samples/B09-ordered/rep-0.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 2000,
+            "sha256": "20d484c733e77059fb7c26b511e3c6fc2d09f0c827b657112eb5877d73a06400"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this MemoryStore workload"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 1,
+          "sequence_position": 1,
+          "warmup_ops": 200,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 2000,
+          "successful_ops": 2000,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 31957792,
+          "wall_seconds": 0.031957792,
+          "throughput_ops_per_second": 62582.546,
+          "latency_us": {
+            "min": 13.417,
+            "p50": 14.125,
+            "p95": 14.583,
+            "p99": 33.459,
+            "max": 109.583
+          },
+          "sample_count": 2000,
+          "raw_samples": {
+            "path": "samples/B09-ordered/rep-1.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 2000,
+            "sha256": "bb92f5b0230e83df23137f2682361a5c6ec3ddae446e7e2ec803dbff1ce4b068"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this MemoryStore workload"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 2,
+          "sequence_position": 0,
+          "warmup_ops": 200,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 2000,
+          "successful_ops": 2000,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 32731916,
+          "wall_seconds": 0.032731916,
+          "throughput_ops_per_second": 61102.442,
+          "latency_us": {
+            "min": 13.416,
+            "p50": 14.208,
+            "p95": 14.791,
+            "p99": 42.042,
+            "max": 245.833
+          },
+          "sample_count": 2000,
+          "raw_samples": {
+            "path": "samples/B09-ordered/rep-2.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 2000,
+            "sha256": "db312d13e67942d53542a7f258f10ecce619d5fdeaef229fb39e97c663d62526"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this MemoryStore workload"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 3,
+          "sequence_position": 5,
+          "warmup_ops": 200,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 2000,
+          "successful_ops": 2000,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 31825958,
+          "wall_seconds": 0.031825958,
+          "throughput_ops_per_second": 62841.785,
+          "latency_us": {
+            "min": 13.375,
+            "p50": 14.125,
+            "p95": 14.583,
+            "p99": 34.334,
+            "max": 77.334
+          },
+          "sample_count": 2000,
+          "raw_samples": {
+            "path": "samples/B09-ordered/rep-3.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 2000,
+            "sha256": "77aa79c9f11586df980a3657223f8aad0216b8fdc69eb21ba6a640f875fb397a"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this MemoryStore workload"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 4,
+          "sequence_position": 4,
+          "warmup_ops": 200,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 2000,
+          "successful_ops": 2000,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 65805333,
+          "wall_seconds": 0.065805333,
+          "throughput_ops_per_second": 30392.673,
+          "latency_us": {
+            "min": 13.916,
+            "p50": 14.417,
+            "p95": 40.042,
+            "p99": 260.917,
+            "max": 3665.500
+          },
+          "sample_count": 2000,
+          "raw_samples": {
+            "path": "samples/B09-ordered/rep-4.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 2000,
+            "sha256": "b021a9d28e4dbf4d51c3525268e25851b20ec3e95bbec0af5e5d0949d8920302"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this MemoryStore workload"
+          },
+          "failure_examples": []
+        }
+      ],
+      "aggregate": {
+        "method": "median and min/max across measured repetitions of each per-repetition value (median of an even count = mean of the two middle values); per-repetition percentiles are never averaged",
+        "repetitions": 5,
+        "throughput_ops_per_second": {
+          "median": 61102.442,
+          "min": 30392.673,
+          "max": 62841.785,
+          "n": 5
+        },
+        "latency_p50_us": {
+          "median": 14.208,
+          "min": 14.125,
+          "max": 14.417,
+          "n": 5
+        },
+        "latency_p95_us": {
+          "median": 14.791,
+          "min": 14.583,
+          "max": 40.042,
+          "n": 5
+        },
+        "latency_p99_us": {
+          "median": 42.042,
+          "min": 33.459,
+          "max": 260.917,
+          "n": 5
+        },
+        "pooled_latency_us": {
+          "method": "nearest-rank percentiles over the union of all successful samples from all measured repetitions",
+          "sample_count": 10000,
+          "p50": 14.208,
+          "p95": 35.084,
+          "p99": 54.833
+        }
+      }
+    },
+    {
+      "workload_id": "B04-insert-memory",
+      "title": "Single-row primary-key INSERT, ephemeral MemoryStore",
+      "status": "included",
+      "workload_definition": {
+        "operation": "Single-statement INSERT of one row through Engine::execute into an empty table on a fresh MemoryStore (candidate snapshot + PK uniqueness check + in-memory commit)",
+        "sql_template": "INSERT INTO bench_ins VALUES ({i}, 'row_{i:04}_payload_32_bytes_pad', {3i});",
+        "sql_example": "INSERT INTO bench_ins VALUES (1, 'row_0001_payload_32_bytes_pad', 3);",
+        "key_distribution": "sequential ids 1..=N in every repetition",
+        "expected_plan_first_operator": null,
+        "expected_plan_first_operator_null_reason": "not applicable: no query plan is asserted for this workload"
+      },
+      "dataset": {
+        "dataset_seed": 20261212,
+        "description": "empty bench_ins table created (untimed) in a fresh engine at the start of each repetition",
+        "rows": 500,
+        "row_shape": "bench_ins(id INTEGER PRIMARY KEY, body TEXT NOT NULL, score INTEGER NOT NULL); row i = (i, 'row_{i:04}_payload_32_bytes_pad', 3*i)",
+        "key_value_sizes": "key: 8-byte INTEGER; body: 30-byte ASCII TEXT; score: 8-byte INTEGER",
+        "indexes": "in-memory primary-key hash index on bench_ins.id"
+      },
+      "storage_backend": "MemoryStore",
+      "execution_mode": "embedded",
+      "transport": "in-process",
+      "connection_count": 1,
+      "concurrency": 1,
+      "batch_size": 1,
+      "durability": "none: memory-only, data is lost when the process exits",
+      "sync_policy": "no file I/O and no fsync",
+      "transaction_boundaries": "one autocommit statement per operation",
+      "isolation": null,
+      "isolation_null_reason": "not applicable: single connection issuing one autocommit statement at a time; no concurrent transactions are exercised",
+      "cache_state": "fresh engine per repetition; allocator and code paths warmed by the per-repetition warmup",
+      "warmup": {
+        "definition": "50 inserts into a separate throwaway MemoryStore engine immediately before each measured repetition, verified but not recorded",
+        "ops_per_repetition": 50
+      },
+      "measurement": {
+        "definition": "500 sequential inserts per repetition into a fresh engine; per-op latency covers Engine::execute only; wall time covers the whole insert loop",
+        "ops_per_repetition": 500,
+        "per_op_verification": "Command result with affected_rows == 1; after the repetition every row is read back and compared value-by-value"
+      },
+      "units": {
+        "latency": "microseconds",
+        "raw_samples": "nanoseconds",
+        "throughput": "operations_per_second",
+        "wall_time": "seconds",
+        "bytes": "bytes"
+      },
+      "correctness": {
+        "passed": true,
+        "checks": [
+          {
+            "scope": "repetition 0",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "500/500 measured ops verified (Command result with affected_rows == 1; after the repetition every row is read back and compared value-by-value), 0 failed; warmup 50/50 ok"
+          },
+          {
+            "scope": "repetition 0",
+            "name": "read_back_rows",
+            "passed": true,
+            "detail": "all 500 inserted rows read back and matched"
+          },
+          {
+            "scope": "repetition 1",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "500/500 measured ops verified (Command result with affected_rows == 1; after the repetition every row is read back and compared value-by-value), 0 failed; warmup 50/50 ok"
+          },
+          {
+            "scope": "repetition 1",
+            "name": "read_back_rows",
+            "passed": true,
+            "detail": "all 500 inserted rows read back and matched"
+          },
+          {
+            "scope": "repetition 2",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "500/500 measured ops verified (Command result with affected_rows == 1; after the repetition every row is read back and compared value-by-value), 0 failed; warmup 50/50 ok"
+          },
+          {
+            "scope": "repetition 2",
+            "name": "read_back_rows",
+            "passed": true,
+            "detail": "all 500 inserted rows read back and matched"
+          },
+          {
+            "scope": "repetition 3",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "500/500 measured ops verified (Command result with affected_rows == 1; after the repetition every row is read back and compared value-by-value), 0 failed; warmup 50/50 ok"
+          },
+          {
+            "scope": "repetition 3",
+            "name": "read_back_rows",
+            "passed": true,
+            "detail": "all 500 inserted rows read back and matched"
+          },
+          {
+            "scope": "repetition 4",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "500/500 measured ops verified (Command result with affected_rows == 1; after the repetition every row is read back and compared value-by-value), 0 failed; warmup 50/50 ok"
+          },
+          {
+            "scope": "repetition 4",
+            "name": "read_back_rows",
+            "passed": true,
+            "detail": "all 500 inserted rows read back and matched"
+          }
+        ]
+      },
+      "repetitions": [
+        {
+          "repetition_index": 0,
+          "sequence_position": 3,
+          "warmup_ops": 50,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 500,
+          "successful_ops": 500,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 16745875,
+          "wall_seconds": 0.016745875,
+          "throughput_ops_per_second": 29858.099,
+          "latency_us": {
+            "min": 2.458,
+            "p50": 29.583,
+            "p95": 56.708,
+            "p99": 136.709,
+            "max": 254.917
+          },
+          "sample_count": 500,
+          "raw_samples": {
+            "path": "samples/B04-insert-memory/rep-0.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 500,
+            "sha256": "b332bdf45f269f5e8d66ef4a2dc6d0614261f619ef8f8c6b708907c93b72d065"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this MemoryStore workload"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 1,
+          "sequence_position": 2,
+          "warmup_ops": 50,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 500,
+          "successful_ops": 500,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 16391667,
+          "wall_seconds": 0.016391667,
+          "throughput_ops_per_second": 30503.304,
+          "latency_us": {
+            "min": 2.125,
+            "p50": 29.792,
+            "p95": 59.833,
+            "p99": 107.667,
+            "max": 209.000
+          },
+          "sample_count": 500,
+          "raw_samples": {
+            "path": "samples/B04-insert-memory/rep-1.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 500,
+            "sha256": "12a512e12f1926a64457ed77c84adb980b18fa8ad91895250b62ffededa500da"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this MemoryStore workload"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 2,
+          "sequence_position": 1,
+          "warmup_ops": 50,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 500,
+          "successful_ops": 500,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 15213875,
+          "wall_seconds": 0.015213875,
+          "throughput_ops_per_second": 32864.737,
+          "latency_us": {
+            "min": 2.209,
+            "p50": 29.250,
+            "p95": 55.084,
+            "p99": 64.292,
+            "max": 135.792
+          },
+          "sample_count": 500,
+          "raw_samples": {
+            "path": "samples/B04-insert-memory/rep-2.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 500,
+            "sha256": "77683f0742277e497822f9b682a2c64643b22121964262f82fed1ae0d101e31f"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this MemoryStore workload"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 3,
+          "sequence_position": 0,
+          "warmup_ops": 50,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 500,
+          "successful_ops": 500,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 16365584,
+          "wall_seconds": 0.016365584,
+          "throughput_ops_per_second": 30551.919,
+          "latency_us": {
+            "min": 2.500,
+            "p50": 28.209,
+            "p95": 71.875,
+            "p99": 108.125,
+            "max": 151.125
+          },
+          "sample_count": 500,
+          "raw_samples": {
+            "path": "samples/B04-insert-memory/rep-3.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 500,
+            "sha256": "30212e4eab266bcedea4c6418aff8af522f27461a25b10c02a1f4d79f4a54369"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this MemoryStore workload"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 4,
+          "sequence_position": 5,
+          "warmup_ops": 50,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 500,
+          "successful_ops": 500,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 15874834,
+          "wall_seconds": 0.015874834,
+          "throughput_ops_per_second": 31496.392,
+          "latency_us": {
+            "min": 2.250,
+            "p50": 29.166,
+            "p95": 55.500,
+            "p99": 82.834,
+            "max": 441.542
+          },
+          "sample_count": 500,
+          "raw_samples": {
+            "path": "samples/B04-insert-memory/rep-4.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 500,
+            "sha256": "abb6bb8a5b8fe5fffa642a7117782a2232cbf4d1e00a1c32fcaac26ea4651226"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: MemoryStore workload performs no file writes",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this MemoryStore workload"
+          },
+          "failure_examples": []
+        }
+      ],
+      "aggregate": {
+        "method": "median and min/max across measured repetitions of each per-repetition value (median of an even count = mean of the two middle values); per-repetition percentiles are never averaged",
+        "repetitions": 5,
+        "throughput_ops_per_second": {
+          "median": 30551.919,
+          "min": 29858.099,
+          "max": 32864.737,
+          "n": 5
+        },
+        "latency_p50_us": {
+          "median": 29.250,
+          "min": 28.209,
+          "max": 29.792,
+          "n": 5
+        },
+        "latency_p95_us": {
+          "median": 56.708,
+          "min": 55.084,
+          "max": 71.875,
+          "n": 5
+        },
+        "latency_p99_us": {
+          "median": 107.667,
+          "min": 64.292,
+          "max": 136.709,
+          "n": 5
+        },
+        "pooled_latency_us": {
+          "method": "nearest-rank percentiles over the union of all successful samples from all measured repetitions",
+          "sample_count": 2500,
+          "p50": 29.416,
+          "p95": 57.042,
+          "p99": 112.667
+        }
+      }
+    },
+    {
+      "workload_id": "B04-insert-disk",
+      "title": "Single-row primary-key INSERT, durable NativeFileStore (whole-snapshot rewrite per commit)",
+      "status": "included",
+      "workload_definition": {
+        "operation": "Single-statement INSERT of one row through Engine::execute on a NativeFileStore; each commit encodes the full snapshot, writes it to a new temp file, sync_all, renames over the .rdb file and syncs the parent directory",
+        "sql_template": "INSERT INTO bench_ins VALUES ({i}, 'row_{i:04}_payload_32_bytes_pad', {3i});",
+        "sql_example": "INSERT INTO bench_ins VALUES (1, 'row_0001_payload_32_bytes_pad', 3);",
+        "key_distribution": "sequential ids 1..=N in every repetition",
+        "expected_plan_first_operator": null,
+        "expected_plan_first_operator_null_reason": "not applicable: no query plan is asserted for this workload"
+      },
+      "dataset": {
+        "dataset_seed": 20261212,
+        "description": "new .rdb file with an empty bench_ins table created (untimed) at the start of each repetition; the table grows from 0 to N rows during the repetition",
+        "rows": 100,
+        "row_shape": "bench_ins(id INTEGER PRIMARY KEY, body TEXT NOT NULL, score INTEGER NOT NULL); row i = (i, 'row_{i:04}_payload_32_bytes_pad', 3*i)",
+        "key_value_sizes": "key: 8-byte INTEGER; body: 30-byte ASCII TEXT; score: 8-byte INTEGER",
+        "indexes": "in-memory primary-key hash index on bench_ins.id"
+      },
+      "storage_backend": "NativeFileStore",
+      "execution_mode": "embedded",
+      "transport": "in-process",
+      "connection_count": 1,
+      "concurrency": 1,
+      "batch_size": 1,
+      "durability": "durable on return: every INSERT returns only after its snapshot is synced and atomically renamed into place",
+      "sync_policy": "per commit: write temp file, File::sync_all (F_FULLFSYNC on macOS per Rust std), rename over target, fsync parent directory",
+      "transaction_boundaries": "one autocommit statement per operation; each statement is its own durable commit",
+      "isolation": null,
+      "isolation_null_reason": "not applicable: single connection issuing one autocommit statement at a time; no concurrent transactions are exercised",
+      "cache_state": "new file per repetition in a temp directory; OS page cache not purged",
+      "warmup": {
+        "definition": "5 durable inserts into a separate throwaway .rdb file immediately before each measured repetition, verified but not recorded",
+        "ops_per_repetition": 5
+      },
+      "measurement": {
+        "definition": "100 sequential durable inserts per repetition into a new file; per-op latency covers Engine::execute only (including its sync and rename); wall time covers the loop including a file-size stat after each insert",
+        "ops_per_repetition": 100,
+        "per_op_verification": "Command result with affected_rows == 1; after the repetition the engine is dropped, the file is reopened with NativeFileStore::open, and every row is compared value-by-value"
+      },
+      "units": {
+        "latency": "microseconds",
+        "raw_samples": "nanoseconds",
+        "throughput": "operations_per_second",
+        "wall_time": "seconds",
+        "bytes": "bytes"
+      },
+      "correctness": {
+        "passed": true,
+        "checks": [
+          {
+            "scope": "repetition 0",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "100/100 measured ops verified (Command result with affected_rows == 1; after the repetition the engine is dropped, the file is reopened with NativeFileStore::open, and every row is compared value-by-value), 0 failed; warmup 5/5 ok"
+          },
+          {
+            "scope": "repetition 0",
+            "name": "snapshot_size_stat",
+            "passed": true,
+            "detail": "file-size stat failures after commits: 0"
+          },
+          {
+            "scope": "repetition 0",
+            "name": "reopen_persisted_rows",
+            "passed": true,
+            "detail": "reopened file; all 100 rows present and matched"
+          },
+          {
+            "scope": "repetition 1",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "100/100 measured ops verified (Command result with affected_rows == 1; after the repetition the engine is dropped, the file is reopened with NativeFileStore::open, and every row is compared value-by-value), 0 failed; warmup 5/5 ok"
+          },
+          {
+            "scope": "repetition 1",
+            "name": "snapshot_size_stat",
+            "passed": true,
+            "detail": "file-size stat failures after commits: 0"
+          },
+          {
+            "scope": "repetition 1",
+            "name": "reopen_persisted_rows",
+            "passed": true,
+            "detail": "reopened file; all 100 rows present and matched"
+          },
+          {
+            "scope": "repetition 2",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "100/100 measured ops verified (Command result with affected_rows == 1; after the repetition the engine is dropped, the file is reopened with NativeFileStore::open, and every row is compared value-by-value), 0 failed; warmup 5/5 ok"
+          },
+          {
+            "scope": "repetition 2",
+            "name": "snapshot_size_stat",
+            "passed": true,
+            "detail": "file-size stat failures after commits: 0"
+          },
+          {
+            "scope": "repetition 2",
+            "name": "reopen_persisted_rows",
+            "passed": true,
+            "detail": "reopened file; all 100 rows present and matched"
+          },
+          {
+            "scope": "repetition 3",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "100/100 measured ops verified (Command result with affected_rows == 1; after the repetition the engine is dropped, the file is reopened with NativeFileStore::open, and every row is compared value-by-value), 0 failed; warmup 5/5 ok"
+          },
+          {
+            "scope": "repetition 3",
+            "name": "snapshot_size_stat",
+            "passed": true,
+            "detail": "file-size stat failures after commits: 0"
+          },
+          {
+            "scope": "repetition 3",
+            "name": "reopen_persisted_rows",
+            "passed": true,
+            "detail": "reopened file; all 100 rows present and matched"
+          },
+          {
+            "scope": "repetition 4",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "100/100 measured ops verified (Command result with affected_rows == 1; after the repetition the engine is dropped, the file is reopened with NativeFileStore::open, and every row is compared value-by-value), 0 failed; warmup 5/5 ok"
+          },
+          {
+            "scope": "repetition 4",
+            "name": "snapshot_size_stat",
+            "passed": true,
+            "detail": "file-size stat failures after commits: 0"
+          },
+          {
+            "scope": "repetition 4",
+            "name": "reopen_persisted_rows",
+            "passed": true,
+            "detail": "reopened file; all 100 rows present and matched"
+          }
+        ]
+      },
+      "repetitions": [
+        {
+          "repetition_index": 0,
+          "sequence_position": 4,
+          "warmup_ops": 5,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 100,
+          "successful_ops": 100,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 839069333,
+          "wall_seconds": 0.839069333,
+          "throughput_ops_per_second": 119.180,
+          "latency_us": {
+            "min": 6710.583,
+            "p50": 7937.958,
+            "p95": 10556.625,
+            "p99": 12637.834,
+            "max": 16970.417
+          },
+          "sample_count": 100,
+          "raw_samples": {
+            "path": "samples/B04-insert-disk/rep-0.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 100,
+            "sha256": "3bbf3060f57130cf4a4cc2a916eb46d861c2948dbdc7f942e06aa65e64c45149"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": 290200,
+            "logical_snapshot_bytes_written_per_op": 2902.000,
+            "logical_snapshot_bytes_written_method": "sum over successful commits of the .rdb file size measured right after the commit; every commit rewrites the whole snapshot. Excludes temp-file metadata, directory sync and filesystem/device write amplification",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this NativeFileStore workload"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 1,
+          "sequence_position": 3,
+          "warmup_ops": 5,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 100,
+          "successful_ops": 100,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 846067125,
+          "wall_seconds": 0.846067125,
+          "throughput_ops_per_second": 118.194,
+          "latency_us": {
+            "min": 5869.500,
+            "p50": 7913.416,
+            "p95": 10946.500,
+            "p99": 20916.000,
+            "max": 25626.417
+          },
+          "sample_count": 100,
+          "raw_samples": {
+            "path": "samples/B04-insert-disk/rep-1.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 100,
+            "sha256": "a092fa3fb252c738d8aaa76f57d43adf751df3153265e6150af7c283a9044b0e"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": 290200,
+            "logical_snapshot_bytes_written_per_op": 2902.000,
+            "logical_snapshot_bytes_written_method": "sum over successful commits of the .rdb file size measured right after the commit; every commit rewrites the whole snapshot. Excludes temp-file metadata, directory sync and filesystem/device write amplification",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this NativeFileStore workload"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 2,
+          "sequence_position": 2,
+          "warmup_ops": 5,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 100,
+          "successful_ops": 100,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 819987334,
+          "wall_seconds": 0.819987334,
+          "throughput_ops_per_second": 121.953,
+          "latency_us": {
+            "min": 5917.000,
+            "p50": 7921.375,
+            "p95": 11143.083,
+            "p99": 14368.334,
+            "max": 16559.166
+          },
+          "sample_count": 100,
+          "raw_samples": {
+            "path": "samples/B04-insert-disk/rep-2.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 100,
+            "sha256": "2e805df931ae564ec1b187aefcac0d39d3d5d6c11e69dddb984f303f52fb03db"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": 290200,
+            "logical_snapshot_bytes_written_per_op": 2902.000,
+            "logical_snapshot_bytes_written_method": "sum over successful commits of the .rdb file size measured right after the commit; every commit rewrites the whole snapshot. Excludes temp-file metadata, directory sync and filesystem/device write amplification",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this NativeFileStore workload"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 3,
+          "sequence_position": 1,
+          "warmup_ops": 5,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 100,
+          "successful_ops": 100,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 791625000,
+          "wall_seconds": 0.791625000,
+          "throughput_ops_per_second": 126.322,
+          "latency_us": {
+            "min": 5017.750,
+            "p50": 7861.000,
+            "p95": 10015.125,
+            "p99": 13985.583,
+            "max": 14023.167
+          },
+          "sample_count": 100,
+          "raw_samples": {
+            "path": "samples/B04-insert-disk/rep-3.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 100,
+            "sha256": "52284f8f4ffd7de9e689dfc622739fb07285caeff384ceed373c86263a1acda2"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": 290200,
+            "logical_snapshot_bytes_written_per_op": 2902.000,
+            "logical_snapshot_bytes_written_method": "sum over successful commits of the .rdb file size measured right after the commit; every commit rewrites the whole snapshot. Excludes temp-file metadata, directory sync and filesystem/device write amplification",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this NativeFileStore workload"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 4,
+          "sequence_position": 0,
+          "warmup_ops": 5,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 100,
+          "successful_ops": 100,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 841023292,
+          "wall_seconds": 0.841023292,
+          "throughput_ops_per_second": 118.903,
+          "latency_us": {
+            "min": 5682.750,
+            "p50": 7964.625,
+            "p95": 10636.000,
+            "p99": 11889.750,
+            "max": 19187.375
+          },
+          "sample_count": 100,
+          "raw_samples": {
+            "path": "samples/B04-insert-disk/rep-4.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 100,
+            "sha256": "69d6790187b87670e9030080708133490c7b721b02e277fb440e07ec8d4aacfe"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": 290200,
+            "logical_snapshot_bytes_written_per_op": 2902.000,
+            "logical_snapshot_bytes_written_method": "sum over successful commits of the .rdb file size measured right after the commit; every commit rewrites the whole snapshot. Excludes temp-file metadata, directory sync and filesystem/device write amplification",
+            "logical_bytes_read_per_op": null,
+            "logical_bytes_read_per_op_null_reason": "not applicable or not measured for this NativeFileStore workload"
+          },
+          "failure_examples": []
+        }
+      ],
+      "aggregate": {
+        "method": "median and min/max across measured repetitions of each per-repetition value (median of an even count = mean of the two middle values); per-repetition percentiles are never averaged",
+        "repetitions": 5,
+        "throughput_ops_per_second": {
+          "median": 119.180,
+          "min": 118.194,
+          "max": 126.322,
+          "n": 5
+        },
+        "latency_p50_us": {
+          "median": 7921.375,
+          "min": 7861.000,
+          "max": 7964.625,
+          "n": 5
+        },
+        "latency_p95_us": {
+          "median": 10636.000,
+          "min": 10015.125,
+          "max": 11143.083,
+          "n": 5
+        },
+        "latency_p99_us": {
+          "median": 13985.583,
+          "min": 11889.750,
+          "max": 20916.000,
+          "n": 5
+        },
+        "pooled_latency_us": {
+          "method": "nearest-rank percentiles over the union of all successful samples from all measured repetitions",
+          "sample_count": 500,
+          "p50": 7926.125,
+          "p95": 10762.209,
+          "p99": 14368.334
+        }
+      }
+    },
+    {
+      "workload_id": "B14-reopen",
+      "title": "Database reopen: read, decode and validate a 1,000-row snapshot and rebuild the PK index",
+      "status": "included",
+      "workload_definition": {
+        "operation": "NativeFileStore::open (lock, bounded read, decode validation) followed by Engine::open (load database, rebuild primary-key index)",
+        "sql_template": "(no SQL: Rust API calls NativeFileStore::open(path) then Engine::open(store))",
+        "sql_example": "Engine::open(NativeFileStore::open(\"items_1000.rdb\")?)",
+        "key_distribution": "not applicable",
+        "expected_plan_first_operator": null,
+        "expected_plan_first_operator_null_reason": "not applicable: no query plan is asserted for this workload"
+      },
+      "dataset": {
+        "dataset_seed": 20261212,
+        "description": "1,000-row items .rdb file written once (untimed) before measurement",
+        "rows": 1000,
+        "row_shape": "items(id INTEGER PRIMARY KEY, label TEXT NOT NULL, score INTEGER NOT NULL, active BOOLEAN NOT NULL); row i = (i, 'item_{i:04}_payload_fixed_32b', 7*i, i % 2 = 0)",
+        "key_value_sizes": "key: 8-byte INTEGER; label: 29-byte ASCII TEXT; score: 8-byte INTEGER; active: BOOLEAN",
+        "indexes": "primary-key hash index on items.id rebuilt during every open"
+      },
+      "storage_backend": "NativeFileStore",
+      "execution_mode": "embedded",
+      "transport": "in-process",
+      "connection_count": 1,
+      "concurrency": 1,
+      "batch_size": 1,
+      "durability": "none: read-only; the file is not modified",
+      "sync_policy": "not applicable: no writes",
+      "transaction_boundaries": "not applicable",
+      "isolation": null,
+      "isolation_null_reason": "not applicable: single connection issuing one autocommit statement at a time; no concurrent transactions are exercised",
+      "cache_state": "warm OS page cache: the same file is read repeatedly; cold-cache reopen is not measured",
+      "warmup": {
+        "definition": "10 reopens immediately before each measured repetition, verified but not recorded",
+        "ops_per_repetition": 10
+      },
+      "measurement": {
+        "definition": "200 sequential reopens per repetition; per-op latency covers NativeFileStore::open + Engine::open; engine drop and row-count verification are outside the per-op timer but inside wall time",
+        "ops_per_repetition": 200,
+        "per_op_verification": "reopened database contains exactly 1,000 rows in items; after each repetition one reopened engine is checked value-by-value"
+      },
+      "units": {
+        "latency": "microseconds",
+        "raw_samples": "nanoseconds",
+        "throughput": "operations_per_second",
+        "wall_time": "seconds",
+        "bytes": "bytes"
+      },
+      "correctness": {
+        "passed": true,
+        "checks": [
+          {
+            "scope": "setup",
+            "name": "seed_file",
+            "passed": true,
+            "detail": "56083 byte .rdb file reopened; all 1000 rows verified"
+          },
+          {
+            "scope": "repetition 0",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "200/200 measured ops verified (reopened database contains exactly 1,000 rows in items; after each repetition one reopened engine is checked value-by-value), 0 failed; warmup 10/10 ok"
+          },
+          {
+            "scope": "repetition 0",
+            "name": "post_repetition_values",
+            "passed": true,
+            "detail": "one reopened engine verified value-by-value"
+          },
+          {
+            "scope": "repetition 1",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "200/200 measured ops verified (reopened database contains exactly 1,000 rows in items; after each repetition one reopened engine is checked value-by-value), 0 failed; warmup 10/10 ok"
+          },
+          {
+            "scope": "repetition 1",
+            "name": "post_repetition_values",
+            "passed": true,
+            "detail": "one reopened engine verified value-by-value"
+          },
+          {
+            "scope": "repetition 2",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "200/200 measured ops verified (reopened database contains exactly 1,000 rows in items; after each repetition one reopened engine is checked value-by-value), 0 failed; warmup 10/10 ok"
+          },
+          {
+            "scope": "repetition 2",
+            "name": "post_repetition_values",
+            "passed": true,
+            "detail": "one reopened engine verified value-by-value"
+          },
+          {
+            "scope": "repetition 3",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "200/200 measured ops verified (reopened database contains exactly 1,000 rows in items; after each repetition one reopened engine is checked value-by-value), 0 failed; warmup 10/10 ok"
+          },
+          {
+            "scope": "repetition 3",
+            "name": "post_repetition_values",
+            "passed": true,
+            "detail": "one reopened engine verified value-by-value"
+          },
+          {
+            "scope": "repetition 4",
+            "name": "all_operations_verified",
+            "passed": true,
+            "detail": "200/200 measured ops verified (reopened database contains exactly 1,000 rows in items; after each repetition one reopened engine is checked value-by-value), 0 failed; warmup 10/10 ok"
+          },
+          {
+            "scope": "repetition 4",
+            "name": "post_repetition_values",
+            "passed": true,
+            "detail": "one reopened engine verified value-by-value"
+          }
+        ]
+      },
+      "repetitions": [
+        {
+          "repetition_index": 0,
+          "sequence_position": 5,
+          "warmup_ops": 10,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 200,
+          "successful_ops": 200,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 99301958,
+          "wall_seconds": 0.099301958,
+          "throughput_ops_per_second": 2014.059,
+          "latency_us": {
+            "min": 420.416,
+            "p50": 446.042,
+            "p95": 573.250,
+            "p99": 950.084,
+            "max": 1030.416
+          },
+          "sample_count": 200,
+          "raw_samples": {
+            "path": "samples/B14-reopen/rep-0.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 200,
+            "sha256": "ca9907ce8ee1e0acaeda2ca87722cfd26b9c7609fadb6dcb529b52a6ff82b557"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: NativeFileStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: NativeFileStore workload performs no file writes",
+            "logical_bytes_read_per_op": 56083,
+            "logical_bytes_read_method": "size of the .rdb file read by each open; with a warm page cache this is not device I/O"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 1,
+          "sequence_position": 4,
+          "warmup_ops": 10,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 200,
+          "successful_ops": 200,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 105999250,
+          "wall_seconds": 0.105999250,
+          "throughput_ops_per_second": 1886.806,
+          "latency_us": {
+            "min": 424.417,
+            "p50": 471.166,
+            "p95": 654.875,
+            "p99": 838.292,
+            "max": 1046.167
+          },
+          "sample_count": 200,
+          "raw_samples": {
+            "path": "samples/B14-reopen/rep-1.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 200,
+            "sha256": "1fd739464a4595d0f343d1202494a42cc67b9e704cf5b01ae5f36dead04f44a7"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: NativeFileStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: NativeFileStore workload performs no file writes",
+            "logical_bytes_read_per_op": 56083,
+            "logical_bytes_read_method": "size of the .rdb file read by each open; with a warm page cache this is not device I/O"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 2,
+          "sequence_position": 3,
+          "warmup_ops": 10,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 200,
+          "successful_ops": 200,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 101738875,
+          "wall_seconds": 0.101738875,
+          "throughput_ops_per_second": 1965.817,
+          "latency_us": {
+            "min": 419.250,
+            "p50": 447.416,
+            "p95": 679.208,
+            "p99": 753.625,
+            "max": 1029.583
+          },
+          "sample_count": 200,
+          "raw_samples": {
+            "path": "samples/B14-reopen/rep-2.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 200,
+            "sha256": "94b8d227e9bbeae4dd2919bcae76fb6008cce6ff8337fa4998b0081535dfb91f"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: NativeFileStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: NativeFileStore workload performs no file writes",
+            "logical_bytes_read_per_op": 56083,
+            "logical_bytes_read_method": "size of the .rdb file read by each open; with a warm page cache this is not device I/O"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 3,
+          "sequence_position": 2,
+          "warmup_ops": 10,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 200,
+          "successful_ops": 200,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 98973958,
+          "wall_seconds": 0.098973958,
+          "throughput_ops_per_second": 2020.734,
+          "latency_us": {
+            "min": 415.916,
+            "p50": 449.125,
+            "p95": 595.833,
+            "p99": 642.209,
+            "max": 830.708
+          },
+          "sample_count": 200,
+          "raw_samples": {
+            "path": "samples/B14-reopen/rep-3.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 200,
+            "sha256": "a6ca7a7555e3cc637d924ddd6fd116cdc1189ff923ab4ca9d69c7f3fd2d66599"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: NativeFileStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: NativeFileStore workload performs no file writes",
+            "logical_bytes_read_per_op": 56083,
+            "logical_bytes_read_method": "size of the .rdb file read by each open; with a warm page cache this is not device I/O"
+          },
+          "failure_examples": []
+        },
+        {
+          "repetition_index": 4,
+          "sequence_position": 1,
+          "warmup_ops": 10,
+          "warmup_failed_ops": 0,
+          "attempted_ops": 200,
+          "successful_ops": 200,
+          "failed_ops": 0,
+          "timeout_ops": 0,
+          "wall_ns": 126901917,
+          "wall_seconds": 0.126901917,
+          "throughput_ops_per_second": 1576.020,
+          "latency_us": {
+            "min": 437.459,
+            "p50": 475.333,
+            "p95": 1156.459,
+            "p99": 2049.208,
+            "max": 2257.417
+          },
+          "sample_count": 200,
+          "raw_samples": {
+            "path": "samples/B14-reopen/rep-4.txt",
+            "format": "text/plain; one unsigned integer per line, execution order, successful operations only",
+            "unit": "nanoseconds",
+            "count": 200,
+            "sha256": "f50254be1f4ff686e591fc5c5a52a191427f4bad33f93bbda57dcca1e0f93024"
+          },
+          "resources": {
+            "cpu_time_seconds": null,
+            "cpu_time_seconds_null_reason": "not measured: the zero-dependency harness does not sample per-process CPU time",
+            "peak_rss_bytes": null,
+            "peak_rss_bytes_null_reason": "not measured: the zero-dependency harness does not sample process memory",
+            "device_bytes_written": null,
+            "device_bytes_written_null_reason": "not measured: device/filesystem I/O counters are not sampled",
+            "logical_snapshot_bytes_written_total": null,
+            "logical_snapshot_bytes_written_total_null_reason": "not applicable: NativeFileStore workload performs no file writes",
+            "logical_snapshot_bytes_written_per_op": null,
+            "logical_snapshot_bytes_written_per_op_null_reason": "not applicable: NativeFileStore workload performs no file writes",
+            "logical_bytes_read_per_op": 56083,
+            "logical_bytes_read_method": "size of the .rdb file read by each open; with a warm page cache this is not device I/O"
+          },
+          "failure_examples": []
+        }
+      ],
+      "aggregate": {
+        "method": "median and min/max across measured repetitions of each per-repetition value (median of an even count = mean of the two middle values); per-repetition percentiles are never averaged",
+        "repetitions": 5,
+        "throughput_ops_per_second": {
+          "median": 1965.817,
+          "min": 1576.020,
+          "max": 2020.734,
+          "n": 5
+        },
+        "latency_p50_us": {
+          "median": 449.125,
+          "min": 446.042,
+          "max": 475.333,
+          "n": 5
+        },
+        "latency_p95_us": {
+          "median": 654.875,
+          "min": 573.250,
+          "max": 1156.459,
+          "n": 5
+        },
+        "latency_p99_us": {
+          "median": 838.292,
+          "min": 642.209,
+          "max": 2049.208,
+          "n": 5
+        },
+        "pooled_latency_us": {
+          "method": "nearest-rank percentiles over the union of all successful samples from all measured repetitions",
+          "sample_count": 1000,
+          "p50": 457.458,
+          "p95": 725.334,
+          "p99": 1156.459
+        }
+      }
+    }
+  ]
+}
