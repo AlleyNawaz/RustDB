@@ -1,6 +1,7 @@
 // Minimal Chrome DevTools Protocol driver for local browser QA.
 // Zero dependencies: uses Node's built-in fetch and WebSocket against any installed
 // Chromium-family browser (Chrome, Chromium, Brave, Edge). Set BROWSER_BIN to override.
+// Set BROWSER_SOFTWARE_WEBGL=1 to use SwiftShader on a runner without a GPU.
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -71,6 +72,7 @@ export class Page {
   constructor(session) {
     this.s = session;
     this.consoleErrors = [];
+    this.gpuWarnings = [];
     this.failedRequests = [];
     this.cspViolations = [];
     session.on("Runtime.consoleAPICalled", (p) => {
@@ -84,6 +86,11 @@ export class Page {
     session.on("Log.entryAdded", (p) => {
       if (p.entry.level === "error" || p.entry.level === "warning") {
         const text = `${p.entry.source}: ${p.entry.text} ${p.entry.url || ""}`.trim();
+        if (p.entry.level === "warning" && p.entry.source === "rendering" &&
+          /GPU stall due to ReadPixels|Automatic fallback to software WebGL has been deprecated/.test(p.entry.text)) {
+          this.gpuWarnings.push(text);
+          return;
+        }
         if (/Content Security Policy|Refused to/i.test(p.entry.text)) this.cspViolations.push(text);
         this.consoleErrors.push(text);
       }
@@ -109,6 +116,7 @@ export class Page {
 
   resetLogs() {
     this.consoleErrors = [];
+    this.gpuWarnings = [];
     this.failedRequests = [];
     this.cspViolations = [];
   }
@@ -227,6 +235,7 @@ export class Page {
 export async function launchBrowser({ port = 9333 } = {}) {
   const bin = findBrowser();
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "rustdb-qa-"));
+  const graphicsFlags = process.env.BROWSER_SOFTWARE_WEBGL === "1" ? ["--use-gl=angle", "--use-angle=swiftshader"] : [];
   const proc = spawn(
     bin,
     [
@@ -238,6 +247,7 @@ export async function launchBrowser({ port = 9333 } = {}) {
       "--disable-extensions",
       "--disable-background-networking",
       "--hide-scrollbars",
+      ...graphicsFlags,
       "about:blank",
     ],
     { stdio: ["ignore", "ignore", "pipe"] }

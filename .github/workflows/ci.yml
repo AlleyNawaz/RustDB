@@ -61,6 +61,7 @@ jobs:
       - name: Check browser interactions and responsive layouts
         env:
           BROWSER_BIN: /usr/bin/google-chrome
+          BROWSER_SOFTWARE_WEBGL: "1"
         run: |
           node scripts/browser-qa/serve-dist.mjs &
           server_pid=$!

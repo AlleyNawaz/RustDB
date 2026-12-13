@@ -116,6 +116,7 @@ async function main() {
             screenshot: path.relative(process.cwd(), file),
             ...audit,
             consoleErrors: page.consoleErrors,
+            gpuWarnings: page.gpuWarnings,
             cspViolations: page.cspViolations,
             failedRequests: page.failedRequests,
             issues,

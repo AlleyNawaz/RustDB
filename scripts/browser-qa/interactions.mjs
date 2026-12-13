@@ -162,6 +162,7 @@ async function main() {
     check("home demo shows one panel after enhancement", (await page.eval(`[...document.querySelectorAll(".demo-panel")].filter(p => !p.hidden).length`)) === 1);
     const animated = await until(page, `document.querySelector("[data-query-scene]").dataset.renderer === "webgl"`);
     check("home shows the WebGL illustration or its static fallback", animated || await page.eval(`getComputedStyle(document.querySelector(".query-scene-static")).visibility === "visible"`));
+    if (process.env.BROWSER_SOFTWARE_WEBGL === "1") check("the CI software renderer runs the Three.js scene", animated);
     if (animated) {
       await page.click("[data-scene-pause]");
       check("the Three.js animation can be paused", (await page.eval(`document.querySelector("[data-scene-pause]").textContent`)) === "Play motion");
@@ -255,6 +256,7 @@ async function main() {
     check("playground persists and queries rows across reloads", await until(page, `document.querySelector("#results-grid-wrap").textContent.includes("persists after reload")`));
 
     check("no console errors on visited pages", page.consoleErrors.length === 0, page.consoleErrors.slice(0, 2).join(" | "));
+    if (page.gpuWarnings.length) console.log(`Browser GPU diagnostics (${page.gpuWarnings.length}): ${page.gpuWarnings[0]}`);
   } finally {
     await close();
   }
