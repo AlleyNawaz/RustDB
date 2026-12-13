@@ -1,0 +1,138 @@
+#!/usr/bin/env node
+// Keyboard and pointer checks for shared site behaviour, run in a real browser.
+// Usage: node scripts/browser-qa/interactions.mjs [--base http://127.0.0.1:4173]
+// Prints PASS/FAIL per check and exits non-zero on any failure.
+
+import { launchBrowser } from "./cdp.mjs";
+
+const args = process.argv.slice(2);
+const i = args.indexOf("--base");
+const BASE = i >= 0 ? args[i + 1] : "http://127.0.0.1:4173";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const results = [];
+function check(name, ok, detail = "") {
+  results.push({ name, ok: Boolean(ok), detail });
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`);
+}
+
+const active = (page) =>
+  page.eval(`(() => { const a = document.activeElement; return a ? (a.id || a.getAttribute("data-menu-toggle") !== null && "menu-btn" || a.getAttribute("href") || a.tagName) : null })()`);
+
+async function main() {
+  const { newPage, close } = await launchBrowser({ port: 9334 });
+  const page = await newPage();
+  try {
+    await page.s.send("Browser.grantPermissions", {
+      origin: new URL(BASE).origin,
+      permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"],
+    }).catch(() => {});
+
+    // --- Theme: follows system, toggles, persists ---
+    await page.viewport(1440, 900);
+    await page.media({ colorScheme: "dark" });
+    await page.goto(`${BASE}/docs/`);
+    await page.eval(`localStorage.clear()`);
+    await page.goto(`${BASE}/docs/`);
+    check("theme follows system dark preference", (await page.eval(`document.documentElement.dataset.theme`)) === "dark");
+    await page.click("[data-theme-toggle]");
+    check("theme toggle switches to light", (await page.eval(`document.documentElement.dataset.theme`)) === "light");
+    check("theme toggle reports aria-pressed=false in light", (await page.eval(`document.querySelector("[data-theme-toggle]").getAttribute("aria-pressed")`)) === "false");
+    await page.goto(`${BASE}/docs/compatibility/`);
+    check("theme choice persists across navigation", (await page.eval(`document.documentElement.dataset.theme`)) === "light");
+    await page.eval(`localStorage.clear()`);
+    await page.media({ colorScheme: "light" });
+
+    // --- Skip link ---
+    await page.goto(`${BASE}/docs/`);
+    await page.key("Tab");
+    check("first Tab focuses the skip link", (await page.eval(`document.activeElement.className`)) === "skip-link");
+    await page.key("Enter");
+    await sleep(150);
+    check("skip link moves focus to main", (await page.eval(`document.activeElement.id`)) === "main");
+
+    // --- Search dialog ---
+    await page.goto(`${BASE}/docs/`);
+    await page.key("/");
+    await sleep(200);
+    check("'/' opens the search dialog", await page.eval(`document.getElementById("search-dialog").open`));
+    check("search input receives focus", (await page.eval(`document.activeElement.id`)) === "search-input");
+    await page.type("explain");
+    await sleep(400);
+    const count = await page.eval(`document.querySelectorAll("#search-results a").length`);
+    check("typing shows results", count > 0, `${count} results`);
+    await page.key("ArrowDown");
+    check("ArrowDown selects the first result", (await page.eval(`document.querySelector("#search-results a[aria-selected=true]")?.id`)) === "sr-0");
+    await page.key("Escape");
+    await sleep(150);
+    check("Escape closes search", !(await page.eval(`document.getElementById("search-dialog").open`)));
+    check("focus returns after closing search", (await page.eval(`document.activeElement.tagName`)) !== "INPUT");
+    await page.key("/");
+    await sleep(150);
+    await page.type("zzzqqq");
+    await sleep(300);
+    check("no-results state is announced", /No pages match/.test(await page.eval(`document.getElementById("search-status").textContent`)));
+    await page.key("Escape");
+    await page.click("[data-search-open]");
+    await sleep(150);
+    await page.type("primary key");
+    await sleep(300);
+    await page.key("Enter");
+    await sleep(800);
+    check("Enter opens the top result", (await page.eval(`location.pathname`)) !== "/docs/", await page.eval(`location.pathname`));
+
+    // --- Copy button feedback ---
+    await page.goto(`${BASE}/docs/getting-started/first-query/`);
+    await page.click(".copy-btn");
+    await sleep(150);
+    const state = await page.eval(`document.querySelector(".copy-btn").dataset.state || ""`);
+    check("copy button reports an outcome", state === "copied" || state === "failed", state);
+    if (state === "copied") {
+      const clip = await page.eval(`navigator.clipboard.readText()`).catch(() => "");
+      check("copied text has no prompt or trailing newline", clip.startsWith("mkdir") && !clip.endsWith("\n"), JSON.stringify(clip.slice(0, 20)));
+    }
+
+    // --- Mobile menu ---
+    await page.viewport(390, 844, { mobile: true });
+    await page.goto(`${BASE}/docs/`);
+    check("menu is hidden initially", await page.eval(`document.getElementById("mobile-menu").hidden`));
+    await page.click("[data-menu-toggle]");
+    check("menu button opens the menu", !(await page.eval(`document.getElementById("mobile-menu").hidden`)));
+    check("menu reports aria-expanded=true", (await page.eval(`document.querySelector("[data-menu-toggle]").getAttribute("aria-expanded")`)) === "true");
+    check("focus moves into the menu", (await page.eval(`document.getElementById("mobile-menu").contains(document.activeElement)`)));
+    await page.key("Escape");
+    check("Escape closes the menu", await page.eval(`document.getElementById("mobile-menu").hidden`));
+    check("focus returns to the menu button", await page.eval(`document.activeElement === document.querySelector("[data-menu-toggle]")`));
+    const overflow = await page.eval(`document.documentElement.scrollWidth - document.documentElement.clientWidth`);
+    check("no horizontal page overflow at 390px", overflow <= 1, `${overflow}px`);
+
+    // --- Docs drawer on narrow screens ---
+    await page.goto(`${BASE}/docs/compatibility/`);
+    check("docs nav hidden by default on mobile", (await page.eval(`getComputedStyle(document.getElementById("docs-sidebar")).display`)) === "none");
+    await page.click("[data-docs-nav-toggle]");
+    check("docs menu button reveals navigation", (await page.eval(`getComputedStyle(document.getElementById("docs-sidebar")).display`)) !== "none");
+    check("focus lands on the current page link", (await page.eval(`document.activeElement.getAttribute("aria-current")`)) === "page");
+    await page.key("Escape");
+    check("Escape closes docs navigation", (await page.eval(`getComputedStyle(document.getElementById("docs-sidebar")).display`)) === "none");
+
+    // --- Direct load of a deep anchor keeps heading below the sticky header ---
+    await page.viewport(1440, 900);
+    await page.goto(`${BASE}/docs/getting-started/first-query/#inspect-plan`);
+    await sleep(400);
+    const top = await page.eval(`document.getElementById("inspect-plan")?.getBoundingClientRect().top ?? -1`);
+    const header = await page.eval(`document.querySelector(".site-header").getBoundingClientRect().bottom`);
+    check("anchored heading is not under the sticky header", top >= header, `heading ${Math.round(top)} vs header ${Math.round(header)}`);
+
+    check("no console errors on visited pages", page.consoleErrors.length === 0, page.consoleErrors.slice(0, 2).join(" | "));
+  } finally {
+    await close();
+  }
+  const failed = results.filter((r) => !r.ok).length;
+  console.log(`\n${results.length - failed}/${results.length} interaction checks passed.`);
+  process.exit(failed ? 1 : 0);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
