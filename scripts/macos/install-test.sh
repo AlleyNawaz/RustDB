@@ -53,7 +53,7 @@ launcher_pid() { procs_matching "MacOS/RustDB"; }
 server_pids() { procs_matching "Helpers/rustdb-server"; }
 
 cleanup() {
-  for pid in ${BLOCKER_PIDS[@]+"${BLOCKER_PIDS[@]}"}; do kill -INT "$pid" 2>/dev/null || true; done
+  for pid in ${BLOCKER_PIDS[@]+"${BLOCKER_PIDS[@]}"}; do kill -TERM "$pid" 2>/dev/null || true; done
   local lp
   lp="$(launcher_pid)"
   [[ -n "$lp" ]] && kill -TERM $lp 2>/dev/null || true
@@ -128,6 +128,7 @@ if [[ "$STATE_LINE" == *running* && -n "$PORT" ]]; then
   result "launch 1: server running" PASS "port $PORT"
 else
   result "launch 1: server running" FAIL "$STATE_LINE"
+  die "installed app did not start; see $LAUNCHER_LOG"
 fi
 [[ -f "$DATA/studio.rdb" ]] && grep -q "Creating empty database" <<<"$NEW_LOG" &&
   result "launch 1: empty studio.rdb created via bundled CLI" PASS ||
@@ -165,6 +166,7 @@ if quit_app; then
   result "quit 1: launcher and child server exited" PASS "via $QUIT_HOW"
 else
   result "quit 1: launcher and child server exited" FAIL "launcher=$(launcher_pid) server=$(server_pids)"
+  die "installed app did not quit; see $LAUNCHER_LOG"
 fi
 grep -q "rustdb-server exited (exit code 0)" "$LAUNCHER_LOG" &&
   result "quit 1: server shut down cleanly (SIGINT, exit 0)" PASS ||

@@ -8,7 +8,8 @@ const site = { engineVersion: "0.1.0", formatLabel: "RUSTDB01 v1", commit: "a".r
 
 test("empty manifest renders source installation and no DMG link", () => {
   const html = renderDownloads({ site, releases: [] });
-  assert.match(html, /Signed and notarized DMG pending/);
+  assert.match(html, /No developer preview DMG has been published yet/);
+  assert.match(html, /official channel awaits Apple Developer ID signing and notarization credentials/);
   assert.match(html, /cargo build --release --workspace --locked/);
   assert.doesNotMatch(html, /href="[^"]+\.dmg"/);
 });
@@ -48,6 +49,38 @@ test("published macOS assets render the manifest's architecture, checksum, and v
   assert.ok(html.includes(sha256));
   assert.ok(html.includes(`${filename}.verification.json`));
   assert.match(html, /Apple Silicon \(arm64\)/);
-  assert.match(html, /macOS 12\.0 or later · 2 KB · Apple Developer ID · Notarized/);
-  assert.doesNotMatch(html, /Signed and notarized DMG pending/);
+  assert.match(html, /Targets macOS 12\.0\+ · 2 KB · Apple Developer ID · Notarized/);
+  assert.doesNotMatch(html, /official channel awaits/);
+
+  const previewFilename = `RustDB-${version}-macos-arm64-unsigned.dmg`;
+  const previewUrl = expectedAssetUrl(version, previewFilename, 1);
+  const official = manifest.releases[0];
+  const preview = {
+    ...official,
+    channel: "unsigned-preview",
+    release_url: expectedReleaseUrl(version, 1),
+    assets: [{
+      ...official.assets[0],
+      filename: previewFilename,
+      url: previewUrl,
+      signing: "ad-hoc",
+      notarization: "not-submitted",
+      verification: `${previewUrl}.verification.json`,
+    }],
+  };
+  const previewHtml = renderDownloads({ site, releases: [preview] });
+  assert.match(previewHtml, /Not Apple-notarized/);
+  assert.match(previewHtml, /official channel awaits/);
+  assert.match(previewHtml, /Keep Gatekeeper enabled/);
+  assert.ok(previewHtml.includes(`href="${previewUrl}"`));
+
+  const combined = validateManifest({ schema_version: 1, releases: [preview, official] });
+  assert.equal(combined.ok, true, combined.errors.join("\n"));
+  const combinedHtml = renderDownloads({ site, releases: [preview, official] });
+  assert.ok(combinedHtml.includes(`href="${previewUrl}.install-test.txt"`));
+  assert.ok(combinedHtml.includes(`href="${url}"`));
+  assert.doesNotMatch(combinedHtml, /official channel awaits/);
+
+  const mislabeled = { ...preview, release_url: official.release_url };
+  assert.equal(validateManifest({ schema_version: 1, releases: [mislabeled] }).ok, false);
 });

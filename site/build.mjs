@@ -102,12 +102,11 @@ function main() {
   if (!manifestCheck.ok) throw new Error(`Invalid release manifest:\n${manifestCheck.errors.join("\n")}`);
 
   const releases = [...releaseManifest.releases].sort((a, b) => b.date.localeCompare(a.date));
-  const hasSignedRelease = releases.some((release) => release.channel !== "unsigned-preview");
   const site = siteFacts();
   site.engineReleased = releases.some((release) => release.version === site.engineVersion);
   const bench = loadBenchmarks();
   const roadmap = loadRoadmap();
-  const ctx = { wasmSizeKb, site, bench, roadmap, releases, hasSignedRelease };
+  const ctx = { wasmSizeKb, site, bench, roadmap, releases };
 
   fs.rmSync(DIST, { recursive: true, force: true });
   ensureDir(DIST);
@@ -207,7 +206,7 @@ function main() {
 
   writeOut(
     "docs/index.html",
-    renderDocsIndex({ groups: DOC_GROUPS, pageMap, site, intro: docsIntro(hasSignedRelease) })
+    renderDocsIndex({ groups: DOC_GROUPS, pageMap, site, intro: docsIntro(releases.length > 0) })
   );
 
   // Add top-level product pages to docs search so users searching for benchmarks/downloads/playground find them
@@ -325,9 +324,9 @@ ${canonicalUrls.map((u) => `  <url><loc>${ORIGIN}${u}</loc></url>`).join("\n")}
   );
 }
 
-function docsIntro(hasSignedRelease) {
+function docsIntro(hasDownloads) {
   return `<ol class="task-list" aria-label="Start with a task">
-  <li><a href="${ROUTES.install}">Install RustDB</a><span>${hasSignedRelease ? "Download the macOS installer or build the CLI and Studio server from source." : "Build the CLI and Studio server from source."}</span></li>
+  <li><a href="${ROUTES.install}">Install RustDB</a><span>${hasDownloads ? "Download the macOS installer or build the CLI and Studio server from source." : "Build the CLI and Studio server from source."}</span></li>
   <li><a href="${ROUTES.quickstart}">Run your first query</a><span>Create a database file, add a table and rows, query them, and check they persist.</span></li>
   <li><a href="${ROUTES.compatibility}">Read supported SQL</a><span>What the parser accepts today, what it rejects, and the hard limits.</span></li>
   <li><a href="${ROUTES.troubleshooting}">Fix a problem</a><span>Exit codes, lock conflicts, and common error messages.</span></li>

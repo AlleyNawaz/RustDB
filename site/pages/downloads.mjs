@@ -1,13 +1,11 @@
 // Install & Downloads Hub (/downloads/).
-// Separates verified published macOS DMGs (driven strictly by release-manifest.json),
-// local unsigned developer-preview macOS app assembly, Cargo source build, and Browser WASM.
 
 import { codeBlock, escapeHtml, fmtBytes, notice, statusLabel } from "../lib/html.mjs";
 import { renderLayout, REPO_URL } from "../lib/layout.mjs";
 import { ROUTES } from "../lib/routes.mjs";
 
 const architectureNames = { arm64: "Apple Silicon", x86_64: "Intel" };
-const channelNames = { stable: "Stable", prerelease: "Prerelease", "unsigned-preview": "Unsigned preview" };
+const channelNames = { stable: "Stable", prerelease: "Official prerelease", "unsigned-preview": "Developer preview" };
 const signingNames = { unsigned: "Unsigned", "ad-hoc": "Ad hoc", "developer-id": "Apple Developer ID" };
 
 function renderAsset(release, asset) {
@@ -16,22 +14,25 @@ function renderAsset(release, asset) {
     ? asset.verification
     : `${REPO_URL}/blob/${release.source_commit}/${asset.verification}`;
   return `<article class="download-asset">
-    <h3>${architecture}</h3>
-    <p class="meta">macOS ${escapeHtml(asset.min_os)} or later · ${fmtBytes(asset.bytes)} · ${signingNames[asset.signing]} · ${
-      asset.notarization === "accepted" ? "Notarized" : "Not submitted for notarization"
+    <h4>${architecture}</h4>
+    <p class="meta">Targets macOS ${escapeHtml(asset.min_os)}+ · ${fmtBytes(asset.bytes)} · ${signingNames[asset.signing]} · ${
+      asset.notarization === "accepted" ? "Notarized" : "Not Apple-notarized"
     }</p>
-    <p><a class="btn btn-primary btn-sm" href="${escapeHtml(asset.url)}">Download ${escapeHtml(asset.filename)}</a></p>
+    <p><a class="btn btn-primary btn-sm" href="${escapeHtml(asset.url)}">Download for ${architectureNames[asset.architecture]}</a></p>
     ${codeBlock({ code: asset.sha256, label: "SHA-256" })}
-    <p class="meta"><a href="${escapeHtml(verification)}">View verification record</a></p>
+    <p class="meta"><a href="${escapeHtml(verification)}">DMG verification</a>${release.channel === "unsigned-preview"
+      ? ` · <a href="${escapeHtml(asset.url)}.install-test.txt">Install and launch tests</a>` : ""}</p>
   </article>`;
 }
 
 function renderRelease(release) {
-  return `<section class="download-release" aria-labelledby="release-${release.version}">
-    <h2 id="release-${release.version}">RustDB ${release.version}</h2>
+  const tag = release.release_url.split("/").at(-1);
+  const preview = release.channel === "unsigned-preview";
+  return `<section class="download-release" aria-labelledby="release-${tag}">
+    <h3 id="release-${tag}">RustDB ${release.version}${preview ? ` Preview ${tag.split("-").at(-1)}` : ""}</h3>
     <p class="meta">${channelNames[release.channel]} · <time datetime="${release.date}">${release.date}</time> · <a href="${
       release.release_url
-    }">GitHub release</a> · <a href="${REPO_URL}/commit/${release.source_commit}">Source commit</a></p>
+    }">GitHub release</a> · <a href="${release.assets[0].url.replace(/[^/]+$/, "SHA256SUMS")}">SHA256SUMS</a> · <a href="${REPO_URL}/commit/${release.source_commit}">Source commit</a></p>
     <p>${escapeHtml(release.notes)}</p>
     <div class="dl-arch-grid">
       ${release.assets.map((asset) => renderAsset(release, asset)).join("\n")}
@@ -40,21 +41,16 @@ function renderRelease(release) {
 }
 
 export function renderDownloads({ site, releases, wasmSizeKb = "396 KB" }) {
-  const hasSignedRelease = releases.some((release) => release.channel !== "unsigned-preview");
+  const previews = releases.filter((release) => release.channel === "unsigned-preview");
+  const official = releases.filter((release) => release.channel !== "unsigned-preview");
 
   const content = `<section class="page-head">
   <div class="container">
     <span class="kicker">Distribution · Engine ${escapeHtml(site.engineVersion)}</span>
     <h1>Install RustDB</h1>
-    <p class="lead">${
-      hasSignedRelease
-        ? "Download the verified RustDB macOS app, compile the CLI and Studio server from source with Cargo, or evaluate SQL immediately in WebAssembly."
-        : "Build the native RustDB CLI and Studio server from source, assemble the local macOS preview DMG, or try SQL immediately in your browser."
-    }</p>
+    <p class="lead">Get RustDB for macOS, build the CLI and Studio server from source, or run SQL in your browser.</p>
     <div class="btn-row page-meta">
-      <a class="btn btn-primary" href="#${hasSignedRelease ? "macos" : "source-build"}">${
-        hasSignedRelease ? "Choose macOS architecture" : "Build from source"
-      }</a>
+      <a class="btn btn-primary" href="#${official.length ? "official" : "developer-preview"}">Choose macOS architecture</a>
       <a class="btn btn-secondary" href="/playground/">Open browser playground</a>
     </div>
   </div>
@@ -63,53 +59,25 @@ export function renderDownloads({ site, releases, wasmSizeKb = "396 KB" }) {
 <div class="container page-body">
   <div class="dl-grid">
     <section class="dl-panel" aria-labelledby="macos">
-      <div class="rm-item-top">
-        ${hasSignedRelease ? statusLabel("released", "Signed & Notarized") : statusLabel("blocked", "Unsigned preview only")}
-        <span class="meta mono">macOS 12.0+ · arm64 &amp; x86_64</span>
-      </div>
-      <h2 id="macos">macOS Native Application (RustDB.app)</h2>
-      <p>The native Swift/AppKit launcher supervises the bundled <code>rustdb-server</code> on loopback <code>127.0.0.1</code>, opens RustDB Studio, and includes <code>rustdb-cli</code>. User databases live in <code>~/Library/Application Support/RustDB/</code> and are never overwritten on upgrade or uninstall.</p>
+      <h2 id="macos">RustDB for macOS</h2>
+      <p>RustDB.app runs the bundled native Rust database server on <code>127.0.0.1</code> and opens Studio in your browser. The app also includes <code>rustdb-cli</code> and stores databases in <code>~/Library/Application Support/RustDB/</code>.</p>
+      <p>Check <strong>Apple menu &gt; About This Mac</strong>. Choose Apple Silicon (<code>arm64</code>) if you see an Apple chip, or Intel (<code>x86_64</code>) if you see an Intel processor.</p>
 
-      ${
-        hasSignedRelease
-          ? `<p>Choose Apple Silicon or Intel using <strong>Apple menu &gt; About This Mac</strong> or <code>uname -m</code> in Terminal.</p>`
-          : notice({
-              kind: "warning",
-              title: "Signed and notarized DMG pending",
-              html: `<p>Apple Silicon (<code>arm64</code>) and Intel (<code>x86_64</code>) unsigned developer-preview DMGs build and pass 44 verification checks in CI. Public signed distribution requires Apple Developer ID signing and notarization credentials, so no unsigned DMG download is hosted here.</p>`,
-            })
-      }
+      <h2 id="developer-preview">Developer Preview</h2>
+      ${notice({
+        kind: "warning",
+        title: "Not Apple-notarized",
+        html: `<p>RustDB.app carries an ad-hoc signature. macOS may warn about or block the app on first launch.</p>`,
+      })}
+      ${previews.length ? previews.map(renderRelease).join("\n") : `<p>No developer preview DMG has been published yet. See the <a href="${ROUTES.install}#local-dmg">local packaging instructions</a>.</p>`}
+      <ol>
+        <li>Download from this page or the linked GitHub release. Before opening the DMG, run <code>shasum -a 256 &lt;filename.dmg&gt;</code> and compare its digest with the published SHA-256.</li>
+        <li>Open the DMG, drag <strong>RustDB.app</strong> to <strong>Applications</strong>, eject the disk image, then open the installed app.</li>
+        <li>If macOS cannot verify the developer and you trust the verified download, follow <a href="https://support.apple.com/en-us/102445">Apple’s per-app Open Anyway instructions</a> in <strong>System Settings &gt; Privacy &amp; Security</strong> if offered. Keep Gatekeeper enabled. Stop if macOS reports damage or malware.</li>
+      </ol>
 
-      <div class="dl-arch-grid">
-        <div class="dl-arch-box">
-          <h3>Apple Silicon (<code>arm64</code>)</h3>
-          <p>Native <code>aarch64-apple-darwin</code> build verified locally on Apple M1 and on GitHub's <code>macos-15</code> runner. Local install, launch, lock, and persistence smoke tests pass.</p>
-        </div>
-        <div class="dl-arch-box">
-          <h3>Intel (<code>x86_64</code>)</h3>
-          <p>Native <code>x86_64-apple-darwin</code> build compiled and verified in GitHub Actions on the <code>macos-15-intel</code> runner (no Rosetta emulation claim).</p>
-        </div>
-      </div>
-
-      ${releases.map(renderRelease).join("\n")}
-      ${
-        releases.length
-          ? `<p class="meta">Verify a downloaded DMG with <code>shasum -a 256 &lt;file.dmg&gt;</code> and compare against the SHA-256 above.</p>`
-          : `<details class="disclosure">
-        <summary>Build and verify an unsigned developer-preview DMG locally on macOS</summary>
-        <div class="stack">
-          <p class="meta">Requires macOS with Xcode Command Line Tools and Rust. Output lands in <code>dist-release/macos/</code> with a full JSON verification record.</p>
-          ${codeBlock({
-            lang: "bash",
-            label: "macOS local preview DMG",
-            code: `scripts/macos/build-app.sh arm64
-scripts/macos/sign.sh arm64
-scripts/macos/build-dmg.sh arm64
-scripts/macos/verify.sh arm64`,
-          })}
-        </div>
-      </details>`
-      }
+      <h2 id="official">Official Notarized Release</h2>
+      ${official.length ? official.map(renderRelease).join("\n") : `<p>The official channel awaits Apple Developer ID signing and notarization credentials.</p>`}
       <p class="meta"><a href="/release-manifest.json">Release manifest (JSON)</a> · <a href="${REPO_URL}/releases">GitHub Releases</a> · <a href="${REPO_URL}/actions/workflows/macos-package.yml">CI preview builds</a> · <a href="${REPO_URL}/blob/${escapeHtml(
         site.commit
       )}/docs/internal/product-overhaul/RELEASE.md">Packaging &amp; signing workflow</a></p>

@@ -17,7 +17,14 @@ RustDB does **not** use SQLite, MySQL, PostgreSQL, or any external embedded data
 - **Database Workbench GUI (`crates/server` + `web/`):** Loopback-only (`127.0.0.1`) Axum HTTP server with anti-CSRF token, dark/light themes, table explorer, schema viewer, SQL editor, results grid, university CRUD tabs, educational AST-checked role simulator (`Viewer`, `Editor`, `Admin`), and live Engine Inspector (tokens, AST JSON, execution steps, `RUSTDB01` hex dump).
 - **Product site, documentation, and browser playground (`site/` + `crates/wasm`):** Static-first Data Foundry website featuring a precision-machined interactive Three.js 3D Data Core, live WebAssembly SQL lab on the homepage, 31-page task-based docs with CLI-verified examples (`/docs/`), reproducible benchmark charts (`/benchmarks/`), evidence-linked roadmap (`/roadmap/`), Downloads hub (`/downloads/`), and the IndexedDB-backed WebAssembly playground (`/playground/`).
 - **Reproducible Release Benchmarks (`benchmarks/`):** Seeded release harness measuring PK hash lookup (`696,000 ops/s` median), `SeqScan` (`196,000 ops/s` median), compound `WHERE + ORDER BY LIMIT` (`61,100 ops/s` median), ephemeral insert (`30,600 ops/s` median), whole-snapshot atomic disk insert (`119 ops/s` median, `7.92 ms` p50), and database reopen (`1,970 ops/s` median) on Apple M1 with raw JSON artifacts.
-- **Native macOS Application & DMG Packaging (`packaging/macos/` + `scripts/macos/`):** Native Swift/AppKit `RustDB.app` launcher with Data Foundry `AppIcon.icns`, bundled `rustdb-server` + `rustdb-cli`, loopback Studio supervision, and 44 automated DMG verification checks + 19 install/relaunch/lock-conflict smoke checks (`arm64` verified locally; `arm64` and `x86_64` unsigned previews verified in CI; public signed/notarized release awaits Apple Developer ID credentials).
+- **Native macOS application (`packaging/macos/` + `scripts/macos/`):** Swift/AppKit launcher with the native RustDB server and CLI bundled. Studio runs on loopback and stores its database on disk.
+
+## Download for macOS
+
+- **Developer Preview.** Choose the Apple Silicon (`arm64`) or Intel (`x86_64`) DMG on [Downloads](https://rustdb.vercel.app/downloads/#developer-preview). Compare its SHA-256 to `SHA256SUMS`, open the DMG, drag `RustDB.app` into Applications, eject the DMG, and launch the installed app. The preview uses ad-hoc signing and has not been notarized by Apple. If macOS cannot verify the developer and you trust the verified download, follow [Apple’s per-app Open Anyway instructions](https://support.apple.com/en-us/102445) if offered. Keep Gatekeeper enabled and stop if macOS reports damage or malware.
+- **Official Notarized Release.** This channel awaits Apple Developer ID and notarization credentials. The [maintainer release guide](docs/internal/product-overhaul/RELEASE.md) covers both workflows and the seven required GitHub secrets.
+
+First launch creates `~/Library/Application Support/RustDB/studio.rdb`. The [installation guide](https://rustdb.vercel.app/docs/getting-started/install/#macos-dmg) covers architecture, checksums, and local builds.
 
 ## Workbench Screenshots
 

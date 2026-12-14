@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
-  "reviewed": "2026-12-13",
+  "reviewed": "2026-12-14",
   "policy": "Status follows verifiable evidence. Released requires a published GitHub release tag and implementation or test links. Merged-but-unreleased work stays In progress. No delivery dates are committed and priorities may change.",
   "milestones": [
     {
       "id": "M1",
       "order": 1,
       "title": "First published developer preview",
-      "summary": "Ship the audited RustDB engine, CLI, Studio, validated benchmarks, documentation, and macOS installer as a tagged, signed, and notarized GitHub release.",
+      "summary": "Publish the native RustDB app for Apple Silicon and Intel as a Developer Preview, with the bundled CLI and Studio, SHA-256 checksums, and native install-test reports.",
       "target_version": null,
       "items": [
         "sql-core",
@@ -17,13 +17,20 @@
         "studio-playground",
         "bench-v1",
         "macos-app",
-        "site-overhaul",
-        "signed-release"
+        "site-overhaul"
       ]
     },
     {
-      "id": "M2",
+      "id": "macos-official",
       "order": 2,
+      "title": "Official notarized macOS distribution",
+      "summary": "Issue a Developer ID signed and Apple-notarized release once Apple credentials are provisioned.",
+      "target_version": null,
+      "items": ["signed-release"]
+    },
+    {
+      "id": "M2",
+      "order": 3,
       "title": "Incremental storage and core relational constraints",
       "summary": "Remove whole-file write amplification on durable inserts and move foreign-key and unique constraints into the core engine.",
       "target_version": null,
@@ -35,7 +42,7 @@
     },
     {
       "id": "M3",
-      "order": 3,
+      "order": 4,
       "title": "Longer-term research directions",
       "summary": "Exploratory areas under investigation once incremental storage and core relational constraints are settled.",
       "target_version": null,
@@ -229,15 +236,15 @@
     },
     {
       "id": "macos-app",
-      "title": "macOS launcher app and DMG installer",
+      "title": "macOS Developer Preview",
       "category": "Distribution",
       "status": "in-progress",
-      "stage_note": "Merged on main, unsigned preview (44/44 checks)",
-      "description": "Native Swift/AppKit RustDB.app launcher with Data Foundry AppIcon supervising the bundled rustdb-server and opening Studio, with bundled rustdb-cli. CI builds unsigned developer-preview DMGs for Apple Silicon and Intel.",
+      "stage_note": "Preview packaging and verification in CI",
+      "description": "RustDB.app launches the real Rust database server locally, opens Studio, and includes the Rust CLI. The ad-hoc signed developer preview is distributed through GitHub Releases.",
       "acceptance": [
-        "Local arm64 install, launch, persistence, quit, port-conflict, and lock-conflict checks pass",
-        "GitHub Actions builds and verifies unsigned DMGs on both arm64 and x86_64 runners",
-        "Merged to main"
+        "Apple Silicon and Intel DMGs pass signature, bundle, installation, launch, SQL, database creation, and disk persistence tests",
+        "GitHub prerelease includes the verified DMGs, SHA-256 checksums, and test reports",
+        "Downloads page links to the published DMGs with notarization status and installation steps"
       ],
       "evidence": [
         {
@@ -254,7 +261,7 @@
         }
       ],
       "dependencies": ["studio-playground", "cli-tooling"],
-      "last_reviewed": "2026-12-13",
+      "last_reviewed": "2026-12-14",
       "target_version": null,
       "release_url": null
     },
@@ -291,10 +298,10 @@
     },
     {
       "id": "signed-release",
-      "title": "Signed and notarized macOS GitHub release",
+      "title": "Official Notarized Release",
       "category": "Distribution",
       "status": "blocked",
-      "stage_note": "Blocked on Apple credentials",
+      "stage_note": "Awaiting Apple Developer credentials",
       "description": "First tagged release publishing Developer ID signed, Apple-notarized, and stapled DMGs for Apple Silicon and Intel with SHA-256 checksums, build provenance attestations, and a verified release manifest.",
       "acceptance": [
         "Developer ID Application signing verified with strict codesign checks",
@@ -303,8 +310,8 @@
         "Release manifest updated from final published bytes"
       ],
       "blocker": "No Apple Developer ID Application certificate or App Store Connect API notarization credentials are provisioned on this host or in the repository release environment.",
-      "affected": "Public production macOS DMG download on /downloads/ and first tagged GitHub release.",
-      "next_action": "Maintainer creates a protected GitHub release environment with the seven documented secrets and runs .github/workflows/release.yml on a version tag.",
+      "affected": "Developer ID signed and Apple-notarized builds in the official channel.",
+      "next_action": "When credentials are available, configure the seven secrets in the protected release environment, enable the official workflow and run it on the version tag.",
       "evidence": [
         {
           "label": "Commit 75666f6 (protected release workflow and notarization script)",
@@ -316,7 +323,7 @@
         }
       ],
       "dependencies": ["macos-app"],
-      "last_reviewed": "2026-12-13",
+      "last_reviewed": "2026-12-14",
       "target_version": null,
       "release_url": null
     },

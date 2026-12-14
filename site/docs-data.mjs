@@ -130,19 +130,14 @@ ${tableScroll(
     body: `
 <p><strong>Task:</strong> Install the RustDB CLI and local Studio server, verify your CPU architecture, and confirm <code>rustdb-cli doctor</code> succeeds.</p>
 
-<h2 id="macos-dmg">macOS DMG installer status</h2>
-${notice({
-  kind: "warning",
-  title: "Check installer availability",
-  html: `<p><a href="/downloads/">Downloads</a> lists published macOS installers and their signing, notarization, and checksum information. The packaging workflow also verifies unsigned developer-preview DMGs in CI.</p>`,
-})}
-
-<p>The DMG installs <code>RustDB.app</code> by dragging it into Applications. The app bundles <code>rustdb-server</code> and <code>rustdb-cli</code>.</p>
+<h2 id="macos-dmg">Install the macOS app</h2>
+<p>Find the Developer Preview and Official Notarized Release channels on <a href="/downloads/#macos">Downloads</a>. The developer preview is ad-hoc signed and has not been notarized by Apple. macOS may warn or block it on first launch.</p>
 <ul>
   <li><strong>Architectures:</strong> Separate DMGs for Apple Silicon (<code>arm64</code>) and Intel (<code>x86_64</code>). Never guess architecture from a browser user agent. Check your Mac via <strong>Apple menu &gt; About This Mac</strong> (Chip: Apple M-series = <code>arm64</code>; Processor: Intel = <code>x86_64</code>), or run <code>uname -m</code> in Terminal (<code>arm64</code> vs <code>x86_64</code>).</li>
-  <li><strong>Minimum OS build target:</strong> macOS 12.0 (locally launch-tested on macOS 27.2.1 arm64; Intel builds are compiled on GitHub's <code>macos-15-intel</code> runner).</li>
+  <li><strong>Minimum OS build target:</strong> macOS 12.0. The install test linked beside each preview DMG records the macOS version used for testing.</li>
   <li><strong>Install &amp; data locations:</strong> App installs to <code>/Applications/RustDB.app</code>. First launch creates an empty database at <code>~/Library/Application Support/RustDB/studio.rdb</code> and logs under <code>~/Library/Logs/RustDB/</code>. Linking <code>rustdb-cli</code> into <code>~/.local/bin</code> is an explicit opt-in action inside the app and never edits shell config files automatically.</li>
 </ul>
+<p>Before opening the downloaded DMG, compare <code>shasum -a 256 &lt;filename.dmg&gt;</code> with the published checksum. Open the verified DMG, drag <code>RustDB.app</code> into Applications, eject the DMG, and open RustDB from Applications. If macOS cannot verify the developer and you trust the verified download, use <a href="https://support.apple.com/en-us/102445">Apple’s per-app Open Anyway procedure</a> if offered. Keep Gatekeeper enabled. Stop if macOS reports damage or malware.</p>
 
 <h2 id="source-build">Install from source with Cargo (working path today)</h2>
 <p><strong>Prerequisites:</strong> Git and a stable Rust toolchain supporting Rust edition 2024 (<code>rustc</code> 1.85 or newer; verified with <code>rustc 1.100.1</code> on macOS arm64 and Ubuntu x86_64). No <code>curl | sh</code> installer is used, and RustDB is not yet published to <code>crates.io</code>, Homebrew, apt, or Docker Hub.</p>
@@ -181,15 +176,16 @@ ${stepWithOutput("install", "version")}
 ${stepWithOutput("install", "doctor")}
 ${recordingNote()}
 
-<h2 id="local-dmg">Build an unsigned macOS preview DMG locally (contributors)</h2>
-<p>On an Apple Silicon Mac with Xcode Command Line Tools installed, you can assemble and verify an ad-hoc signed developer-preview DMG locally. It is labelled <strong>unsigned developer preview</strong> and is not Developer ID signed or notarized.</p>
+<h2 id="local-dmg">Build the macOS developer preview locally</h2>
+<p>On an Apple Silicon Mac with Xcode Command Line Tools and Rust installed, build and test a developer preview DMG. Intel contributors can use <code>x86_64</code> on a compatible native toolchain.</p>
 ${codeBlock({
   lang: "bash",
   label: "macOS contributor preview build",
   code: `scripts/macos/build-app.sh arm64
-scripts/macos/sign.sh arm64
+scripts/macos/sign.sh arm64 --ad-hoc
 scripts/macos/build-dmg.sh arm64
-scripts/macos/verify.sh arm64`,
+scripts/macos/verify.sh arm64
+scripts/macos/install-test.sh arm64`,
 })}
 
 <h2 id="failures">Common installation failures</h2>
@@ -980,7 +976,7 @@ ${stepWithOutput("sql-errors", "where-type")}
 <ul>
   <li><strong>Architecture mismatch (<code>Bad CPU type in executable</code>):</strong> Check <code>uname -m</code> (<code>arm64</code> for Apple Silicon, <code>x86_64</code> for Intel) and choose the matching build.</li>
   <li><strong>Minimum macOS version:</strong> macOS artifacts target macOS 12.0 or newer (verified locally on macOS 27.2.1 arm64). Older macOS versions cannot launch the bundle.</li>
-  <li><strong>Unsigned developer preview blocked by macOS Gatekeeper:</strong> Check <a href="/downloads/">Downloads</a> for a signed and notarized installer. You can also build from source with Cargo or use the <a href="/playground/">Browser Playground</a>.</li>
+  <li><strong>macOS cannot verify the developer:</strong> Follow the <a href="/downloads/#developer-preview">developer preview installation instructions</a> to verify the checksum and review Apple’s per-app prompt.</li>
 </ul>
 ${recordingNote()}
 `,
@@ -1075,8 +1071,9 @@ scripts/site/vercel-sim.sh`,
 
 <h2 id="release-policy">Release &amp; versioning policy</h2>
 <ul>
-  <li><strong>No silent unsigned publication:</strong> Production macOS releases require Developer ID Application signing, Apple <code>notarytool</code> Accepted status, stapling, post-staple SHA-256 checksums, and a validated release manifest (<code>.github/workflows/release.yml</code>).</li>
-  <li><strong>Immutable versions:</strong> Published release assets are never overwritten silently; fixes ship under a new version tag.</li>
+  <li><strong>Developer Preview:</strong> <code>macos-preview-v&lt;version&gt;-&lt;revision&gt;</code> prereleases contain ad-hoc signed builds tested on Apple Silicon and Intel, with SHA-256 checksums and install reports.</li>
+  <li><strong>Official Notarized Release:</strong> Official <code>v&lt;version&gt;</code> releases require Developer ID Application signing, Apple <code>notarytool</code> acceptance, stapled tickets, and a verified release manifest.</li>
+  <li><strong>Published assets:</strong> Fixes ship under a new tag. See the <a href="${REPO_URL}/blob/main/docs/internal/product-overhaul/RELEASE.md">maintainer release guide</a>.</li>
   <li><strong>Benchmarks:</strong> Shared CI runs only <code>BENCH_SMOKE=1</code> correctness and schema checks; published numbers come from recorded non-smoke runs validated by <code>scripts/bench/validate.mjs</code>.</li>
 </ul>
 `,

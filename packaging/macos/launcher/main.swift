@@ -529,7 +529,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         for sig in [SIGTERM, SIGINT, SIGHUP] {
             signal(sig, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
-            source.setEventHandler { NSApp.terminate(nil) }
+            source.setEventHandler {
+                // Let AppKit service the main queue while it waits for the server to exit.
+                RunLoop.main.perform(inModes: [.common]) { NSApp.terminate(nil) }
+            }
             source.resume()
             signalSources.append(source)
         }

@@ -4,7 +4,7 @@
 
 Status follows verifiable evidence. Released requires a published GitHub release tag and implementation or test links. Merged-but-unreleased work stays In progress. No delivery dates are committed and priorities may change.
 
-Last reviewed: `2026-12-13`. Web view with filters and evidence details: [https://rustdb.vercel.app/roadmap/](https://rustdb.vercel.app/roadmap/).
+Last reviewed: `2026-12-14`. Web view with filters and evidence details: [https://rustdb.vercel.app/roadmap/](https://rustdb.vercel.app/roadmap/).
 
 ## Status definitions
 
@@ -20,7 +20,7 @@ Last reviewed: `2026-12-13`. Web view with filters and evidence details: [https:
 
 ## Stage 1: First published developer preview
 
-Ship the audited RustDB engine, CLI, Studio, validated benchmarks, documentation, and macOS installer as a tagged, signed, and notarized GitHub release.
+Publish the native RustDB app for Apple Silicon and Intel as a Developer Preview, with the bundled CLI and Studio, SHA-256 checksums, and native install-test reports.
 
 ### Core SQL subset [`In progress` (Merged on main, unreleased)]
 
@@ -74,13 +74,13 @@ Versioned result schema with provenance, raw per-operation samples, rotated repe
 - **Completion criteria:** 49 validator and summary tests pass; Clean-tree release baseline recorded and validated; Website charts and accessible tables built strictly from validated summaries
 - **Evidence:** [Commit 7db7272 (result schema v1 harness)](https://github.com/AlleyNawaz/RustDB/commit/7db7272), [Commit 3977c4e (benchmark validator and tests)](https://github.com/AlleyNawaz/RustDB/commit/3977c4e), [Commit 707584b (clean-tree baseline run)](https://github.com/AlleyNawaz/RustDB/commit/707584b)
 
-### macOS launcher app and DMG installer [`In progress` (Merged on main, unsigned preview (44/44 checks))]
+### macOS Developer Preview [`In progress` (Preview packaging and verification in CI)]
 
-Native Swift/AppKit RustDB.app launcher with Data Foundry AppIcon supervising the bundled rustdb-server and opening Studio, with bundled rustdb-cli. CI builds unsigned developer-preview DMGs for Apple Silicon and Intel.
+RustDB.app launches the real Rust database server locally, opens Studio, and includes the Rust CLI. The ad-hoc signed developer preview is distributed through GitHub Releases.
 
-- **ID:** `macos-app` | **Category:** Distribution | **Last reviewed:** 2026-12-13
+- **ID:** `macos-app` | **Category:** Distribution | **Last reviewed:** 2026-12-14
 - **Dependencies:** `studio-playground`, `cli-tooling`
-- **Completion criteria:** Local arm64 install, launch, persistence, quit, port-conflict, and lock-conflict checks pass; GitHub Actions builds and verifies unsigned DMGs on both arm64 and x86_64 runners; Merged to main
+- **Completion criteria:** Apple Silicon and Intel DMGs pass signature, bundle, installation, launch, SQL, database creation, and disk persistence tests; GitHub prerelease includes the verified DMGs, SHA-256 checksums, and test reports; Downloads page links to the published DMGs with notarization status and installation steps
 - **Evidence:** [Commit 5b0111f (RustDB.app launcher bundle)](https://github.com/AlleyNawaz/RustDB/commit/5b0111f), [Commit 4fad506 (Data Foundry AppIcon.icns and 44 checks)](https://github.com/AlleyNawaz/RustDB/commit/4fad506), [CI run 49153345628 (main arm64 and x86_64 success)](https://github.com/AlleyNawaz/RustDB/actions/runs/49153345628)
 
 ### Data Foundry product site, roadmap, and docs [`In progress` (Merged on main, live on Vercel)]
@@ -92,19 +92,23 @@ Data Foundry dark/light design system, precision-machined interactive 3D Data Co
 - **Completion criteria:** All routes verified in desktop and mobile browsers across light and dark themes; Documented CLI examples pass automated drift checks; Merged to main and deployed on Vercel
 - **Evidence:** [Commit 4e86755 (Data Foundry V4 merged to main)](https://github.com/AlleyNawaz/RustDB/commit/4e86755), [Commit 6a22bdb (machined 3D Data Core)](https://github.com/AlleyNawaz/RustDB/commit/6a22bdb), [Live production site (rustdb.vercel.app)](https://rustdb.vercel.app/)
 
-### Signed and notarized macOS GitHub release [`Blocked` (Blocked on Apple credentials)]
+## Stage 2: Official notarized macOS distribution
+
+Issue a Developer ID signed and Apple-notarized release once Apple credentials are provisioned.
+
+### Official Notarized Release [`Blocked` (Awaiting Apple Developer credentials)]
 
 First tagged release publishing Developer ID signed, Apple-notarized, and stapled DMGs for Apple Silicon and Intel with SHA-256 checksums, build provenance attestations, and a verified release manifest.
 
-- **ID:** `signed-release` | **Category:** Distribution | **Last reviewed:** 2026-12-13
+- **ID:** `signed-release` | **Category:** Distribution | **Last reviewed:** 2026-12-14
 - **Dependencies:** `macos-app`
 - **Blocker:** No Apple Developer ID Application certificate or App Store Connect API notarization credentials are provisioned on this host or in the repository release environment.
-- **Affected:** Public production macOS DMG download on /downloads/ and first tagged GitHub release.
-- **Next action:** Maintainer creates a protected GitHub release environment with the seven documented secrets and runs .github/workflows/release.yml on a version tag.
+- **Affected:** Developer ID signed and Apple-notarized builds in the official channel.
+- **Next action:** When credentials are available, configure the seven secrets in the protected release environment, enable the official workflow and run it on the version tag.
 - **Completion criteria:** Developer ID Application signing verified with strict codesign checks; xcrun notarytool returns Accepted and stapler validates each DMG; Browser-downloaded quarantined DMG launches cleanly on macOS; Release manifest updated from final published bytes
 - **Evidence:** [Commit 75666f6 (protected release workflow and notarization script)](https://github.com/AlleyNawaz/RustDB/commit/75666f6), [Commit 20ca9e5 (validated release manifest generator)](https://github.com/AlleyNawaz/RustDB/commit/20ca9e5)
 
-## Stage 2: Incremental storage and core relational constraints
+## Stage 3: Incremental storage and core relational constraints
 
 Remove whole-file write amplification on durable inserts and move foreign-key and unique constraints into the core engine.
 
@@ -135,7 +139,7 @@ Add INNER JOIN, LEFT JOIN, COUNT, SUM, MIN, MAX, AVG, and GROUP BY to the parser
 - **Completion criteria:** Parser and AST support INNER/LEFT JOIN with ON predicates and GROUP BY aggregates; EXPLAIN reports actual join and aggregation operators; SQL NULL behavior matches documented three-valued rules across joins and aggregates
 - **Evidence:** [Current rejection: JOIN returns unsupported_syntax](https://rustdb.vercel.app/docs/compatibility/), [Reference MySQL JOIN queries in mysql/04_relationships.sql](https://github.com/AlleyNawaz/RustDB/blob/main/mysql/04_relationships.sql)
 
-## Stage 3: Longer-term research directions
+## Stage 4: Longer-term research directions
 
 Exploratory areas under investigation once incremental storage and core relational constraints are settled.
 

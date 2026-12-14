@@ -484,18 +484,13 @@ function renderRoadmapStrip(roadmap) {
       <span class="rm-dep-node">wal-pages (next P1)</span>
       <span class="rm-dep-arrow" aria-hidden="true">-&gt;</span>
       <span class="rm-dep-node">transactions (research)</span>
-      <span class="rm-dep-arrow" aria-hidden="true">|</span>
-      <span class="rm-dep-node">macos-app (preview built)</span>
-      <span class="rm-dep-arrow" aria-hidden="true">-&gt;</span>
-      <span class="rm-dep-node">signed-release (blocked on Apple certs)</span>
     </div>
   </div>
 </section>`;
 }
 
-export function renderHome({ site, bench, roadmap, wasmSizeKb, hasSignedRelease }) {
-  const primaryHref = hasSignedRelease ? "/downloads/" : "/downloads/";
-  const primaryLabel = hasSignedRelease ? "Download for macOS" : "Install RustDB";
+export function renderHome({ site, bench, roadmap, wasmSizeKb, releases }) {
+  const primaryLabel = releases.length ? "Download for macOS" : "Install RustDB";
 
   const content = `
 <!-- SECTION 01: DATA FOUNDRY HERO STAGE -->
@@ -510,7 +505,7 @@ export function renderHome({ site, bench, roadmap, wasmSizeKb, hasSignedRelease 
       <h1 id="hero-h1" class="hero-title">A SQL database,<br>built in Rust.</h1>
       <p class="hero-lead">Create typed tables, run SQL with an in-memory primary-key hash index, and persist records in one <code>.rdb</code> file across the CLI, local Studio, Rust code, or WebAssembly.</p>
       <div class="btn-row hero-actions">
-        <a class="btn btn-primary" href="${primaryHref}">${primaryLabel}</a>
+        <a class="btn btn-primary" href="/downloads/">${primaryLabel}</a>
         <a class="btn btn-secondary" href="/playground/">Try SQL in your browser</a>
       </div>
       <p class="hero-safety">Honest preview scope: verified for learning and local single-file workloads, not production durability or remote multi-user access. <a href="${ROUTES.compatibility}">Read exact limits</a>.</p>
@@ -675,16 +670,7 @@ cargo build --release --workspace --locked
 
       <div class="env-panel" role="tabpanel" id="env-panel-macos" aria-labelledby="env-tab-macos" hidden>
         <p><code>RustDB.app</code> is a native Swift/AppKit launcher that supervises the bundled <code>rustdb-server</code> on <code>127.0.0.1</code>, opens Studio, and bundles <code>rustdb-cli</code>. Data lives in <code>~/Library/Application Support/RustDB/</code>.</p>
-        <p>${hasSignedRelease ? "Signed and notarized Apple Silicon and Intel DMGs are published on Downloads." : "Unsigned developer-preview DMGs build and pass 44 verification checks for arm64 and x86_64; public signed distribution awaits Apple Developer ID notarization credentials."}</p>
-        ${codeBlock({
-          lang: "bash",
-          label: "Build & verify unsigned preview DMG locally (Apple Silicon)",
-          code: `scripts/macos/build-app.sh arm64
-scripts/macos/sign.sh arm64
-scripts/macos/build-dmg.sh arm64
-scripts/macos/verify.sh arm64`,
-        })}
-        <p class="meta"><a href="/downloads/">Open Downloads &amp; architecture status</a> · <a href="${ROUTES.install}">Installation guide</a></p>
+        <p class="meta"><a href="/downloads/#macos">macOS downloads and signing status</a> · <a href="${ROUTES.install}">Installation guide</a></p>
       </div>
 
       <div class="env-panel" role="tabpanel" id="env-panel-wasm" aria-labelledby="env-tab-wasm" hidden>
