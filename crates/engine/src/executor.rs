@@ -4,12 +4,12 @@ use crate::codec::{SnapshotInspection, inspect_snapshot_bytes};
 use crate::error::{DbError, ErrorKind};
 use crate::lexer::{Token, split_sql_statements, tokenize};
 use crate::parser::{parse_predicate_sql, parse_tokens};
+use crate::query::{execute_select_query, explain_select_plan};
 use crate::storage::StorageBackend;
-use crate::types::{DataType, MAX_RESULT_ROWS, Value, WireValue};
+use crate::types::{DataType, Value, WireValue};
 use crate::validate::{
-    column_from_def, eval_predicate, extract_pk_point_lookup, validate_and_build_insert_row,
-    validate_create_table, validate_order_by, validate_predicate, validate_projection,
-    validate_update,
+    column_from_def, eval_predicate, validate_and_build_insert_rows, validate_create_table,
+    validate_predicate, validate_update,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -499,23 +499,29 @@ impl<S: StorageBackend> Engine<S> {
                     )
                 })?;
 
-                let row = validate_and_build_insert_row(table, insert_stmt)?;
-                table.push_validated_row(row);
+                let rows = validate_and_build_insert_rows(table, insert_stmt)?;
+                let inserted_count = rows.len();
+                for row in rows {
+                    table.push_validated_row(row);
+                }
                 candidate.validate_foreign_keys()?;
                 steps.push(format!(
-                    "Validated row types, NOT NULL, UNIQUE, CHECK, FK, and PK index on table '{table_name}'"
+                    "Validated {inserted_count} row(s) (types, NOT NULL, UNIQUE, CHECK, FK, PK index) on table '{table_name}'"
                 ));
 
                 self.store.save(&candidate)?;
                 self.db = candidate;
                 steps.push("Persisted binary snapshot and committed in-memory state".to_string());
 
-                self.record_trace(sql, tokens, stmt, steps, 1, true);
+                self.record_trace(sql, tokens, stmt, steps, inserted_count, true);
                 Ok(QueryResult::Command {
                     command: "INSERT".to_string(),
                     table: table_name.clone(),
-                    affected_rows: 1,
-                    message: format!("Inserted 1 row into '{table_name}'"),
+                    affected_rows: inserted_count,
+                    message: format!(
+                        "Inserted {inserted_count} row{} into '{table_name}'",
+                        if inserted_count == 1 { "" } else { "s" }
+                    ),
                 })
             }
             Statement::Update(update_stmt) => {
@@ -660,104 +666,7 @@ impl<S: StorageBackend> Engine<S> {
         };
 
         let target_table = match inner {
-            Statement::Select(sel) => {
-                let table = self.db.get_table(&sel.table_name).ok_or_else(|| {
-                    DbError::new(
-                        ErrorKind::TableNotFound,
-                        format!("Table '{}' does not exist", sel.table_name),
-                    )
-                })?;
-                let proj_indices = validate_projection(&table.schema, &sel.projection)?;
-                let bound_pred = match &sel.predicate {
-                    Some(pred) => Some(validate_predicate(&table.schema, pred)?),
-                    None => None,
-                };
-                let order_cols = validate_order_by(&table.schema, &sel.order_by)?;
-
-                if let Some(pred) = &bound_pred {
-                    if let Some((key, has_residual)) = extract_pk_point_lookup(&table.schema, pred)
-                        && table.has_primary_key_index()
-                    {
-                        let pk_col = &table.schema.columns
-                            [table.schema.primary_key_index().unwrap_or(0)]
-                        .name;
-                        push_step(
-                            "PrimaryKeyIndexScan",
-                            format!(
-                                "table='{}', index='in-memory PK hash ({})', key={}",
-                                table.schema.name, pk_col, key
-                            ),
-                        );
-                        if has_residual {
-                            push_step(
-                                "ResidualFilter",
-                                "evaluate remaining compound WHERE predicate on matched row"
-                                    .to_string(),
-                            );
-                        }
-                    } else {
-                        push_step(
-                            "SeqScan",
-                            format!(
-                                "table='{}', rows={} (linear scan)",
-                                table.schema.name,
-                                table.rows.len()
-                            ),
-                        );
-                        push_step(
-                            "Filter",
-                            "evaluate bound WHERE predicate with SQL three-valued NULL logic"
-                                .to_string(),
-                        );
-                    }
-                } else {
-                    push_step(
-                        "SeqScan",
-                        format!(
-                            "table='{}', rows={} (unfiltered full scan)",
-                            table.schema.name,
-                            table.rows.len()
-                        ),
-                    );
-                }
-
-                if !order_cols.is_empty() {
-                    let desc: Vec<String> = order_cols
-                        .iter()
-                        .map(|&(idx, d)| {
-                            format!(
-                                "{} {}",
-                                table.schema.columns[idx].name,
-                                if d { "DESC" } else { "ASC" }
-                            )
-                        })
-                        .collect();
-                    push_step(
-                        "Sort",
-                        format!("ORDER BY {} (stable, NULLS LAST)", desc.join(", ")),
-                    );
-                }
-
-                if sel.limit.is_some() || sel.offset.is_some() {
-                    push_step(
-                        "LimitOffset",
-                        format!(
-                            "limit={}, offset={}",
-                            sel.limit
-                                .map(|n| n.to_string())
-                                .unwrap_or_else(|| "none".to_string()),
-                            sel.offset.unwrap_or(0)
-                        ),
-                    );
-                }
-
-                let proj_names: Vec<&str> = proj_indices
-                    .iter()
-                    .map(|&i| table.schema.columns[i].name.as_str())
-                    .collect();
-                push_step("Project", format!("columns=[{}]", proj_names.join(", ")));
-                table.schema.name.clone()
-            }
+            Statement::Select(sel) => explain_select_plan(&self.db, sel, &mut push_step)?,
             Statement::Insert(ins) => {
                 let table = self.db.get_table(&ins.table_name).ok_or_else(|| {
                     DbError::new(
@@ -765,11 +674,12 @@ impl<S: StorageBackend> Engine<S> {
                         format!("Table '{}' does not exist", ins.table_name),
                     )
                 })?;
-                let _ = validate_and_build_insert_row(table, ins)?;
+                let _ = validate_and_build_insert_rows(table, ins)?;
                 push_step(
                     "CandidateSnapshotClone",
                     format!(
-                        "clone database snapshot for INSERT into '{}'",
+                        "clone database snapshot for INSERT ({} row(s)) into '{}'",
+                        ins.rows.len(),
                         table.schema.name
                     ),
                 );
@@ -919,116 +829,7 @@ impl<S: StorageBackend> Engine<S> {
         stmt: &SelectStmt,
         steps: &mut Vec<String>,
     ) -> Result<QueryResult, DbError> {
-        let table = self.db.get_table(&stmt.table_name).ok_or_else(|| {
-            DbError::new(
-                ErrorKind::TableNotFound,
-                format!("Table '{}' does not exist", stmt.table_name),
-            )
-        })?;
-
-        let proj_indices = validate_projection(&table.schema, &stmt.projection)?;
-        let bound_pred = match &stmt.predicate {
-            Some(pred) => Some(validate_predicate(&table.schema, pred)?),
-            None => None,
-        };
-        let order_cols = validate_order_by(&table.schema, &stmt.order_by)?;
-
-        let columns: Vec<String> = proj_indices
-            .iter()
-            .map(|&i| table.schema.columns[i].name.clone())
-            .collect();
-        let column_types: Vec<DataType> = proj_indices
-            .iter()
-            .map(|&i| table.schema.columns[i].data_type)
-            .collect();
-
-        let (mut matched_rows, rows_scanned, used_pk_index): (Vec<&Row>, usize, bool) =
-            if let Some(pred) = &bound_pred
-                && let Some((key, has_residual)) = extract_pk_point_lookup(&table.schema, pred)
-                && table.has_primary_key_index()
-            {
-                if let Some(row) = table.lookup_by_primary_key(&key) {
-                    if !has_residual || eval_predicate(row, pred) {
-                        (vec![row], 1, true)
-                    } else {
-                        (Vec::new(), 1, true)
-                    }
-                } else {
-                    (Vec::new(), 0, true)
-                }
-            } else {
-                let scanned = table.rows.len();
-                let mut found = Vec::new();
-                for row in &table.rows {
-                    let matches = match &bound_pred {
-                        Some(pred) => eval_predicate(row, pred),
-                        None => true,
-                    };
-                    if matches {
-                        found.push(row);
-                    }
-                }
-                (found, scanned, false)
-            };
-
-        if !order_cols.is_empty() && matched_rows.len() > 1 {
-            matched_rows.sort_by(|a, b| {
-                for &(col_idx, desc) in &order_cols {
-                    let ord = a.values[col_idx].compare_for_order(&b.values[col_idx], desc);
-                    if ord != std::cmp::Ordering::Equal {
-                        return ord;
-                    }
-                }
-                std::cmp::Ordering::Equal
-            });
-        }
-
-        let offset = stmt.offset.unwrap_or(0);
-        let sliced_iter = matched_rows.into_iter().skip(offset);
-        let limited: Vec<&Row> = match stmt.limit {
-            Some(lim) => sliced_iter.take(lim).collect(),
-            None => sliced_iter.collect(),
-        };
-
-        if limited.len() > MAX_RESULT_ROWS {
-            return Err(DbError::new(
-                ErrorKind::LimitExceeded,
-                format!("SELECT result exceeds maximum limit of {MAX_RESULT_ROWS} rows"),
-            ));
-        }
-
-        let out_rows: Vec<Vec<Value>> = limited
-            .into_iter()
-            .map(|row| {
-                proj_indices
-                    .iter()
-                    .map(|&i| row.values[i].clone())
-                    .collect()
-            })
-            .collect();
-
-        if used_pk_index {
-            steps.push(format!(
-                "PrimaryKeyIndexScan on '{}' probed {rows_scanned} row(s) in O(1) (total {} row(s)) and projected {} row(s) (read-only; no disk write)",
-                table.schema.name,
-                table.rows.len(),
-                out_rows.len()
-            ));
-        } else {
-            steps.push(format!(
-                "SeqScan examined {rows_scanned} row(s) in '{}' and projected {} row(s) (read-only; no disk write)",
-                table.schema.name,
-                out_rows.len()
-            ));
-        }
-
-        Ok(QueryResult::Select {
-            table: table.schema.name.clone(),
-            columns,
-            column_types,
-            rows: out_rows,
-            rows_scanned,
-        })
+        execute_select_query(&self.db, stmt, steps)
     }
 
     fn record_trace(

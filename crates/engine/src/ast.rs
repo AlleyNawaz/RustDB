@@ -110,37 +110,178 @@ pub struct ColumnDef {
     pub foreign_key: Option<ForeignKeySpec>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ColumnRef {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table: Option<String>,
+    pub column: String,
+}
+
+impl ColumnRef {
+    pub fn unqualified(column: impl Into<String>) -> Self {
+        Self {
+            table: None,
+            column: column.into(),
+        }
+    }
+
+    pub fn qualified(table: impl Into<String>, column: impl Into<String>) -> Self {
+        Self {
+            table: Some(table.into()),
+            column: column.into(),
+        }
+    }
+
+    pub fn to_sql(&self) -> String {
+        match &self.table {
+            Some(t) => format!("{t}.{}", self.column),
+            None => self.column.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum AggregateFunc {
+    Count,
+    Sum,
+    Avg,
+    Min,
+    Max,
+}
+
+impl AggregateFunc {
+    pub fn as_sql(&self) -> &'static str {
+        match self {
+            Self::Count => "COUNT",
+            Self::Sum => "SUM",
+            Self::Avg => "AVG",
+            Self::Min => "MIN",
+            Self::Max => "MAX",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SelectExpr {
+    Wildcard {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        table: Option<String>,
+    },
+    Column {
+        col: ColumnRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        alias: Option<String>,
+    },
+    Aggregate {
+        func: AggregateFunc,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        arg: Option<ColumnRef>,
+        #[serde(default)]
+        distinct: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        alias: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JoinType {
+    Inner,
+    Left,
+}
+
+impl JoinType {
+    pub fn as_sql(&self) -> &'static str {
+        match self {
+            Self::Inner => "INNER JOIN",
+            Self::Left => "LEFT JOIN",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JoinClause {
+    pub join_type: JoinType,
+    pub table_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
+    pub on: Predicate,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum HavingExpr {
+    Column(ColumnRef),
+    Aggregate {
+        func: AggregateFunc,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        arg: Option<ColumnRef>,
+        #[serde(default)]
+        distinct: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum HavingPredicate {
+    Compare {
+        left: HavingExpr,
+        op: CompareOp,
+        literal: Literal,
+    },
+    IsNull {
+        expr: HavingExpr,
+        negated: bool,
+    },
+    And {
+        left: Box<HavingPredicate>,
+        right: Box<HavingPredicate>,
+    },
+    Or {
+        left: Box<HavingPredicate>,
+        right: Box<HavingPredicate>,
+    },
+    Not {
+        expr: Box<HavingPredicate>,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InsertStmt {
     pub table_name: String,
     pub columns: Option<Vec<String>>,
-    pub values: Vec<Literal>,
+    pub rows: Vec<Vec<Literal>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrderByItem {
-    pub column: String,
+    pub column: ColumnRef,
     pub descending: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SelectStmt {
+    #[serde(default)]
+    pub distinct: bool,
     pub table_name: String,
-    pub projection: Projection,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table_alias: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joins: Vec<JoinClause>,
+    pub items: Vec<SelectExpr>,
     pub predicate: Option<Predicate>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group_by: Vec<ColumnRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub having: Option<HavingPredicate>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub order_by: Vec<OrderByItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<usize>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "columns", rename_all = "snake_case")]
-pub enum Projection {
-    All,
-    Columns(Vec<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,12 +307,38 @@ pub struct DeleteStmt {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Predicate {
     Compare {
-        column: String,
+        column: ColumnRef,
         op: CompareOp,
         literal: Literal,
     },
+    CompareColumns {
+        left: ColumnRef,
+        op: CompareOp,
+        right: ColumnRef,
+    },
     IsNull {
-        column: String,
+        column: ColumnRef,
+        negated: bool,
+    },
+    Like {
+        column: ColumnRef,
+        pattern: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        escape: Option<char>,
+        #[serde(default)]
+        negated: bool,
+    },
+    InList {
+        column: ColumnRef,
+        list: Vec<Literal>,
+        #[serde(default)]
+        negated: bool,
+    },
+    Between {
+        column: ColumnRef,
+        low: Literal,
+        high: Literal,
+        #[serde(default)]
         negated: bool,
     },
     And {
@@ -221,13 +388,55 @@ impl Predicate {
                 column,
                 op,
                 literal,
-            } => format!("{column} {} {}", op.as_str(), literal.to_sql()),
+            } => format!("{} {} {}", column.to_sql(), op.as_str(), literal.to_sql()),
+            Self::CompareColumns { left, op, right } => {
+                format!("{} {} {}", left.to_sql(), op.as_str(), right.to_sql())
+            }
             Self::IsNull { column, negated } => {
                 if *negated {
-                    format!("{column} IS NOT NULL")
+                    format!("{} IS NOT NULL", column.to_sql())
                 } else {
-                    format!("{column} IS NULL")
+                    format!("{} IS NULL", column.to_sql())
                 }
+            }
+            Self::Like {
+                column,
+                pattern,
+                escape,
+                negated,
+            } => {
+                let not_str = if *negated { "NOT " } else { "" };
+                let esc = escape
+                    .map(|c| format!(" ESCAPE {}", sql_quote_text(&c.to_string())))
+                    .unwrap_or_default();
+                format!(
+                    "{} {not_str}LIKE {}{esc}",
+                    column.to_sql(),
+                    sql_quote_text(pattern)
+                )
+            }
+            Self::InList {
+                column,
+                list,
+                negated,
+            } => {
+                let not_str = if *negated { "NOT " } else { "" };
+                let items: Vec<String> = list.iter().map(Literal::to_sql).collect();
+                format!("{} {not_str}IN ({})", column.to_sql(), items.join(", "))
+            }
+            Self::Between {
+                column,
+                low,
+                high,
+                negated,
+            } => {
+                let not_str = if *negated { "NOT " } else { "" };
+                format!(
+                    "{} {not_str}BETWEEN {} AND {}",
+                    column.to_sql(),
+                    low.to_sql(),
+                    high.to_sql()
+                )
             }
             Self::And { left, right } => {
                 format!(
@@ -249,7 +458,14 @@ impl Predicate {
 
     pub fn references_column(&self, col_name: &str) -> bool {
         match self {
-            Self::Compare { column, .. } | Self::IsNull { column, .. } => column == col_name,
+            Self::Compare { column, .. }
+            | Self::IsNull { column, .. }
+            | Self::Like { column, .. }
+            | Self::InList { column, .. }
+            | Self::Between { column, .. } => column.column == col_name,
+            Self::CompareColumns { left, right, .. } => {
+                left.column == col_name || right.column == col_name
+            }
             Self::And { left, right } | Self::Or { left, right } => {
                 left.references_column(col_name) || right.references_column(col_name)
             }
@@ -259,9 +475,21 @@ impl Predicate {
 
     pub fn rename_column(&mut self, old_name: &str, new_name: &str) {
         match self {
-            Self::Compare { column, .. } | Self::IsNull { column, .. } => {
-                if column == old_name {
-                    *column = new_name.to_string();
+            Self::Compare { column, .. }
+            | Self::IsNull { column, .. }
+            | Self::Like { column, .. }
+            | Self::InList { column, .. }
+            | Self::Between { column, .. } => {
+                if column.column == old_name {
+                    column.column = new_name.to_string();
+                }
+            }
+            Self::CompareColumns { left, right, .. } => {
+                if left.column == old_name {
+                    left.column = new_name.to_string();
+                }
+                if right.column == old_name {
+                    right.column = new_name.to_string();
                 }
             }
             Self::And { left, right } | Self::Or { left, right } => {

@@ -5,15 +5,17 @@ pub mod error;
 pub mod executor;
 pub mod lexer;
 pub mod parser;
+pub mod query;
 pub mod service;
 pub mod storage;
 pub mod types;
 pub mod validate;
 
 pub use ast::{
-    AlterTableAction, AlterTableStmt, Assignment, ColumnDef, CompareOp, CreateTableStmt,
-    DeleteStmt, DropTableStmt, ExplainStmt, ForeignKeySpec, InsertStmt, Literal, OnDeleteAction,
-    OrderByItem, Predicate, Projection, SelectStmt, Statement, UpdateStmt,
+    AggregateFunc, AlterTableAction, AlterTableStmt, Assignment, ColumnDef, ColumnRef, CompareOp,
+    CreateTableStmt, DeleteStmt, DropTableStmt, ExplainStmt, ForeignKeySpec, HavingExpr,
+    HavingPredicate, InsertStmt, JoinClause, JoinType, Literal, OnDeleteAction, OrderByItem,
+    Predicate, SelectExpr, SelectStmt, Statement, UpdateStmt,
 };
 pub use catalog::{Column, Database, Row, Table, TableSchema};
 pub use codec::{
