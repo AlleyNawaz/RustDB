@@ -1,6 +1,8 @@
 use crate::ast::{
-    Assignment, ColumnDef, CompareOp, CreateTableStmt, DeleteStmt, ExplainStmt, InsertStmt,
-    Literal, OrderByItem, Predicate, Projection, SelectStmt, Statement, UpdateStmt,
+    AggregateFunc, AlterTableAction, AlterTableStmt, Assignment, ColumnDef, ColumnRef, CompareOp,
+    CreateIndexStmt, CreateTableStmt, DeleteStmt, DropIndexStmt, DropTableStmt, ExplainStmt,
+    ForeignKeySpec, HavingExpr, HavingPredicate, InsertStmt, JoinClause, JoinType, KvCommand,
+    Literal, OnDeleteAction, OrderByItem, Predicate, SelectExpr, SelectStmt, Statement, UpdateStmt,
 };
 use crate::error::{DbError, ErrorKind};
 use crate::lexer::{Token, TokenKind, tokenize};
@@ -10,6 +12,25 @@ use crate::types::{DataType, MAX_PREDICATE_DEPTH};
 pub fn parse_sql(sql: &str) -> Result<Statement, DbError> {
     let tokens = tokenize(sql)?;
     parse_tokens(&tokens)
+}
+
+/// Parses a standalone SQL predicate expression (used for persisted CHECK constraints).
+pub fn parse_predicate_sql(sql: &str) -> Result<Predicate, DbError> {
+    let tokens = tokenize(sql)?;
+    let mut parser = Parser::new(&tokens);
+    let pred = parser.parse_predicate()?;
+    if parser.peek().kind != TokenKind::Eof {
+        let tok = parser.peek();
+        return Err(DbError::with_span(
+            ErrorKind::ParseError,
+            format!(
+                "Unexpected trailing {} in CHECK predicate",
+                tok.kind.description()
+            ),
+            tok.span,
+        ));
+    }
+    Ok(pred)
 }
 
 /// Parses a pre-tokenized stream into a typed AST without performing any I/O.
@@ -61,6 +82,36 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn peek_ident_eq(&self, kw: &str) -> bool {
+        matches!(&self.peek().kind, TokenKind::Identifier(s) if s == kw)
+    }
+
+    fn eat_ident_eq(&mut self, kw: &str) -> bool {
+        if self.peek_ident_eq(kw) {
+            self.advance();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expect_ident_eq(&mut self, kw: &str) -> Result<&'a Token, DbError> {
+        let tok = self.peek();
+        if matches!(&tok.kind, TokenKind::Identifier(s) if s == kw) {
+            Ok(self.advance())
+        } else {
+            Err(DbError::with_span(
+                ErrorKind::ParseError,
+                format!(
+                    "Expected {}, found {}",
+                    kw.to_ascii_uppercase(),
+                    tok.kind.description()
+                ),
+                tok.span,
+            ))
+        }
+    }
+
     fn parse_single_statement(&mut self) -> Result<Statement, DbError> {
         if self.peek().kind == TokenKind::Eof {
             return Err(DbError::new(
@@ -105,12 +156,14 @@ impl<'a> Parser<'a> {
         } else if self.peek().kind != TokenKind::Eof {
             let tok = self.peek();
             match &tok.kind {
-                TokenKind::Inner | TokenKind::Join => {
+                TokenKind::Identifier(word)
+                    if matches!(word.as_str(), "union" | "intersect" | "except") =>
+                {
                     return Err(DbError::with_span(
                         ErrorKind::UnsupportedSyntax,
                         format!(
-                            "Clause {} is not supported in the core RustDB SQL subset",
-                            tok.kind.description()
+                            "Set operation '{}' is not supported in RustDB SQL yet",
+                            word.to_ascii_uppercase()
                         ),
                         tok.span,
                     ));
@@ -133,25 +186,52 @@ impl<'a> Parser<'a> {
 
     fn parse_executable_statement(&mut self) -> Result<Statement, DbError> {
         match &self.peek().kind {
-            TokenKind::Create => self.parse_create_table(),
+            TokenKind::Create => self.parse_create(),
+            TokenKind::Drop => self.parse_drop(),
+            TokenKind::Identifier(word) if word == "alter" => self.parse_alter_table(),
+            TokenKind::Identifier(word) if word == "begin" => {
+                self.advance();
+                let _ = self.eat_ident_eq("transaction");
+                Ok(Statement::Begin)
+            }
+            TokenKind::Identifier(word) if word == "commit" => {
+                self.advance();
+                let _ = self.eat_ident_eq("transaction");
+                Ok(Statement::Commit)
+            }
+            TokenKind::Identifier(word) if word == "rollback" => {
+                self.advance();
+                let _ = self.eat_ident_eq("transaction");
+                if self.eat_ident_eq("to") {
+                    let _ = self.eat_ident_eq("savepoint");
+                    let name = self.parse_ident("savepoint name")?;
+                    Ok(Statement::RollbackTo(name))
+                } else {
+                    Ok(Statement::Rollback)
+                }
+            }
+            TokenKind::Identifier(word) if word == "savepoint" => {
+                self.advance();
+                let name = self.parse_ident("savepoint name")?;
+                Ok(Statement::Savepoint(name))
+            }
+            TokenKind::Identifier(word) if word == "release" => {
+                self.advance();
+                let _ = self.eat_ident_eq("savepoint");
+                let name = self.parse_ident("savepoint name")?;
+                Ok(Statement::ReleaseSavepoint(name))
+            }
+            TokenKind::Identifier(word) if word == "kv" => self.parse_kv_command(),
             TokenKind::Insert => self.parse_insert(),
             TokenKind::Select => self.parse_select(),
             TokenKind::Update => self.parse_update(),
             TokenKind::Delete => self.parse_delete(),
-            TokenKind::Drop => {
-                let tok = self.peek();
-                Err(DbError::with_span(
-                    ErrorKind::UnsupportedSyntax,
-                    "DROP statement is not supported in the core RustDB SQL subset",
-                    tok.span,
-                ))
-            }
             TokenKind::Identifier(word) => {
                 let tok = self.peek();
                 Err(DbError::with_span(
                     ErrorKind::UnsupportedSyntax,
                     format!(
-                        "Unsupported SQL statement starting with '{word}'; supported statements are CREATE TABLE, INSERT, SELECT, UPDATE, DELETE, and EXPLAIN"
+                        "Unsupported SQL statement starting with '{word}'; supported statements are CREATE TABLE/INDEX, DROP TABLE/INDEX, ALTER TABLE, BEGIN/COMMIT/ROLLBACK/SAVEPOINT, INSERT, SELECT, UPDATE, DELETE, EXPLAIN, and KV"
                     ),
                     tok.span,
                 ))
@@ -164,6 +244,177 @@ impl<'a> Parser<'a> {
                     tok.span,
                 ))
             }
+        }
+    }
+
+    fn parse_create(&mut self) -> Result<Statement, DbError> {
+        self.expect(TokenKind::Create)?;
+        if self.eat_ident_eq("unique") {
+            self.expect_ident_eq("index")?;
+            return self.parse_create_index_body(true);
+        }
+        if self.eat_ident_eq("index") {
+            return self.parse_create_index_body(false);
+        }
+        self.parse_create_table_body()
+    }
+
+    fn parse_create_index_body(&mut self, unique: bool) -> Result<Statement, DbError> {
+        let if_not_exists = if self.eat_ident_eq("if") {
+            self.expect(TokenKind::Not)?;
+            self.expect_ident_eq("exists")?;
+            true
+        } else {
+            false
+        };
+        let index_name = self.parse_ident("index name")?;
+        self.expect(TokenKind::On)?;
+        let table_name = self.parse_ident("table name")?;
+        self.expect(TokenKind::LParen)?;
+        let column_name = self.parse_ident("indexed column name")?;
+        self.expect(TokenKind::RParen)?;
+        Ok(Statement::CreateIndex(CreateIndexStmt {
+            index_name,
+            table_name,
+            column_name,
+            unique,
+            if_not_exists,
+        }))
+    }
+
+    fn parse_drop(&mut self) -> Result<Statement, DbError> {
+        self.expect(TokenKind::Drop)?;
+        if self.eat_ident_eq("index") {
+            let if_exists = if self.eat_ident_eq("if") {
+                self.expect_ident_eq("exists")?;
+                true
+            } else {
+                false
+            };
+            let index_name = self.parse_ident("index name")?;
+            return Ok(Statement::DropIndex(DropIndexStmt {
+                index_name,
+                if_exists,
+            }));
+        }
+        self.parse_drop_table_body()
+    }
+
+    fn parse_kv_command(&mut self) -> Result<Statement, DbError> {
+        self.expect_ident_eq("kv")?;
+        let tok = self.peek().clone();
+        let op = match &tok.kind {
+            TokenKind::Set => {
+                self.advance();
+                "set"
+            }
+            TokenKind::Identifier(w) => {
+                let s = w.as_str();
+                if matches!(s, "get" | "del" | "exists" | "ttl" | "keys") {
+                    self.advance();
+                    s
+                } else {
+                    return Err(DbError::with_span(
+                        ErrorKind::ParseError,
+                        format!(
+                            "Unknown KV subcommand '{w}'; supported subcommands are SET, GET, DEL, EXISTS, TTL, and KEYS"
+                        ),
+                        tok.span,
+                    ));
+                }
+            }
+            other => {
+                return Err(DbError::with_span(
+                    ErrorKind::ParseError,
+                    format!(
+                        "Expected KV subcommand (SET, GET, DEL, EXISTS, TTL, KEYS), found {}",
+                        other.description()
+                    ),
+                    tok.span,
+                ));
+            }
+        };
+
+        let cmd = match op {
+            "set" => {
+                let key = self.parse_string_lit("KV key")?;
+                let value = self.parse_string_lit("KV value")?;
+                let ex_seconds = if self.eat_ident_eq("ex") {
+                    let secs = match self.peek().clone().kind {
+                        TokenKind::IntegerLiteral(n) if n > 0 => {
+                            self.advance();
+                            n
+                        }
+                        TokenKind::IntegerLiteral(n) => {
+                            let sp = self.peek().span;
+                            return Err(DbError::with_span(
+                                ErrorKind::ParseError,
+                                format!("KV EX seconds must be a positive integer, got {n}"),
+                                sp,
+                            ));
+                        }
+                        other => {
+                            let sp = self.peek().span;
+                            return Err(DbError::with_span(
+                                ErrorKind::ParseError,
+                                format!(
+                                    "Expected positive integer after EX, found {}",
+                                    other.description()
+                                ),
+                                sp,
+                            ));
+                        }
+                    };
+                    Some(secs)
+                } else {
+                    None
+                };
+                KvCommand::Set {
+                    key,
+                    value,
+                    ex_seconds,
+                }
+            }
+            "get" => KvCommand::Get {
+                key: self.parse_string_lit("KV key")?,
+            },
+            "del" => KvCommand::Del {
+                key: self.parse_string_lit("KV key")?,
+            },
+            "exists" => KvCommand::Exists {
+                key: self.parse_string_lit("KV key")?,
+            },
+            "ttl" => KvCommand::Ttl {
+                key: self.parse_string_lit("KV key")?,
+            },
+            "keys" => {
+                let prefix = if matches!(self.peek().kind, TokenKind::StringLiteral(_)) {
+                    Some(self.parse_string_lit("KV key prefix")?)
+                } else {
+                    None
+                };
+                KvCommand::Keys { prefix }
+            }
+            _ => unreachable!(),
+        };
+        Ok(Statement::Kv(cmd))
+    }
+
+    fn parse_string_lit(&mut self, context: &str) -> Result<String, DbError> {
+        let tok = self.peek().clone();
+        match tok.kind {
+            TokenKind::StringLiteral(s) => {
+                self.advance();
+                Ok(s)
+            }
+            other => Err(DbError::with_span(
+                ErrorKind::ParseError,
+                format!(
+                    "Expected single-quoted string for {context}, found {}",
+                    other.description()
+                ),
+                tok.span,
+            )),
         }
     }
 
@@ -190,9 +441,15 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_create_table(&mut self) -> Result<Statement, DbError> {
-        self.expect(TokenKind::Create)?;
+    fn parse_create_table_body(&mut self) -> Result<Statement, DbError> {
         self.expect(TokenKind::Table)?;
+        let if_not_exists = if self.eat_ident_eq("if") {
+            self.expect(TokenKind::Not)?;
+            self.expect_ident_eq("exists")?;
+            true
+        } else {
+            false
+        };
         let table_name = self.parse_ident("table name")?;
         self.expect(TokenKind::LParen)?;
 
@@ -205,9 +462,20 @@ impl<'a> Parser<'a> {
             ));
         }
 
-        let mut columns = Vec::new();
+        let mut columns: Vec<ColumnDef> = Vec::new();
+        let mut table_fks: Vec<(String, ForeignKeySpec)> = Vec::new();
         loop {
-            columns.push(self.parse_column_definition()?);
+            if self.peek().kind == TokenKind::Foreign {
+                self.advance();
+                self.expect(TokenKind::Key)?;
+                self.expect(TokenKind::LParen)?;
+                let col_name = self.parse_ident("foreign key column name")?;
+                self.expect(TokenKind::RParen)?;
+                let fk = self.parse_references_clause()?;
+                table_fks.push((col_name, fk));
+            } else {
+                columns.push(self.parse_column_definition()?);
+            }
             if self.peek().kind == TokenKind::Comma {
                 self.advance();
                 if self.peek().kind == TokenKind::RParen {
@@ -224,10 +492,116 @@ impl<'a> Parser<'a> {
         }
 
         self.expect(TokenKind::RParen)?;
+
+        for (col_name, fk) in table_fks {
+            let Some(col) = columns.iter_mut().find(|c| c.name == col_name) else {
+                return Err(DbError::new(
+                    ErrorKind::ColumnNotFound,
+                    format!(
+                        "FOREIGN KEY references unknown column '{col_name}' in table '{table_name}'"
+                    ),
+                ));
+            };
+            if col.foreign_key.is_some() {
+                return Err(DbError::new(
+                    ErrorKind::InvalidSchema,
+                    format!("Column '{col_name}' already has a FOREIGN KEY constraint"),
+                ));
+            }
+            col.foreign_key = Some(fk);
+        }
+
         Ok(Statement::CreateTable(CreateTableStmt {
             table_name,
+            if_not_exists,
             columns,
         }))
+    }
+
+    fn parse_drop_table_body(&mut self) -> Result<Statement, DbError> {
+        self.expect(TokenKind::Table)?;
+        let if_exists = if self.eat_ident_eq("if") {
+            self.expect_ident_eq("exists")?;
+            true
+        } else {
+            false
+        };
+        let table_name = self.parse_ident("table name")?;
+        Ok(Statement::DropTable(DropTableStmt {
+            table_name,
+            if_exists,
+        }))
+    }
+
+    fn parse_alter_table(&mut self) -> Result<Statement, DbError> {
+        self.expect_ident_eq("alter")?;
+        self.expect(TokenKind::Table)?;
+        let table_name = self.parse_ident("table name")?;
+        let action = if self.eat_ident_eq("rename") {
+            if self.eat_ident_eq("to") {
+                let new_name = self.parse_ident("new table name")?;
+                AlterTableAction::RenameTable { new_name }
+            } else {
+                let _ = self.eat_ident_eq("column");
+                let old_name = self.parse_ident("existing column name")?;
+                self.expect_ident_eq("to")?;
+                let new_name = self.parse_ident("new column name")?;
+                AlterTableAction::RenameColumn { old_name, new_name }
+            }
+        } else if self.eat_ident_eq("add") {
+            let _ = self.eat_ident_eq("column");
+            let column = self.parse_column_definition()?;
+            AlterTableAction::AddColumn { column }
+        } else if self.peek().kind == TokenKind::Drop {
+            self.advance();
+            let _ = self.eat_ident_eq("column");
+            let column_name = self.parse_ident("column name to drop")?;
+            AlterTableAction::DropColumn { column_name }
+        } else {
+            let tok = self.peek();
+            return Err(DbError::with_span(
+                ErrorKind::ParseError,
+                format!(
+                    "Expected RENAME TO, ADD [COLUMN], RENAME [COLUMN], or DROP [COLUMN] after ALTER TABLE, found {}",
+                    tok.kind.description()
+                ),
+                tok.span,
+            ));
+        };
+        Ok(Statement::AlterTable(AlterTableStmt { table_name, action }))
+    }
+
+    fn parse_references_clause(&mut self) -> Result<ForeignKeySpec, DbError> {
+        self.expect(TokenKind::References)?;
+        let ref_table = self.parse_ident("referenced table name")?;
+        self.expect(TokenKind::LParen)?;
+        let ref_column = self.parse_ident("referenced column name")?;
+        self.expect(TokenKind::RParen)?;
+        let mut on_delete = OnDeleteAction::Restrict;
+        if self.peek().kind == TokenKind::On {
+            self.advance();
+            self.expect(TokenKind::Delete)?;
+            if self.eat_ident_eq("cascade") {
+                on_delete = OnDeleteAction::Cascade;
+            } else if self.eat_ident_eq("restrict") {
+                on_delete = OnDeleteAction::Restrict;
+            } else {
+                let tok = self.peek();
+                return Err(DbError::with_span(
+                    ErrorKind::UnsupportedSyntax,
+                    format!(
+                        "Unsupported ON DELETE action {}; supported actions are RESTRICT and CASCADE",
+                        tok.kind.description()
+                    ),
+                    tok.span,
+                ));
+            }
+        }
+        Ok(ForeignKeySpec {
+            ref_table,
+            ref_column,
+            on_delete,
+        })
     }
 
     fn parse_column_definition(&mut self) -> Result<ColumnDef, DbError> {
@@ -235,6 +609,10 @@ impl<'a> Parser<'a> {
         let data_type = self.parse_data_type()?;
         let mut not_null = false;
         let mut primary_key = false;
+        let mut unique = false;
+        let mut default = None;
+        let mut check = None;
+        let mut foreign_key = None;
 
         loop {
             match &self.peek().kind {
@@ -264,23 +642,62 @@ impl<'a> Parser<'a> {
                     self.expect(TokenKind::Key)?;
                     primary_key = true;
                 }
-                TokenKind::Foreign | TokenKind::References => {
-                    let tok = self.peek();
-                    return Err(DbError::with_span(
-                        ErrorKind::UnsupportedSyntax,
-                        format!(
-                            "Column constraint {} is not supported in core RustDB DDL",
-                            tok.kind.description()
-                        ),
-                        tok.span,
-                    ));
+                TokenKind::References => {
+                    let span = self.peek().span;
+                    if foreign_key.is_some() {
+                        return Err(DbError::with_span(
+                            ErrorKind::ParseError,
+                            format!("Duplicate REFERENCES constraint on column '{name}'"),
+                            span,
+                        ));
+                    }
+                    foreign_key = Some(self.parse_references_clause()?);
+                }
+                TokenKind::Identifier(word) if word == "unique" => {
+                    let span = self.peek().span;
+                    if unique {
+                        return Err(DbError::with_span(
+                            ErrorKind::ParseError,
+                            format!("Duplicate UNIQUE constraint on column '{name}'"),
+                            span,
+                        ));
+                    }
+                    self.advance();
+                    unique = true;
+                }
+                TokenKind::Identifier(word) if word == "default" => {
+                    let span = self.peek().span;
+                    if default.is_some() {
+                        return Err(DbError::with_span(
+                            ErrorKind::ParseError,
+                            format!("Duplicate DEFAULT constraint on column '{name}'"),
+                            span,
+                        ));
+                    }
+                    self.advance();
+                    default = Some(self.parse_literal()?);
+                }
+                TokenKind::Identifier(word) if word == "check" => {
+                    let span = self.peek().span;
+                    if check.is_some() {
+                        return Err(DbError::with_span(
+                            ErrorKind::ParseError,
+                            format!("Duplicate CHECK constraint on column '{name}'"),
+                            span,
+                        ));
+                    }
+                    self.advance();
+                    self.expect(TokenKind::LParen)?;
+                    let pred = self.parse_predicate()?;
+                    self.expect(TokenKind::RParen)?;
+                    check = Some(pred);
                 }
                 TokenKind::Identifier(word) => {
                     let tok = self.peek();
                     return Err(DbError::with_span(
                         ErrorKind::UnsupportedSyntax,
                         format!(
-                            "Unsupported column constraint '{word}'; supported constraints are NOT NULL and PRIMARY KEY"
+                            "Unsupported column constraint '{word}'; supported constraints are PRIMARY KEY, NOT NULL, UNIQUE, DEFAULT, CHECK, and REFERENCES"
                         ),
                         tok.span,
                     ));
@@ -294,6 +711,10 @@ impl<'a> Parser<'a> {
             data_type,
             not_null: not_null || primary_key,
             primary_key,
+            unique: unique || primary_key,
+            default,
+            check,
+            foreign_key,
         })
     }
 
@@ -369,26 +790,48 @@ impl<'a> Parser<'a> {
         };
 
         self.expect(TokenKind::Values)?;
-        self.expect(TokenKind::LParen)?;
-        if self.peek().kind == TokenKind::RParen {
-            let tok = self.peek();
-            return Err(DbError::with_span(
-                ErrorKind::ParseError,
-                "INSERT VALUES list cannot be empty",
-                tok.span,
-            ));
-        }
-
-        let mut values = Vec::new();
+        let mut rows = Vec::new();
         loop {
-            values.push(self.parse_literal()?);
+            self.expect(TokenKind::LParen)?;
+            if self.peek().kind == TokenKind::RParen {
+                let tok = self.peek();
+                return Err(DbError::with_span(
+                    ErrorKind::ParseError,
+                    "INSERT VALUES list cannot be empty",
+                    tok.span,
+                ));
+            }
+
+            let mut values = Vec::new();
+            loop {
+                values.push(self.parse_literal()?);
+                if self.peek().kind == TokenKind::Comma {
+                    self.advance();
+                    if self.peek().kind == TokenKind::RParen {
+                        let tok = self.peek();
+                        return Err(DbError::with_span(
+                            ErrorKind::ParseError,
+                            "Trailing comma in INSERT VALUES list is not allowed",
+                            tok.span,
+                        ));
+                    }
+                } else {
+                    break;
+                }
+            }
+            self.expect(TokenKind::RParen)?;
+            rows.push(values);
+
             if self.peek().kind == TokenKind::Comma {
                 self.advance();
-                if self.peek().kind == TokenKind::RParen {
+                if self.peek().kind != TokenKind::LParen {
                     let tok = self.peek();
                     return Err(DbError::with_span(
                         ErrorKind::ParseError,
-                        "Trailing comma in INSERT VALUES list is not allowed",
+                        format!(
+                            "Expected '(' for next INSERT row tuple after ',', found {}",
+                            tok.kind.description()
+                        ),
                         tok.span,
                     ));
                 }
@@ -396,36 +839,207 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
-        self.expect(TokenKind::RParen)?;
 
         Ok(Statement::Insert(InsertStmt {
             table_name,
             columns,
-            values,
+            rows,
         }))
+    }
+
+    fn parse_column_ref(&mut self, context: &str) -> Result<ColumnRef, DbError> {
+        let first = self.parse_ident(context)?;
+        if self.peek().kind == TokenKind::Dot {
+            self.advance();
+            let col = self.parse_ident(context)?;
+            Ok(ColumnRef::qualified(first, col))
+        } else {
+            Ok(ColumnRef::unqualified(first))
+        }
+    }
+
+    fn parse_aggregate_func(&self) -> Option<AggregateFunc> {
+        let TokenKind::Identifier(word) = &self.peek().kind else {
+            return None;
+        };
+        let next_is_lparen = self
+            .tokens
+            .get(self.pos + 1)
+            .is_some_and(|t| t.kind == TokenKind::LParen);
+        if !next_is_lparen {
+            return None;
+        }
+        match word.as_str() {
+            "count" => Some(AggregateFunc::Count),
+            "sum" => Some(AggregateFunc::Sum),
+            "avg" => Some(AggregateFunc::Avg),
+            "min" => Some(AggregateFunc::Min),
+            "max" => Some(AggregateFunc::Max),
+            _ => None,
+        }
+    }
+
+    fn parse_aggregate_call(
+        &mut self,
+        func: AggregateFunc,
+    ) -> Result<(Option<ColumnRef>, bool), DbError> {
+        self.advance(); // function name
+        self.expect(TokenKind::LParen)?;
+        let mut distinct = false;
+        let arg = if self.peek().kind == TokenKind::Star {
+            if func != AggregateFunc::Count {
+                let tok = self.peek();
+                return Err(DbError::with_span(
+                    ErrorKind::ParseError,
+                    format!(
+                        "{}(*) is not valid; only COUNT(*) accepts '*'",
+                        func.as_sql()
+                    ),
+                    tok.span,
+                ));
+            }
+            self.advance();
+            None
+        } else {
+            if self.eat_ident_eq("distinct") {
+                distinct = true;
+            }
+            Some(self.parse_column_ref("column name in aggregate argument")?)
+        };
+        self.expect(TokenKind::RParen)?;
+        Ok((arg, distinct))
+    }
+
+    fn parse_optional_alias(&mut self) -> Result<Option<String>, DbError> {
+        if self.eat_ident_eq("as") {
+            Ok(Some(self.parse_ident("alias name")?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn parse_optional_table_alias(&mut self) -> Result<Option<String>, DbError> {
+        if self.eat_ident_eq("as") {
+            return Ok(Some(self.parse_ident("table alias")?));
+        }
+        if let TokenKind::Identifier(word) = &self.peek().kind
+            && !matches!(
+                word.as_str(),
+                "left"
+                    | "right"
+                    | "full"
+                    | "cross"
+                    | "natural"
+                    | "outer"
+                    | "group"
+                    | "having"
+                    | "union"
+                    | "intersect"
+                    | "except"
+                    | "window"
+            )
+        {
+            return Ok(Some(self.parse_ident("table alias")?));
+        }
+        Ok(None)
     }
 
     fn parse_select(&mut self) -> Result<Statement, DbError> {
         self.expect(TokenKind::Select)?;
+        let distinct = self.eat_ident_eq("distinct");
 
-        let projection = if self.peek().kind == TokenKind::Star {
-            self.advance();
-            Projection::All
-        } else {
-            let mut cols = Vec::new();
-            loop {
-                cols.push(self.parse_ident("column name")?);
-                if self.peek().kind == TokenKind::Comma {
+        let mut items = Vec::new();
+        loop {
+            if self.peek().kind == TokenKind::Star {
+                self.advance();
+                items.push(SelectExpr::Wildcard { table: None });
+            } else if let Some(func) = self.parse_aggregate_func() {
+                let (arg, agg_distinct) = self.parse_aggregate_call(func)?;
+                let alias = self.parse_optional_alias()?;
+                items.push(SelectExpr::Aggregate {
+                    func,
+                    arg,
+                    distinct: agg_distinct,
+                    alias,
+                });
+            } else {
+                let first = self.parse_ident("column name")?;
+                if self.peek().kind == TokenKind::Dot {
                     self.advance();
+                    if self.peek().kind == TokenKind::Star {
+                        self.advance();
+                        items.push(SelectExpr::Wildcard { table: Some(first) });
+                    } else {
+                        let col_name = self.parse_ident("column name")?;
+                        let alias = self.parse_optional_alias()?;
+                        items.push(SelectExpr::Column {
+                            col: ColumnRef::qualified(first, col_name),
+                            alias,
+                        });
+                    }
                 } else {
-                    break;
+                    let alias = self.parse_optional_alias()?;
+                    items.push(SelectExpr::Column {
+                        col: ColumnRef::unqualified(first),
+                        alias,
+                    });
                 }
             }
-            Projection::Columns(cols)
-        };
+            if self.peek().kind == TokenKind::Comma {
+                self.advance();
+            } else {
+                break;
+            }
+        }
 
         self.expect(TokenKind::From)?;
         let table_name = self.parse_ident("table name")?;
+        let table_alias = self.parse_optional_table_alias()?;
+
+        let mut joins = Vec::new();
+        loop {
+            let join_type = if self.peek().kind == TokenKind::Inner {
+                self.advance();
+                self.expect(TokenKind::Join)?;
+                JoinType::Inner
+            } else if self.peek().kind == TokenKind::Join {
+                self.advance();
+                JoinType::Inner
+            } else if self.eat_ident_eq("left") {
+                let _ = self.eat_ident_eq("outer");
+                self.expect(TokenKind::Join)?;
+                JoinType::Left
+            } else if self.peek_ident_eq("right")
+                || self.peek_ident_eq("full")
+                || self.peek_ident_eq("cross")
+            {
+                let tok = self.peek();
+                let label = match &tok.kind {
+                    TokenKind::Identifier(w) => w.to_ascii_uppercase(),
+                    other => other.description(),
+                };
+                return Err(DbError::with_span(
+                    ErrorKind::UnsupportedSyntax,
+                    format!(
+                        "{label} JOIN is not supported yet; supported joins are INNER JOIN and LEFT [OUTER] JOIN"
+                    ),
+                    tok.span,
+                ));
+            } else {
+                break;
+            };
+
+            let join_table = self.parse_ident("joined table name")?;
+            let join_alias = self.parse_optional_table_alias()?;
+            self.expect(TokenKind::On)?;
+            let on = self.parse_predicate()?;
+            joins.push(JoinClause {
+                join_type,
+                table_name: join_table,
+                alias: join_alias,
+                on,
+            });
+        }
 
         let predicate = if self.peek().kind == TokenKind::Where {
             self.advance();
@@ -434,12 +1048,34 @@ impl<'a> Parser<'a> {
             None
         };
 
+        let group_by = if self.eat_ident_eq("group") {
+            self.expect(TokenKind::By)?;
+            let mut cols = Vec::new();
+            loop {
+                cols.push(self.parse_column_ref("column name in GROUP BY")?);
+                if self.peek().kind == TokenKind::Comma {
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+            cols
+        } else {
+            Vec::new()
+        };
+
+        let having = if self.eat_ident_eq("having") {
+            Some(self.parse_having_or(0)?)
+        } else {
+            None
+        };
+
         let order_by = if self.peek().kind == TokenKind::Order {
             self.advance();
             self.expect(TokenKind::By)?;
-            let mut items = Vec::new();
+            let mut order_items = Vec::new();
             loop {
-                let column = self.parse_ident("column name in ORDER BY")?;
+                let column = self.parse_column_ref("column name in ORDER BY")?;
                 let descending = match self.peek().kind {
                     TokenKind::Asc => {
                         self.advance();
@@ -451,14 +1087,14 @@ impl<'a> Parser<'a> {
                     }
                     _ => false,
                 };
-                items.push(OrderByItem { column, descending });
+                order_items.push(OrderByItem { column, descending });
                 if self.peek().kind == TokenKind::Comma {
                     self.advance();
                 } else {
                     break;
                 }
             }
-            items
+            order_items
         } else {
             Vec::new()
         };
@@ -478,13 +1114,139 @@ impl<'a> Parser<'a> {
         };
 
         Ok(Statement::Select(SelectStmt {
+            distinct,
             table_name,
-            projection,
+            table_alias,
+            joins,
+            items,
             predicate,
+            group_by,
+            having,
             order_by,
             limit,
             offset,
         }))
+    }
+
+    fn parse_having_or(&mut self, depth: usize) -> Result<HavingPredicate, DbError> {
+        self.check_predicate_depth(depth)?;
+        let mut left = self.parse_having_and(depth + 1)?;
+        while self.peek().kind == TokenKind::Or {
+            self.advance();
+            let right = self.parse_having_and(depth + 1)?;
+            left = HavingPredicate::Or {
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_having_and(&mut self, depth: usize) -> Result<HavingPredicate, DbError> {
+        self.check_predicate_depth(depth)?;
+        let mut left = self.parse_having_not(depth + 1)?;
+        while self.peek().kind == TokenKind::And {
+            self.advance();
+            let right = self.parse_having_not(depth + 1)?;
+            left = HavingPredicate::And {
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_having_not(&mut self, depth: usize) -> Result<HavingPredicate, DbError> {
+        self.check_predicate_depth(depth)?;
+        if self.peek().kind == TokenKind::Not {
+            self.advance();
+            let inner = self.parse_having_not(depth + 1)?;
+            return Ok(HavingPredicate::Not {
+                expr: Box::new(inner),
+            });
+        }
+        self.parse_having_primary(depth + 1)
+    }
+
+    fn parse_having_primary(&mut self, depth: usize) -> Result<HavingPredicate, DbError> {
+        self.check_predicate_depth(depth)?;
+        if self.peek().kind == TokenKind::LParen {
+            self.advance();
+            let inner = self.parse_having_or(depth + 1)?;
+            self.expect(TokenKind::RParen)?;
+            return Ok(inner);
+        }
+        let expr = if let Some(func) = self.parse_aggregate_func() {
+            let (arg, distinct) = self.parse_aggregate_call(func)?;
+            HavingExpr::Aggregate {
+                func,
+                arg,
+                distinct,
+            }
+        } else {
+            HavingExpr::Column(self.parse_column_ref("column or aggregate in HAVING")?)
+        };
+
+        let tok = self.peek().clone();
+        match tok.kind {
+            TokenKind::Is => {
+                self.advance();
+                let negated = if self.peek().kind == TokenKind::Not {
+                    self.advance();
+                    true
+                } else {
+                    false
+                };
+                self.expect(TokenKind::Null)?;
+                Ok(HavingPredicate::IsNull { expr, negated })
+            }
+            TokenKind::Eq
+            | TokenKind::NotEq
+            | TokenKind::Lt
+            | TokenKind::LtEq
+            | TokenKind::Gt
+            | TokenKind::GtEq => {
+                let op = self.parse_compare_op()?;
+                let literal = self.parse_literal()?;
+                Ok(HavingPredicate::Compare {
+                    left: expr,
+                    op,
+                    literal,
+                })
+            }
+            other => Err(DbError::with_span(
+                ErrorKind::ParseError,
+                format!(
+                    "Expected comparison operator or IS [NOT] NULL in HAVING, found {}",
+                    other.description()
+                ),
+                tok.span,
+            )),
+        }
+    }
+
+    fn parse_compare_op(&mut self) -> Result<CompareOp, DbError> {
+        let tok = self.peek().clone();
+        let op = match tok.kind {
+            TokenKind::Eq => CompareOp::Eq,
+            TokenKind::NotEq => CompareOp::NotEq,
+            TokenKind::Lt => CompareOp::Lt,
+            TokenKind::LtEq => CompareOp::LtEq,
+            TokenKind::Gt => CompareOp::Gt,
+            TokenKind::GtEq => CompareOp::GtEq,
+            other => {
+                return Err(DbError::with_span(
+                    ErrorKind::ParseError,
+                    format!(
+                        "Expected comparison operator, found {}",
+                        other.description()
+                    ),
+                    tok.span,
+                ));
+            }
+        };
+        self.advance();
+        Ok(op)
     }
 
     fn parse_non_negative_usize(&mut self, clause: &str) -> Result<usize, DbError> {
@@ -627,7 +1389,26 @@ impl<'a> Parser<'a> {
             return Ok(inner);
         }
 
-        let column = self.parse_ident("column name in WHERE clause")?;
+        let column = self.parse_column_ref("column name in predicate")?;
+
+        // Handle optional NOT before LIKE / IN / BETWEEN
+        if self.peek().kind == TokenKind::Not {
+            let next_is_pred_op = self.tokens.get(self.pos + 1).is_some_and(|t| {
+                matches!(
+                    &t.kind,
+                    TokenKind::Identifier(w) if matches!(w.as_str(), "like" | "in" | "between")
+                )
+            });
+            if next_is_pred_op {
+                self.advance(); // consume NOT
+                return self.parse_postfix_predicate(column, true);
+            }
+        }
+
+        if self.peek_ident_eq("like") || self.peek_ident_eq("in") || self.peek_ident_eq("between") {
+            return self.parse_postfix_predicate(column, false);
+        }
+
         let tok = self.peek().clone();
         match tok.kind {
             TokenKind::Is => {
@@ -641,68 +1422,150 @@ impl<'a> Parser<'a> {
                 self.expect(TokenKind::Null)?;
                 Ok(Predicate::IsNull { column, negated })
             }
-            TokenKind::Eq => {
-                self.advance();
-                let literal = self.parse_literal()?;
-                Ok(Predicate::Compare {
-                    column,
-                    op: CompareOp::Eq,
-                    literal,
-                })
-            }
-            TokenKind::NotEq => {
-                self.advance();
-                let literal = self.parse_literal()?;
-                Ok(Predicate::Compare {
-                    column,
-                    op: CompareOp::NotEq,
-                    literal,
-                })
-            }
-            TokenKind::Lt => {
-                self.advance();
-                let literal = self.parse_literal()?;
-                Ok(Predicate::Compare {
-                    column,
-                    op: CompareOp::Lt,
-                    literal,
-                })
-            }
-            TokenKind::LtEq => {
-                self.advance();
-                let literal = self.parse_literal()?;
-                Ok(Predicate::Compare {
-                    column,
-                    op: CompareOp::LtEq,
-                    literal,
-                })
-            }
-            TokenKind::Gt => {
-                self.advance();
-                let literal = self.parse_literal()?;
-                Ok(Predicate::Compare {
-                    column,
-                    op: CompareOp::Gt,
-                    literal,
-                })
-            }
-            TokenKind::GtEq => {
-                self.advance();
-                let literal = self.parse_literal()?;
-                Ok(Predicate::Compare {
-                    column,
-                    op: CompareOp::GtEq,
-                    literal,
-                })
+            TokenKind::Eq
+            | TokenKind::NotEq
+            | TokenKind::Lt
+            | TokenKind::LtEq
+            | TokenKind::Gt
+            | TokenKind::GtEq => {
+                let op = self.parse_compare_op()?;
+                if matches!(self.peek().kind, TokenKind::Identifier(_)) {
+                    let right = self.parse_column_ref("right-hand column in comparison")?;
+                    Ok(Predicate::CompareColumns {
+                        left: column,
+                        op,
+                        right,
+                    })
+                } else {
+                    let literal = self.parse_literal()?;
+                    Ok(Predicate::Compare {
+                        column,
+                        op,
+                        literal,
+                    })
+                }
             }
             other => Err(DbError::with_span(
                 ErrorKind::ParseError,
                 format!(
-                    "Expected comparison operator (=, !=, <>, <, <=, >, >=) or IS [NOT] NULL, found {}",
+                    "Expected comparison operator (=, !=, <>, <, <=, >, >=), LIKE, IN, BETWEEN, or IS [NOT] NULL, found {}",
                     other.description()
                 ),
                 tok.span,
             )),
+        }
+    }
+
+    fn parse_postfix_predicate(
+        &mut self,
+        column: ColumnRef,
+        negated: bool,
+    ) -> Result<Predicate, DbError> {
+        if self.eat_ident_eq("like") {
+            let pat_tok = self.peek().clone();
+            let pattern = match pat_tok.kind {
+                TokenKind::StringLiteral(s) => {
+                    self.advance();
+                    s
+                }
+                other => {
+                    return Err(DbError::with_span(
+                        ErrorKind::ParseError,
+                        format!(
+                            "Expected string pattern after LIKE, found {}",
+                            other.description()
+                        ),
+                        pat_tok.span,
+                    ));
+                }
+            };
+            let escape = if self.eat_ident_eq("escape") {
+                let esc_tok = self.peek().clone();
+                match esc_tok.kind {
+                    TokenKind::StringLiteral(s) => {
+                        let mut chars = s.chars();
+                        let ch = chars.next().ok_or_else(|| {
+                            DbError::with_span(
+                                ErrorKind::ParseError,
+                                "ESCAPE string must be exactly one character",
+                                esc_tok.span,
+                            )
+                        })?;
+                        if chars.next().is_some() {
+                            return Err(DbError::with_span(
+                                ErrorKind::ParseError,
+                                "ESCAPE string must be exactly one character",
+                                esc_tok.span,
+                            ));
+                        }
+                        self.advance();
+                        Some(ch)
+                    }
+                    other => {
+                        return Err(DbError::with_span(
+                            ErrorKind::ParseError,
+                            format!(
+                                "Expected single-character string after ESCAPE, found {}",
+                                other.description()
+                            ),
+                            esc_tok.span,
+                        ));
+                    }
+                }
+            } else {
+                None
+            };
+            Ok(Predicate::Like {
+                column,
+                pattern,
+                escape,
+                negated,
+            })
+        } else if self.eat_ident_eq("in") {
+            self.expect(TokenKind::LParen)?;
+            if self.peek().kind == TokenKind::RParen {
+                let tok = self.peek();
+                return Err(DbError::with_span(
+                    ErrorKind::ParseError,
+                    "IN (...) list cannot be empty",
+                    tok.span,
+                ));
+            }
+            let mut list = Vec::new();
+            loop {
+                list.push(self.parse_literal()?);
+                if self.peek().kind == TokenKind::Comma {
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+            self.expect(TokenKind::RParen)?;
+            Ok(Predicate::InList {
+                column,
+                list,
+                negated,
+            })
+        } else if self.eat_ident_eq("between") {
+            let low = self.parse_literal()?;
+            self.expect(TokenKind::And)?;
+            let high = self.parse_literal()?;
+            Ok(Predicate::Between {
+                column,
+                low,
+                high,
+                negated,
+            })
+        } else {
+            let tok = self.peek();
+            Err(DbError::with_span(
+                ErrorKind::ParseError,
+                format!(
+                    "Expected LIKE, IN, or BETWEEN, found {}",
+                    tok.kind.description()
+                ),
+                tok.span,
+            ))
         }
     }
 
@@ -813,7 +1676,7 @@ mod tests {
             ErrorKind::UnsupportedSyntax
         );
         assert_eq!(
-            parse_sql("SELECT * FROM records INNER JOIN other ON id = 1;")
+            parse_sql("SELECT * FROM records UNION SELECT * FROM records;")
                 .unwrap_err()
                 .kind,
             ErrorKind::UnsupportedSyntax
@@ -827,7 +1690,7 @@ mod tests {
             ErrorKind::ParseError
         );
         assert_eq!(
-            parse_sql("SELECT * FROM records garbage;")
+            parse_sql("SELECT * FROM records r extra_garbage;")
                 .unwrap_err()
                 .kind,
             ErrorKind::ParseError

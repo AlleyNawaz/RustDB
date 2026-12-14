@@ -203,9 +203,33 @@ scripts/macos/install-test.sh arm64`,
   {
     slug: "quickstart",
     section: "Start",
-    title: "Quickstart: First Query & Persistence",
-    description: "Create a scratch .rdb file, define a table, write and query rows, inspect EXPLAIN, and verify persistence across restarts.",
+    title: "Quickstart: Browser & Native Persistence",
+    description: "Run your first SQL queries immediately in the browser with zero install, or create a native .rdb file via rustdb-cli and verify persistence.",
     body: `
+<h2 id="browser-quickstart">Fastest path: Run SQL directly in your browser (zero install)</h2>
+<p>You do not need Cargo, Docker, a DMG installer, or a local server to use RustDB. Open <a href="/playground/">RustDB Web Studio</a> to run the compiled pure-Rust WebAssembly engine inside a dedicated browser Web Worker with local IndexedDB persistence:</p>
+<ol>
+  <li>Open <a href="/playground/"><code>/playground/</code></a> and click <strong>Create Empty DB</strong> (or <strong>Create Sample DB</strong> to inspect pre-seeded <code>notes</code> and <code>tags</code> tables).</li>
+  <li>Run SQL with <code>Ctrl/Cmd + Enter</code> (or <strong>Run Script</strong> for atomic multi-statement scripts):</li>
+</ol>
+${codeBlock({
+  lang: "sql",
+  label: "Browser SQL Studio",
+  code: `CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done BOOLEAN NOT NULL DEFAULT false);
+INSERT INTO notes (id, title) VALUES (1, 'Runs locally in WebAssembly'), (2, 'Persists in IndexedDB');
+SELECT id, title, done FROM notes ORDER BY id ASC;`,
+})}
+<ol start="3">
+  <li>Click <strong>Explain</strong> to inspect the live visual execution plan, then refresh the page to confirm your database reopens automatically from IndexedDB.</li>
+  <li>Click <strong>Import / Export</strong> anytime to download a portable <code>.rdb</code> binary snapshot, <code>.sql</code> script, <code>.csv</code>, or lossless <code>.json</code> file.</li>
+</ol>
+${notice({
+  kind: "info",
+  title: "Browser storage quotas and backups",
+  html: `<p>Browser databases stay on your device inside origin-scoped IndexedDB, guarded by per-database Web Locks and atomic generation commits. Clearing browser site data or running in strict private mode can evict local data; export a <code>.rdb</code> backup for anything important. Read <a href="/docs/concepts/browser-storage/">Browser Storage &amp; Safety</a>.</p>`,
+})}
+
+<h2 id="native-quickstart">Native CLI quickstart (local disk file)</h2>
 <p><strong>Task:</strong> Create a disposable database file in a scratch folder, run your first SQL statements, inspect the query plan, confirm data persists after closing, and know where your files live.</p>
 <p><strong>Prerequisites:</strong> <code>rustdb-cli</code> available on <code>PATH</code> from <a href="/docs/getting-started/install/">Installation</a> (or prefix each command with <code>./target/release/</code>).</p>
 <p><strong>Expected result:</strong> A 179-byte <code>notes.rdb</code> file with 1 table and 3 rows that survives reopening in a fresh process, verified by <code>rustdb-cli doctor</code>.</p>
@@ -452,25 +476,32 @@ ${codeBlock({
   {
     slug: "concepts/browser-storage",
     section: "Concepts",
-    title: "Browser Sandbox Storage",
-    description: "How IndexedDB persistence in /playground/ compares with native .rdb files.",
+    title: "Browser Storage & Safety",
+    description: "How multi-database IndexedDB persistence, Web Locks, generation CAS commits, corruption rollback, and .rdb backups work in /playground/.",
     body: `
-<p>The <a href="/playground/">Browser Playground</a> executes the compiled pure-Rust engine inside your browser tab and stores <code>RUSTDB01</code> bytes locally in IndexedDB.</p>
+<p><a href="/playground/">RustDB Web Studio</a> executes the compiled pure-Rust <code>rustdb-engine</code> inside a dedicated ES-module Web Worker and stores multiple isolated local databases inside origin-scoped IndexedDB (<code>rustdb_studio_v2</code>). No remote SQL server or native daemon is ever contacted.</p>
 
 ${tableScroll(
-  "Native disk storage vs browser sandbox storage",
+  "Native disk storage vs browser Web Studio storage",
   `<table class="data">
-    <thead><tr><th scope="col">Property</th><th scope="col">Native (CLI / Server / App)</th><th scope="col">Browser Playground</th></tr></thead>
+    <thead><tr><th scope="col">Property</th><th scope="col">Native (CLI / Server / App)</th><th scope="col">Browser Web Studio (/playground/)</th></tr></thead>
     <tbody>
-      <tr><th scope="row">Engine</th><td>Native <code>rustdb-engine</code></td><td>Same <code>rustdb-engine</code> compiled to <code>wasm32</code> (<code>{{WASM_SIZE_KB}}</code>)</td></tr>
-      <tr><th scope="row">File format</th><td><code>RUSTDB01</code> v1 <code>.rdb</code></td><td>Identical <code>RUSTDB01</code> v1 bytes</td></tr>
-      <tr><th scope="row">Storage</th><td>Local OS filesystem</td><td>Origin-scoped browser IndexedDB</td></tr>
-      <tr><th scope="row">Concurrency guard</th><td>OS advisory <code>.lock</code> file</td><td>Web Locks API + revision check</td></tr>
-      <tr><th scope="row">Permanence</th><td>Stays until deleted</td><td>Evicted when browser site data is cleared or in strict private mode</td></tr>
+      <tr><th scope="row">Engine</th><td>Native <code>rustdb-engine</code></td><td>Same pure-Rust <code>rustdb-engine</code> compiled to <code>wasm32</code> (<code>{{WASM_SIZE_KB}}</code>) in a Web Worker</td></tr>
+      <tr><th scope="row">File format</th><td><code>RUSTDB01</code> v1 / v2 (CRC32) <code>.rdb</code></td><td>Identical portable <code>RUSTDB01</code> v1 / v2 (CRC32) bytes</td></tr>
+      <tr><th scope="row">Storage</th><td>Local OS filesystem</td><td>Multi-database origin-scoped IndexedDB with atomic generation CAS commits</td></tr>
+      <tr><th scope="row">Concurrency guard</th><td>OS advisory <code>.lock</code> file</td><td>Per-database Web Locks (<code>navigator.locks</code>) + <code>BroadcastChannel</code> sync + read-only fallback</td></tr>
+      <tr><th scope="row">Corruption recovery</th><td>Atomic temp-file rename + <code>doctor</code></td><td>Previous committed generation retained (<code>previousBytes</code>) + explicit recovery screen</td></tr>
+      <tr><th scope="row">Permanence</th><td>Stays until deleted</td><td>Survives normal reloads; subject to browser storage quotas and site-data eviction</td></tr>
     </tbody>
   </table>`
 )}
-<p>Export a <code>.rdb</code> backup from the playground toolbar if you want to keep your database permanently or open it with <code>rustdb-cli</code>.</p>
+
+<h2 id="quotas">Quotas, private browsing, and backups</h2>
+<ul>
+  <li><strong>No silent data loss:</strong> If IndexedDB is blocked (for example, in strict private browsing), Web Studio fails visibly and requires explicit opt-in before enabling Temporary Memory Mode.</li>
+  <li><strong>Storage quota visibility:</strong> Open <strong>Inspector -> Storage</strong> inside Web Studio to inspect live <code>navigator.storage.estimate()</code> usage, persistence grant status, snapshot generation, and byte size.</li>
+  <li><strong>Portable backups:</strong> Use <strong>Import / Export</strong> to download a binary <code>.rdb</code> snapshot that opens identically in another browser or with native <code>rustdb-cli</code>.</li>
+</ul>
 `,
   },
 
@@ -481,16 +512,18 @@ ${tableScroll(
     title: "SQL Subset Overview",
     description: "Exact statements accepted by the parser, identifier and string rules, and hard limits.",
     body: `
-<p>RustDB implements a small, strict SQL subset. Familiar keywords from PostgreSQL or MySQL are never assumed: anything unimplemented is rejected explicitly with <code>[unsupported_syntax]</code> or <code>[parse_error]</code>.</p>
+<p>RustDB implements a strict, deterministic SQL subset. Familiar keywords from PostgreSQL or MySQL are never silently coerced or ignored: anything unimplemented is rejected explicitly with <code>[unsupported_syntax]</code> or <code>[parse_error]</code>.</p>
 
 <h2 id="statements">Accepted statements</h2>
 <ul>
-  <li><code>CREATE TABLE name (col TYPE [PRIMARY KEY] [NOT NULL], ...);</code></li>
-  <li><code>INSERT INTO name [(c1, c2)] VALUES (lit1, lit2);</code> (single row per statement)</li>
-  <li><code>SELECT * | c1, c2 FROM name [WHERE expr] [ORDER BY col [ASC|DESC], ...] [LIMIT n] [OFFSET m];</code></li>
-  <li><code>UPDATE name SET c1 = lit1, ... WHERE expr;</code> (<code>WHERE</code> required)</li>
-  <li><code>DELETE FROM name WHERE expr;</code> (<code>WHERE</code> required)</li>
-  <li><code>EXPLAIN &lt;statement&gt;;</code></li>
+  <li><code>CREATE TABLE [IF NOT EXISTS] name (col TYPE [PRIMARY KEY] [NOT NULL] [UNIQUE] [DEFAULT lit] [CHECK (expr)] [REFERENCES parent(col) [ON DELETE RESTRICT|CASCADE]], ...);</code></li>
+  <li><code>DROP TABLE [IF EXISTS] name;</code> and <code>ALTER TABLE name RENAME TO ... | ADD COLUMN ... | RENAME COLUMN ... | DROP COLUMN ...;</code></li>
+  <li><code>CREATE [UNIQUE] INDEX [IF NOT EXISTS] idx ON name (col);</code> and <code>DROP INDEX [IF EXISTS] idx;</code></li>
+  <li><code>INSERT INTO name [(c1, c2)] VALUES (lit1, lit2), (...);</code> (single or atomic multi-row)</li>
+  <li><code>SELECT [DISTINCT] * | expr [AS alias], ... FROM name [alias] [INNER|LEFT JOIN ...] [WHERE expr] [GROUP BY ...] [HAVING ...] [ORDER BY ...] [LIMIT n] [OFFSET m];</code></li>
+  <li><code>UPDATE name SET c1 = lit1, ... WHERE expr;</code> and <code>DELETE FROM name WHERE expr;</code> (<code>WHERE</code> required)</li>
+  <li><code>BEGIN [TRANSACTION];</code>, <code>COMMIT;</code>, <code>ROLLBACK;</code>, <code>SAVEPOINT sp;</code>, <code>ROLLBACK TO sp;</code>, <code>RELEASE SAVEPOINT sp;</code></li>
+  <li><code>EXPLAIN &lt;statement&gt;;</code> and bounded key-value commands <code>KV SET / GET / DEL / EXISTS / TTL / KEYS</code></li>
 </ul>
 
 <h2 id="lexical">Identifiers, strings, comments, and limits</h2>
@@ -552,12 +585,14 @@ ${stepWithOutput("first-session", "schema")}
 
 <h2 id="rules">Rules and limits</h2>
 <ul>
-  <li>1 to 64 columns per table; up to 128 tables per database.</li>
+  <li>1 to 64 columns per table; up to 128 tables per database; up to 64 secondary indexes per database.</li>
   <li>At most one single-column <code>PRIMARY KEY</code> per table. A <code>PRIMARY KEY</code> column is implicitly <code>NOT NULL</code> and indexed by the in-memory hash map.</li>
+  <li>Supported constraints: <code>NOT NULL</code>, <code>PRIMARY KEY</code>, <code>UNIQUE</code> (NULLs distinct), <code>DEFAULT &lt;literal&gt;</code>, <code>CHECK (&lt;predicate&gt;)</code>, and <code>REFERENCES parent(col) [ON DELETE RESTRICT | CASCADE]</code> (foreign keys enforced by default).</li>
+  <li>Supported DDL evolution: <code>DROP TABLE [IF EXISTS]</code>, <code>ALTER TABLE RENAME TO</code>, <code>ADD COLUMN</code>, <code>RENAME COLUMN</code>, <code>DROP COLUMN</code>, and <code>CREATE [UNIQUE] INDEX</code> / <code>DROP INDEX</code>.</li>
   <li>Column names are unique after ASCII lowercase folding (<code>id</code> and <code>ID</code> collide with <code>[duplicate_column]</code>).</li>
-  <li>Unsupported constraints (<code>FOREIGN KEY</code>, <code>REFERENCES</code>, <code>UNIQUE</code>, <code>CHECK</code>, <code>DEFAULT</code>) and DDL statements (<code>ALTER TABLE</code>, <code>DROP TABLE</code>) are rejected with <code>[unsupported_syntax]</code>:</li>
+  <li>Unsupported column types (such as <code>FLOAT</code> or <code>DECIMAL</code>) are rejected explicitly with <code>[unsupported_syntax]</code>:</li>
 </ul>
-${stepWithOutput("sql-errors", "drop")}
+${stepWithOutput("sql-errors", "unsupported-type")}
 ${recordingNote()}
 `,
   },
@@ -573,11 +608,11 @@ ${recordingNote()}
 ${stepWithOutput("first-session", "insert-1")}
 ${stepWithOutput("first-session", "insert-3")}
 
-<h2 id="errors">Validation errors and limits</h2>
-<p>Every insert is validated before saving. Multi-row <code>VALUES (...), (...)</code> is not supported yet and returns <code>[parse_error]</code>:</p>
+<h2 id="errors">Multi-row inserts and validation errors</h2>
+<p>Every insert (including multi-row <code>VALUES (...), (...)</code>) is validated atomically before persisting. If any row violates a type or constraint check, zero rows are inserted:</p>
+${stepWithOutput("sql-errors", "multi-values")}
 ${stepWithOutput("sql-errors", "not-null")}
 ${stepWithOutput("first-session", "duplicate")}
-${stepWithOutput("sql-errors", "multi-values")}
 ${recordingNote()}
 `,
   },
@@ -599,7 +634,8 @@ ${stepWithOutput("sql-select", "limit-offset")}
   <li>Without <code>ORDER BY</code>, rows return in insertion order.</li>
   <li><code>ORDER BY</code> accepts multiple columns with <code>ASC</code> (default) or <code>DESC</code>, stable tie-breaking, and <code>NULLS LAST</code>.</li>
   <li><code>LIMIT</code> and <code>OFFSET</code> require non-negative integers.</li>
-  <li>Single-table queries only: <code>JOIN</code>, <code>GROUP BY</code>, subqueries, and aggregates return errors:</li>
+  <li>Supports <code>INNER JOIN</code>, <code>LEFT [OUTER] JOIN</code>, table aliases, <code>DISTINCT</code>, <code>GROUP BY</code>, <code>HAVING</code>, and aggregates (<code>COUNT</code>, <code>SUM</code>, <code>AVG</code>, <code>MIN</code>, <code>MAX</code>).</li>
+  <li>Unsupported join types (<code>RIGHT JOIN</code>, <code>FULL JOIN</code>, <code>CROSS JOIN</code>), subqueries, CTEs (<code>WITH</code>), and set operations (<code>UNION</code>) return explicit errors:</li>
 </ul>
 ${stepWithOutput("sql-errors", "join")}
 ${recordingNote()}
@@ -619,13 +655,14 @@ ${stepWithOutput("sql-select", "where-not-or-null")}
 
 <h2 id="operators">Supported vs. unsupported operators</h2>
 <ul>
-  <li><strong>Supported:</strong> <code>=</code>, <code>!=</code>, <code>&lt;&gt;</code>; ordered <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code> (<code>INTEGER</code> and <code>TEXT</code> only); <code>IS NULL</code>, <code>IS NOT NULL</code>; <code>AND</code>, <code>OR</code>, <code>NOT</code>, parentheses.</li>
-  <li><strong>Unsupported:</strong> <code>LIKE</code>, <code>IN</code>, <code>BETWEEN</code>, arithmetic expressions, column-to-column comparisons.</li>
+  <li><strong>Supported:</strong> <code>=</code>, <code>!=</code>, <code>&lt;&gt;</code>; ordered <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code> (<code>INTEGER</code> and <code>TEXT</code>); <code>LIKE</code> / <code>NOT LIKE</code> (<code>%</code>, <code>_</code>, <code>ESCAPE</code>); <code>IN</code> / <code>NOT IN</code>; <code>BETWEEN</code> / <code>NOT BETWEEN</code>; <code>IS NULL</code>, <code>IS NOT NULL</code>; <code>AND</code>, <code>OR</code>, <code>NOT</code>, parentheses.</li>
+  <li><strong>Unsupported:</strong> Arithmetic expressions (such as <code>id = 1 + 1</code>), regex operators, and subqueries in <code>WHERE</code>.</li>
 </ul>
 ${stepWithOutput("sql-errors", "like")}
+${stepWithOutput("sql-errors", "arithmetic")}
 
-<h2 id="index">When PrimaryKeyIndexScan activates</h2>
-<p>Top-level <code>pk = literal</code> or <code>pk = literal AND &lt;residual&gt;</code> probes the in-memory PK hash index directly. Predicates inside <code>OR</code> or <code>NOT</code> fall back to <code>SeqScan</code>.</p>
+<h2 id="index">When index scans activate</h2>
+<p>Top-level <code>pk = literal</code> probes the primary-key hash index (<code>PrimaryKeyIndexScan</code>). Equality, range (<code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>), and <code>BETWEEN</code> predicates on a secondary-indexed column use the ordered B-Tree index (<code>SecondaryIndexScan</code> / <code>SecondaryIndexRangeScan</code>). Predicates inside <code>OR</code> or <code>NOT</code> fall back to <code>SeqScan</code>.</p>
 ${recordingNote()}
 `,
   },
@@ -691,7 +728,7 @@ ${tableScroll(
       <tr><th scope="row"><code>empty_statement</code></th><td class="num">3</td><td>Empty or comment-only SQL input</td></tr>
       <tr><th scope="row"><code>lex_error</code></th><td class="num">3</td><td>Unterminated string, NUL byte, invalid token, <code>i64</code> overflow</td></tr>
       <tr><th scope="row"><code>parse_error</code></th><td class="num">3</td><td>Grammar mismatch, stacked statements, multi-row VALUES, negative LIMIT</td></tr>
-      <tr><th scope="row"><code>unsupported_syntax</code></th><td class="num">3</td><td>Unimplemented clause (<code>JOIN</code>, <code>DROP</code>, <code>FOREIGN KEY</code>, unfiltered <code>UPDATE</code>/<code>DELETE</code>)</td></tr>
+      <tr><th scope="row"><code>unsupported_syntax</code></th><td class="num">3</td><td>Unimplemented clause (<code>RIGHT JOIN</code>, <code>UNION</code>, <code>FLOAT</code>, arithmetic expressions, unfiltered <code>UPDATE</code>/<code>DELETE</code>)</td></tr>
       <tr><th scope="row"><code>table_not_found</code> / <code>table_already_exists</code></th><td class="num">3</td><td>Unknown or duplicate table name</td></tr>
       <tr><th scope="row"><code>column_not_found</code> / <code>duplicate_column</code></th><td class="num">3</td><td>Unknown or repeated column name</td></tr>
       <tr><th scope="row"><code>type_mismatch</code></th><td class="num">3</td><td>Strict type error in INSERT, UPDATE, or WHERE</td></tr>
@@ -793,15 +830,18 @@ ${tableScroll(
   `<table class="data">
     <thead><tr><th scope="col">Capability</th><th scope="col">Status</th><th scope="col">Native CLI / Embedded</th><th scope="col">Local Server / App</th><th scope="col">Browser WASM</th></tr></thead>
     <tbody>
-      <tr><th scope="row"><code>CREATE TABLE</code>, single-row <code>INSERT</code>, <code>SELECT</code>, <code>UPDATE ... WHERE</code>, <code>DELETE ... WHERE</code></th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
-      <tr><th scope="row">Compound <code>WHERE</code> (<code>AND</code>/<code>OR</code>/<code>NOT</code>/<code>()</code>/<code>IS NULL</code>)</th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
-      <tr><th scope="row"><code>ORDER BY</code> (<code>NULLS LAST</code>), <code>LIMIT</code>, <code>OFFSET</code>, <code>EXPLAIN</code></th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
-      <tr><th scope="row">In-memory PK hash index (<code>PrimaryKeyIndexScan</code>)</th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
-      <tr><th scope="row"><code>RUSTDB01</code> v1 binary file persistence</th><td>${statusLabel("supported", "Supported")}</td><td>OS disk + <code>sync_all</code> + <code>.lock</code></td><td>OS disk + <code>sync_all</code> + <code>.lock</code></td><td>IndexedDB + <code>.rdb</code> export/import</td></tr>
-      <tr><th scope="row"><code>FOREIGN KEY</code>, <code>UNIQUE</code>, <code>CHECK</code></th><td>${statusLabel("partial", "App-layer only")}</td><td><code>UniversityService</code> only</td><td><code>UniversityService</code> only</td><td><code>UniversityService</code> only</td></tr>
-      <tr><th scope="row"><code>JOIN</code>, <code>GROUP BY</code>, aggregates (<code>COUNT</code>/<code>SUM</code>/etc.), <code>LIKE</code></th><td>${statusLabel("unsupported", "Unsupported")}</td><td>Rejected</td><td>Rejected</td><td>Rejected</td></tr>
-      <tr><th scope="row"><code>ALTER TABLE</code>, <code>DROP TABLE</code>, multi-row <code>VALUES</code></th><td>${statusLabel("unsupported", "Unsupported")}</td><td>Rejected</td><td>Rejected</td><td>Rejected</td></tr>
-      <tr><th scope="row"><code>BEGIN</code> / <code>COMMIT</code> / <code>ROLLBACK</code> &amp; WAL</th><td>${statusLabel("unsupported", "Unsupported")}</td><td>Not implemented</td><td>Not implemented</td><td>Not implemented</td></tr>
+      <tr><th scope="row"><code>CREATE TABLE [IF NOT EXISTS]</code>, <code>DROP TABLE [IF EXISTS]</code>, <code>ALTER TABLE</code></th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
+      <tr><th scope="row"><code>PRIMARY KEY</code>, <code>NOT NULL</code>, <code>UNIQUE</code>, <code>DEFAULT</code>, <code>CHECK</code>, <code>FOREIGN KEY</code> (<code>RESTRICT</code>/<code>CASCADE</code>)</th><td>${statusLabel("supported", "Supported")}</td><td>Verified (on by default)</td><td>Verified (on by default)</td><td>Verified (on by default)</td></tr>
+      <tr><th scope="row">Single &amp; multi-row atomic <code>INSERT</code>, <code>UPDATE ... WHERE</code>, <code>DELETE ... WHERE</code></th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
+      <tr><th scope="row"><code>SELECT [DISTINCT]</code>, aliases (<code>AS</code>), <code>INNER JOIN</code>, <code>LEFT [OUTER] JOIN</code></th><td>${statusLabel("supported", "Supported")}</td><td>Verified (equi-hash join)</td><td>Verified (equi-hash join)</td><td>Verified (equi-hash join)</td></tr>
+      <tr><th scope="row"><code>COUNT</code>, <code>SUM</code>, <code>AVG</code>, <code>MIN</code>, <code>MAX</code>, <code>GROUP BY</code>, <code>HAVING</code></th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
+      <tr><th scope="row">Compound <code>WHERE</code>, <code>LIKE [ESCAPE]</code>, <code>IN</code>, <code>BETWEEN</code>, <code>ORDER BY</code>, <code>LIMIT/OFFSET</code>, <code>EXPLAIN</code></th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
+      <tr><th scope="row"><code>BEGIN</code> / <code>COMMIT</code> / <code>ROLLBACK</code> / <code>SAVEPOINT</code> / <code>RELEASE</code></th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
+      <tr><th scope="row">PK hash index (<code>PrimaryKeyIndexScan</code>) + ordered B-Tree secondary indexes (<code>CREATE [UNIQUE] INDEX</code>)</th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
+      <tr><th scope="row">Bounded Redis-inspired KV store (<code>KV SET/GET/DEL/EXISTS/TTL/KEYS</code>)</th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
+      <tr><th scope="row"><code>RUSTDB01</code> v1 (preserved) &amp; v2 (IEEE CRC32) binary snapshots</th><td>${statusLabel("supported", "Supported")}</td><td>OS disk + <code>sync_all</code> + <code>.lock</code></td><td>OS disk + <code>sync_all</code> + <code>.lock</code></td><td>IndexedDB CAS + Web Locks + <code>.rdb</code> export</td></tr>
+      <tr><th scope="row">Subqueries, CTEs (<code>WITH</code>), <code>UNION</code>, window functions, <code>RIGHT/FULL JOIN</code></th><td>${statusLabel("unsupported", "Unsupported")}</td><td>Rejected</td><td>Rejected</td><td>Rejected</td></tr>
+      <tr><th scope="row">Page-level WAL / B+Tree disk engine &amp; OPFS storage adapter</th><td>${statusLabel("unsupported", "Planned")}</td><td>Snapshot-only today</td><td>Snapshot-only today</td><td>IndexedDB today</td></tr>
       <tr><th scope="row">PostgreSQL / MySQL wire protocol or Redis RESP</th><td>${statusLabel("unsupported", "Unsupported")}</td><td>Not implemented</td><td>Not implemented</td><td>Not implemented</td></tr>
     </tbody>
   </table>`
@@ -969,7 +1009,7 @@ ${stepWithOutput("sql-errors", "doctor-missing")}
 <h2 id="unsupported-sql">Unsupported SQL or strict type error (exit code 3)</h2>
 ${stepWithOutput("sql-errors", "join")}
 ${stepWithOutput("sql-errors", "where-type")}
-<p><strong>Cause:</strong> The statement uses a clause outside RustDB's documented SQL subset (<code>JOIN</code>, <code>DROP</code>, <code>COUNT</code>, <code>LIKE</code>, unfiltered <code>UPDATE</code>/<code>DELETE</code>) or compares mismatched types without matching literal types.</p>
+<p><strong>Cause:</strong> The statement uses a clause outside RustDB's documented SQL subset (such as <code>RIGHT JOIN</code>, <code>UNION</code>, subqueries, CTEs, arithmetic expressions, or unfiltered <code>UPDATE</code>/<code>DELETE</code>) or compares mismatched types without matching literal types.</p>
 <p><strong>Fix:</strong> Check <a href="/docs/compatibility/">Supported SQL &amp; Compatibility</a> and match column types explicitly (for example, <code>WHERE id = 1</code> instead of <code>WHERE id = '1'</code>).</p>
 
 <h2 id="macos-signing-arch">macOS architecture mismatch, minimum OS, and signing status</h2>

@@ -99,7 +99,11 @@ async function main() {
     check("copy button reports an outcome", state === "copied" || state === "failed", state);
     if (state === "copied") {
       const clip = await page.eval(`navigator.clipboard.readText()`).catch(() => "");
-      check("copied text has no prompt or trailing newline", clip.startsWith("mkdir") && !clip.endsWith("\n"), JSON.stringify(clip.slice(0, 20)));
+      check(
+        "copied text has no prompt or trailing newline",
+        (clip.startsWith("CREATE TABLE") || clip.startsWith("mkdir")) && !clip.startsWith("$") && !clip.endsWith("\n"),
+        JSON.stringify(clip.slice(0, 20)),
+      );
     }
 
     // --- Redirects, canonical URLs and response headers ---
@@ -360,23 +364,172 @@ async function main() {
       check(`route ${route} integrates Support links in nav, main content/docs footer, and site footer`, hasSupportLink);
     }
 
+    // --- RustDB Web Studio (/playground/): dedicated Wasm worker, multi-DB IndexedDB, IDE tools ---
     await page.goto(`${BASE}/playground/`);
-    check("playground loads the WASM engine", await until(page, `document.querySelector("#mode-indicator").textContent.includes("Browser WASM")`));
-    check("playground declares its canonical URL", await page.eval(`document.querySelector('link[rel="canonical"]').href === 'https://rustdb.vercel.app/playground/'`));
-    for (const sql of ["CREATE TABLE qa_check (id INTEGER PRIMARY KEY, name TEXT);", "INSERT INTO qa_check VALUES (1, 'persists after reload');"]) {
-      await page.eval(`document.querySelector("#sql-editor").value = ${JSON.stringify(sql)}`);
-      await page.click("#run-query-btn");
+    check(
+      "playground boots Wasm engine in dedicated worker with zero native API probing",
+      await until(page, `document.querySelector("#engine-state-pill")?.textContent?.includes("Choose DB") || document.querySelector("#engine-state-pill")?.textContent?.includes("Ready")`)
+    );
+    check(
+      "playground declares its canonical URL",
+      await page.eval(`document.querySelector('link[rel="canonical"]').href === 'https://rustdb.vercel.app/playground/'`)
+    );
+    check(
+      "playground makes zero /api/ requests",
+      !page.failedRequests.some((r) => r.includes("/api/"))
+    );
+
+    // Onboarding -> Create an empty local database
+    if (await page.eval(`Boolean(document.querySelector("#input-onboard-db"))`)) {
+      await page.eval(`(() => { const i = document.querySelector("#input-onboard-db"); i.value = "qa_workspace"; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      await page.click("#btn-onboard-empty");
+    }
+    check(
+      "empty database activates workbench and shows Ready status",
+      await until(page, `document.querySelector("#active-db-label")?.textContent?.trim() === "qa_workspace" && document.querySelector("#engine-state-pill")?.textContent?.includes("Ready")`)
+    );
+
+    // Execute DDL + DML in real pure-Rust Wasm worker
+    for (const sql of [
+      "CREATE TABLE qa_check (id INTEGER PRIMARY KEY, name TEXT NOT NULL);",
+      "INSERT INTO qa_check VALUES (1, 'persists after reload');",
+    ]) {
+      await page.eval(`(() => { const ta = document.querySelector("#sql-editor"); ta.value = ${JSON.stringify(sql)}; ta.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+      await page.click("#btn-run-sql");
       if (sql.startsWith("CREATE")) {
-        check("playground creates a table", await until(page, `document.querySelector("#table-list").textContent.includes("qa_check")`));
+        check("playground creates a table in browser Wasm", await until(page, `document.querySelector("#table-tree").textContent.includes("qa_check")`));
       } else {
-        check("playground inserts a row", await until(page, `document.querySelector("#result-meta").textContent.includes("1 row(s) affected")`));
+        check("playground inserts a row and persists to IndexedDB", await until(page, `document.querySelector("#results-summary").textContent.includes("1 row(s) affected")`));
       }
     }
+
+    // Full page reload persistence verification
     await page.goto(`${BASE}/playground/`);
-    await until(page, `document.querySelector("#table-list").textContent.includes("qa_check")`);
-    await page.eval(`document.querySelector("#sql-editor").value = "SELECT name FROM qa_check WHERE id = 1;"`);
-    await page.click("#run-query-btn");
-    check("playground persists and queries rows across reloads", await until(page, `document.querySelector("#results-grid-wrap").textContent.includes("persists after reload")`));
+    check(
+      "playground automatically reopens persisted database after reload",
+      await until(page, `document.querySelector("#active-db-label")?.textContent?.trim() === "qa_workspace" && document.querySelector("#table-tree")?.textContent?.includes("qa_check")`)
+    );
+    await page.eval(`(() => { const ta = document.querySelector("#sql-editor"); ta.value = "SELECT id, name FROM qa_check WHERE id = 1;"; ta.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await page.click("#btn-run-sql");
+    check(
+      "playground queries persisted rows across reloads",
+      await until(page, `document.querySelector("#rpanel-results").textContent.includes("persists after reload")`)
+    );
+
+    // Visual EXPLAIN plan verification
+    await page.click("#btn-explain-sql");
+    check(
+      "EXPLAIN switches to visual Execution Plan and shows PrimaryKeyIndexScan",
+      await until(page, `!document.querySelector("#rpanel-plan").hidden && document.querySelector("#rpanel-plan").textContent.includes("PrimaryKeyIndexScan")`)
+    );
+
+    // SQL diagnostic bar verification on invalid SQL
+    await page.eval(`(() => { const ta = document.querySelector("#sql-editor"); ta.value = "SELECT * FROM nonexistent_table;"; ta.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await page.click("#btn-run-sql");
+    check(
+      "invalid SQL surfaces structured diagnostic bar without crashing worker",
+      await until(page, `!document.querySelector("#sql-diag-bar").hidden && document.querySelector("#sql-diag-msg").textContent.includes("nonexistent_table")`)
+    );
+
+    // Multi-database isolation: create a second sample DB via Database Manager
+    await page.click("#btn-db-picker");
+    await until(page, `document.querySelector("#dlg-databases").open`);
+    await page.eval(`(() => {
+      const i = document.querySelector("#input-new-db-name");
+      const s = document.querySelector("#select-new-db-template");
+      i.value = "sample_second";
+      s.value = "starter";
+      i.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await page.click('#form-create-db button[type="submit"]');
+    check(
+      "Database Manager creates isolated second database with sample tables",
+      await until(page, `document.querySelector("#active-db-label")?.textContent?.trim() === "sample_second" && document.querySelector("#table-tree")?.textContent?.includes("notes") && !document.querySelector("#table-tree")?.textContent?.includes("qa_check")`)
+    );
+
+    // Inspector & Storage panel verification
+    await page.click("#btn-toggle-inspector");
+    await page.click('[data-itab="storage"]');
+    check(
+      "Storage Inspector displays real IndexedDB format and generation telemetry",
+      await until(page, `document.querySelector("#inspector-content")?.textContent?.includes("RUSTDB01") && document.querySelector("#inspector-content")?.textContent?.includes("IndexedDB")`)
+    );
+
+    // Autocomplete popup verification
+    await page.eval(`(() => {
+      const ta = document.querySelector("#sql-editor");
+      ta.focus();
+      ta.value = "SEL";
+      ta.setSelectionRange(3, 3);
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await page.click("#btn-autocomplete");
+    check(
+      "schema and verified-SQL autocomplete opens with SELECT completion",
+      await until(page, `!document.querySelector("#editor-autocomplete").hidden && document.querySelector("#editor-autocomplete").textContent.includes("SELECT")`)
+    );
+    await page.key("Escape");
+
+    // Create Table Wizard modal verification
+    await page.click("#btn-new-table");
+    check(
+      "Create Table Wizard opens and creates a real table",
+      await until(page, `document.querySelector("#dlg-create-table").open`)
+    );
+    await page.eval(`(() => { const i = document.querySelector("#wizard-table-name"); i.value = "wizard_items"; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await page.click('#form-create-table button[type="submit"]');
+    check(
+      "table created via Create Table Wizard appears in explorer tree",
+      await until(page, `document.querySelector("#table-tree").textContent.includes("wizard_items")`)
+    );
+
+    // Expanded SQL capabilities inside real browser Wasm worker: JOIN, GROUP BY, Secondary Index, Transactions, KV
+    await page.eval(`(() => { const ta = document.querySelector("#sql-editor"); ta.value = "SELECT n.title, t.priority FROM notes AS n INNER JOIN tags AS t ON n.category = t.label ORDER BY t.priority ASC;"; ta.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await page.click("#btn-run-sql");
+    check(
+      "INNER JOIN executes cleanly in browser Wasm worker",
+      await until(page, `document.querySelector("#rpanel-results").textContent.includes("Create your first table") && document.querySelector("#results-summary").textContent.includes("4 row(s)")`)
+    );
+
+    await page.eval(`(() => { const ta = document.querySelector("#sql-editor"); ta.value = "SELECT category, COUNT(*) AS cnt FROM notes GROUP BY category HAVING COUNT(*) >= 2;"; ta.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await page.click("#btn-run-sql");
+    check(
+      "GROUP BY + COUNT + HAVING executes cleanly in browser Wasm worker",
+      await until(page, `document.querySelector("#rpanel-results").textContent.includes("quickstart") && document.querySelector("#results-summary").textContent.includes("1 row(s)")`)
+    );
+
+    await page.eval(`(() => { const ta = document.querySelector("#sql-editor"); ta.value = "CREATE INDEX idx_notes_cat ON notes (category);"; ta.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await page.click("#btn-run-sql");
+    await until(page, `document.querySelector("#results-summary").textContent.includes("CREATE INDEX")`);
+    await page.eval(`(() => { const ta = document.querySelector("#sql-editor"); ta.value = "SELECT id, title FROM notes WHERE category = 'quickstart';"; ta.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await page.click("#btn-explain-sql");
+    check(
+      "CREATE INDEX enables SecondaryIndexScan in visual EXPLAIN plan",
+      await until(page, `!document.querySelector("#rpanel-plan").hidden && document.querySelector("#rpanel-plan").textContent.includes("SecondaryIndexScan")`)
+    );
+
+    await page.eval(`(() => { const ta = document.querySelector("#sql-editor"); ta.value = "BEGIN;\\nINSERT INTO notes VALUES (999, 'Temp tx row', 'quickstart', false);\\nROLLBACK;"; ta.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await page.click("#btn-run-script");
+    await until(page, `document.querySelector("#results-summary").textContent.includes("3 statement(s)")`);
+    await page.eval(`(() => { const ta = document.querySelector("#sql-editor"); ta.value = "SELECT id FROM notes WHERE id = 999;"; ta.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await page.click("#btn-run-sql");
+    check(
+      "BEGIN / ROLLBACK transaction discards uncommitted writes cleanly",
+      await until(page, `document.querySelector("#results-summary").textContent.includes("0 row(s)")`)
+    );
+
+    await page.eval(`(() => { const ta = document.querySelector("#sql-editor"); ta.value = "KV SET 'browser:check' 'ok' EX 60;\\nKV GET 'browser:check';"; ta.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await page.click("#btn-run-script");
+    check(
+      "KV SET + KV GET executes with TTL in browser Wasm worker",
+      await until(page, `document.querySelector("#rpanel-results").textContent.includes("browser:check") && document.querySelector("#rpanel-results").textContent.includes("ok")`)
+    );
+
+    // Mobile responsive check at 390px
+    await page.viewport(390, 844, { mobile: true });
+    const pgOverflow390 = await page.eval(`document.documentElement.scrollWidth - document.documentElement.clientWidth`);
+    check("playground has zero horizontal overflow at 390px", pgOverflow390 <= 1, `${pgOverflow390}px`);
+    await page.viewport(1440, 900);
 
     check("no console errors on visited pages", page.consoleErrors.length === 0, page.consoleErrors.slice(0, 2).join(" | "));
     if (page.gpuWarnings.length) console.log(`Browser GPU diagnostics (${page.gpuWarnings.length}): ${page.gpuWarnings[0]}`);

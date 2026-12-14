@@ -2,7 +2,7 @@
 
 /**
  * WebAssembly adapter exposing the exact same pure-Rust `rustdb-engine` and `RUSTDB01`
- * binary codec to the browser workbench (`web/transport.js` + IndexedDB persistence).
+ * binary codec to the browser worker and IndexedDB persistence layer.
  */
 export class WasmRustDb {
     static __wrap(ptr) {
@@ -42,6 +42,36 @@ export class WasmRustDb {
                 throw e;
             }
             const ret = wasm.wasmrustdb_execute_query_json(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+            deferred3_0 = ret[0];
+            deferred3_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+        }
+    }
+    /**
+     * Executes a multi-statement SQL script atomically (all-or-nothing).
+     * On any error, restores the exact pre-script snapshot so no partial mutation survives.
+     * @param {string} sql
+     * @param {string} role
+     * @returns {string}
+     */
+    execute_script_atomic_json(sql, role) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            let ptr0, len0, ptr1, len1;
+            try {
+                ptr0 = passStringToWasm0(sql, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len0 = WASM_VECTOR_LEN;
+                ptr1 = passStringToWasm0(role, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+                len1 = WASM_VECTOR_LEN;
+            } catch (e) {
+                if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+                if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+                throw e;
+            }
+            const ret = wasm.wasmrustdb_execute_script_atomic_json(this.__wbg_ptr, ptr0, len0, ptr1, len1);
             deferred3_0 = ret[0];
             deferred3_1 = ret[1];
             return getStringFromWasm0(ret[0], ret[1]);
@@ -98,6 +128,16 @@ export class WasmRustDb {
     /**
      * @returns {WasmRustDb}
      */
+    static new_seeded_starter() {
+        const ret = wasm.wasmrustdb_new_seeded_starter();
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return WasmRustDb.__wrap(ret[0]);
+    }
+    /**
+     * @returns {WasmRustDb}
+     */
     static new_seeded_university() {
         const ret = wasm.wasmrustdb_new_seeded_university();
         if (ret[2]) {
@@ -122,6 +162,12 @@ export class WasmRustDb {
         } finally {
             wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
         }
+    }
+    /**
+     * @param {number} now_ms
+     */
+    set_clock_ms(now_ms) {
+        wasm.wasmrustdb_set_clock_ms(this.__wbg_ptr, now_ms);
     }
     /**
      * @returns {string}
@@ -228,6 +274,85 @@ export class WasmRustDb {
     }
 }
 if (Symbol.dispose) WasmRustDb.prototype[Symbol.dispose] = WasmRustDb.prototype.free;
+
+/**
+ * Returns bridge metadata, format version, resource limits, and verified capabilities
+ * so the browser worker validates ABI coherence before opening any database.
+ * @returns {string}
+ */
+export function bridge_info_json() {
+    let deferred1_0;
+    let deferred1_1;
+    try {
+        const ret = wasm.bridge_info_json();
+        deferred1_0 = ret[0];
+        deferred1_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+    }
+}
+
+/**
+ * Validates and inspects a binary RUSTDB01 snapshot without mutating any active database.
+ * @param {Uint8Array | number[]} bytes
+ * @returns {string}
+ */
+export function inspect_snapshot_bytes_json(bytes) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.inspect_snapshot_bytes_json(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+
+/**
+ * Splits a SQL script into individual statements using the real RustDB lexer
+ * (quote-aware and comment-aware; never naive semicolon splitting).
+ * @param {string} sql
+ * @returns {string}
+ */
+export function split_sql_statements_json(sql) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(sql, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.split_sql_statements_json(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+
+/**
+ * Tokenizes SQL using the real RustDB lexer and returns token kinds with UTF-8 byte spans.
+ * @param {string} sql
+ * @returns {string}
+ */
+export function tokenize_sql_json(sql) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(sql, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.tokenize_sql_json(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,

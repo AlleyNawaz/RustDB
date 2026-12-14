@@ -7,8 +7,17 @@ Active and resolved blockers recorded honestly during development.
 1. **Windows Native Execution Verification**
    - Status: Not executed on a Windows host
    - Details: All native Rust build, test, CLI, server, and browser checks were executed on macOS arm64 (Apple Silicon), and `.github/workflows/ci.yml` targets Ubuntu Linux (`ubuntu-latest`). Equivalent Windows PowerShell Cargo commands are documented in `README.md` with an explicit platform note.
+2. **Cross-Engine Browser Matrix (Firefox & WebKit/Safari Automated Execution)**
+   - Status: Not installed locally for automated CDP/WebDriver execution
+   - Details: Automated browser QA (`scripts/browser-qa/interactions.mjs`, `capture.mjs`, `studio-qa-matrix.mjs`, `run-wasm-bench.mjs`) ran in real Chromium/Brave (`Chrome/159`) across desktop (1440px) and mobile (390px, 320px) dark/light profiles. Firefox and Safari/WebKit automated profiles were not executed on this host and are reported honestly as not run rather than assumed passing.
+3. **Apple Developer ID & Notarization Credentials**
+   - Status: Awaiting Apple Developer Program membership ($99/year)
+   - Details: Official notarized macOS DMG releases await Apple Developer ID signing and notarization secrets; voluntary contributions are accepted on `/support/`.
 
 ## Resolved Items
+
+1. **Public `/playground/` Disconnected State & Main-Thread Wasm Failure**
+   - Resolution: Separated public `/playground/` completely from native `/api/status` probing by building `site/studio-web/` with a dedicated ES-module Web Worker, content-hashed `/playground/manifest.json` verification, multi-database IndexedDB CAS persistence, and strict CSP (`worker-src 'self'`). Verified end-to-end in headless Brave and Vercel simulation.
 
 1. **Live Vercel Production Deployment (`T23` / `SYSTEM-059`)**
    - Resolution: Connected `AlleyNawaz/RustDB` (`main`) to Vercel (`rustdb.vercel.app`), fixed `.vercelignore` so `scripts/build-web.sh` is preserved during remote builds, and skipped the loopback `/api/status` probe on non-loopback hosts (`web/transport.js`). Verified live at `https://rustdb.vercel.app` (HTTP `200` on all 6 assets, `0` console/page errors, `Browser WASM (IndexedDB)` mode, SQL execution, Engine Inspector AST + `RUSTDB01` hex, and IndexedDB persistence across `page.reload()`).

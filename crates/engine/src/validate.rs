@@ -1,8 +1,10 @@
 use crate::ast::{
-    CompareOp, CreateTableStmt, InsertStmt, Literal, OrderByItem, Predicate, Projection, UpdateStmt,
+    ColumnDef, ColumnRef, CompareOp, CreateTableStmt, InsertStmt, Literal, OrderByItem, Predicate,
+    UpdateStmt,
 };
 use crate::catalog::{Column, Database, Row, Table, TableSchema};
 use crate::error::{DbError, ErrorKind};
+use crate::parser::parse_predicate_sql;
 use crate::types::{DataType, MAX_ROWS_PER_TABLE, MAX_TABLES, MAX_TEXT_BYTES, Value};
 use std::collections::HashSet;
 
@@ -40,6 +42,77 @@ impl TriBool {
     }
 }
 
+/// Multi-table column scope for resolving qualified and unqualified `ColumnRef`s.
+#[derive(Debug, Clone)]
+pub struct ScopedColumn {
+    pub qualifier: String,
+    pub table_name: String,
+    pub column: Column,
+}
+
+#[derive(Debug, Clone)]
+pub struct ScopedSchema {
+    pub columns: Vec<ScopedColumn>,
+}
+
+impl ScopedSchema {
+    pub fn single(schema: &TableSchema, alias: Option<&str>) -> Self {
+        let qualifier = alias.unwrap_or(&schema.name).to_string();
+        let columns = schema
+            .columns
+            .iter()
+            .cloned()
+            .map(|column| ScopedColumn {
+                qualifier: qualifier.clone(),
+                table_name: schema.name.clone(),
+                column,
+            })
+            .collect();
+        Self { columns }
+    }
+
+    pub fn extend_table(&mut self, schema: &TableSchema, alias: Option<&str>) {
+        let qualifier = alias.unwrap_or(&schema.name).to_string();
+        for col in &schema.columns {
+            self.columns.push(ScopedColumn {
+                qualifier: qualifier.clone(),
+                table_name: schema.name.clone(),
+                column: col.clone(),
+            });
+        }
+    }
+
+    pub fn resolve(&self, col_ref: &ColumnRef, clause: &str) -> Result<usize, DbError> {
+        let mut matches = Vec::new();
+        for (idx, sc) in self.columns.iter().enumerate() {
+            if sc.column.name != col_ref.column {
+                continue;
+            }
+            if let Some(tbl) = &col_ref.table {
+                if sc.qualifier == *tbl || sc.table_name == *tbl {
+                    matches.push(idx);
+                }
+            } else {
+                matches.push(idx);
+            }
+        }
+        match matches.len() {
+            1 => Ok(matches[0]),
+            0 => Err(DbError::new(
+                ErrorKind::ColumnNotFound,
+                format!("Column '{}' in {clause} does not exist", col_ref.to_sql()),
+            )),
+            _ => Err(DbError::new(
+                ErrorKind::AmbiguousColumn,
+                format!(
+                    "Column '{}' in {clause} is ambiguous; qualify it with a table name or alias",
+                    col_ref.to_sql()
+                ),
+            )),
+        }
+    }
+}
+
 /// Schema-resolved predicate ready for fast row evaluation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BoundPredicate {
@@ -48,13 +121,49 @@ pub enum BoundPredicate {
         op: CompareOp,
         value: Value,
     },
+    CompareColumns {
+        left_idx: usize,
+        op: CompareOp,
+        right_idx: usize,
+    },
     IsNull {
         col_idx: usize,
+        negated: bool,
+    },
+    Like {
+        col_idx: usize,
+        pattern: String,
+        escape: Option<char>,
+        negated: bool,
+    },
+    InList {
+        col_idx: usize,
+        values: Vec<Value>,
+        negated: bool,
+    },
+    Between {
+        col_idx: usize,
+        low: Value,
+        high: Value,
         negated: bool,
     },
     And(Box<BoundPredicate>, Box<BoundPredicate>),
     Or(Box<BoundPredicate>, Box<BoundPredicate>),
     Not(Box<BoundPredicate>),
+}
+
+pub fn column_from_def(def: &ColumnDef) -> Column {
+    let nullable = !def.not_null && !def.primary_key;
+    Column {
+        name: def.name.clone(),
+        data_type: def.data_type,
+        nullable,
+        primary_key: def.primary_key,
+        unique: def.unique && !def.primary_key,
+        default_value: def.default.clone(),
+        check_sql: def.check.as_ref().map(Predicate::to_canonical_sql),
+        foreign_key: def.foreign_key.clone(),
+    }
 }
 
 /// Validates a CREATE TABLE AST against the current catalog and builds its `TableSchema`.
@@ -75,67 +184,98 @@ pub fn validate_create_table(
         ));
     }
 
-    let columns: Vec<Column> = stmt
-        .columns
-        .iter()
-        .map(|def| {
-            let nullable = !def.not_null && !def.primary_key;
-            Column::new(def.name.clone(), def.data_type, nullable, def.primary_key)
-        })
-        .collect();
+    let columns: Vec<Column> = stmt.columns.iter().map(column_from_def).collect();
 
     let schema = TableSchema::new(stmt.table_name.clone(), columns);
     schema.validate()?;
+
+    // Validate foreign key targets against existing catalog (or self-referencing table).
+    for col in &schema.columns {
+        if let Some(fk) = &col.foreign_key {
+            let parent_schema = if fk.ref_table == schema.name {
+                &schema
+            } else {
+                db.get_schema(&fk.ref_table).ok_or_else(|| {
+                    DbError::new(
+                        ErrorKind::ForeignKeyViolation,
+                        format!(
+                            "Foreign key '{}.{}' references nonexistent table '{}'",
+                            schema.name, col.name, fk.ref_table
+                        ),
+                    )
+                })?
+            };
+            let parent_col_idx = parent_schema.column_index(&fk.ref_column).ok_or_else(|| {
+                DbError::new(
+                    ErrorKind::ForeignKeyViolation,
+                    format!(
+                        "Foreign key '{}.{}' references nonexistent column '{}.{}'",
+                        schema.name, col.name, fk.ref_table, fk.ref_column
+                    ),
+                )
+            })?;
+            let parent_col = &parent_schema.columns[parent_col_idx];
+            if !parent_col.primary_key && !parent_col.unique {
+                return Err(DbError::new(
+                    ErrorKind::InvalidSchema,
+                    format!(
+                        "Foreign key target '{}.{}' must be PRIMARY KEY or UNIQUE",
+                        fk.ref_table, fk.ref_column
+                    ),
+                ));
+            }
+            if parent_col.data_type != col.data_type {
+                return Err(DbError::new(
+                    ErrorKind::TypeMismatch,
+                    format!(
+                        "Foreign key '{}.{}' ({}) does not match referenced column '{}.{}' ({})",
+                        schema.name,
+                        col.name,
+                        col.data_type,
+                        fk.ref_table,
+                        fk.ref_column,
+                        parent_col.data_type
+                    ),
+                ));
+            }
+        }
+    }
+
     Ok(schema)
 }
 
-/// Resolves an INSERT statement against the target table schema and validates types,
-/// required columns, limits, and primary-key uniqueness.
-pub fn validate_and_build_insert_row(table: &Table, stmt: &InsertStmt) -> Result<Row, DbError> {
-    if table.rows.len() >= MAX_ROWS_PER_TABLE {
+/// Resolves a single or multi-row INSERT statement against the target table schema and validates
+/// types, defaults, required columns, limits, PK, UNIQUE, and CHECK constraints atomically.
+pub fn validate_and_build_insert_rows(
+    table: &Table,
+    stmt: &InsertStmt,
+) -> Result<Vec<Row>, DbError> {
+    if stmt.rows.is_empty() {
+        return Err(DbError::new(
+            ErrorKind::ParseError,
+            "INSERT must specify at least one row tuple",
+        ));
+    }
+    if table.rows.len().saturating_add(stmt.rows.len()) > MAX_ROWS_PER_TABLE {
         return Err(DbError::new(
             ErrorKind::LimitExceeded,
             format!(
-                "Table '{}' has reached the maximum limit of {MAX_ROWS_PER_TABLE} rows",
+                "Table '{}' would exceed maximum limit of {MAX_ROWS_PER_TABLE} rows",
                 table.schema.name
             ),
         ));
     }
 
     let col_count = table.schema.columns.len();
-    let row = match &stmt.columns {
-        None => {
-            if stmt.values.len() != col_count {
-                return Err(DbError::new(
-                    ErrorKind::ConstraintViolation,
-                    format!(
-                        "INSERT into '{}' supplied {} value(s), but table defines {} column(s)",
-                        table.schema.name,
-                        stmt.values.len(),
-                        col_count
-                    ),
-                ));
-            }
-            let values = stmt.values.iter().map(Literal::to_value).collect();
-            Row::new(values)
-        }
+    let mut built_rows = Vec::with_capacity(stmt.rows.len());
+
+    // Pre-resolve explicit column indices once.
+    let explicit_indices: Option<Vec<usize>> = match &stmt.columns {
+        None => None,
         Some(cols) => {
-            if cols.len() != stmt.values.len() {
-                return Err(DbError::new(
-                    ErrorKind::ConstraintViolation,
-                    format!(
-                        "INSERT into '{}' lists {} column(s) but provides {} value(s)",
-                        table.schema.name,
-                        cols.len(),
-                        stmt.values.len()
-                    ),
-                ));
-            }
-
-            let mut values = vec![Value::Null; col_count];
             let mut seen_indices = HashSet::with_capacity(cols.len());
-
-            for (col_name, lit) in cols.iter().zip(stmt.values.iter()) {
+            let mut idxs = Vec::with_capacity(cols.len());
+            for col_name in cols {
                 let Some(idx) = table.schema.column_index(col_name) else {
                     return Err(DbError::new(
                         ErrorKind::ColumnNotFound,
@@ -154,94 +294,166 @@ pub fn validate_and_build_insert_row(table: &Table, stmt: &InsertStmt) -> Result
                         ),
                     ));
                 }
-                values[idx] = lit.to_value();
+                idxs.push(idx);
             }
+            Some(idxs)
+        }
+    };
 
-            // Explicitly report omitted required columns before full row validation.
-            for (idx, col) in table.schema.columns.iter().enumerate() {
-                if !seen_indices.contains(&idx) && (!col.nullable || col.primary_key) {
+    let pk_idx = table.schema.primary_key_index();
+    let mut batch_pks: HashSet<Value> = HashSet::with_capacity(stmt.rows.len());
+    let unique_cols: Vec<usize> = table
+        .schema
+        .columns
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| (c.unique && !c.primary_key).then_some(i))
+        .collect();
+    let mut batch_uniques: Vec<HashSet<Value>> = unique_cols
+        .iter()
+        .map(|_| HashSet::with_capacity(stmt.rows.len()))
+        .collect();
+
+    let mut bound_checks = Vec::new();
+    for col in &table.schema.columns {
+        if let Some(check_sql) = &col.check_sql {
+            let pred = parse_predicate_sql(check_sql)?;
+            let bound = validate_predicate(&table.schema, &pred)?;
+            bound_checks.push((col.name.as_str(), check_sql.as_str(), bound));
+        }
+    }
+
+    for tuple in &stmt.rows {
+        let row = match &explicit_indices {
+            None => {
+                if tuple.len() != col_count {
                     return Err(DbError::new(
-                        ErrorKind::NotNullViolation,
+                        ErrorKind::ConstraintViolation,
                         format!(
-                            "Required column '{}.{}' was omitted from INSERT",
-                            table.schema.name, col.name
+                            "INSERT into '{}' supplied {} value(s), but table defines {} column(s)",
+                            table.schema.name,
+                            tuple.len(),
+                            col_count
+                        ),
+                    ));
+                }
+                Row::new(tuple.iter().map(Literal::to_value).collect())
+            }
+            Some(idxs) => {
+                if idxs.len() != tuple.len() {
+                    return Err(DbError::new(
+                        ErrorKind::ConstraintViolation,
+                        format!(
+                            "INSERT into '{}' lists {} column(s) but provides {} value(s)",
+                            table.schema.name,
+                            idxs.len(),
+                            tuple.len()
+                        ),
+                    ));
+                }
+                let mut values = vec![Value::Null; col_count];
+                let mut provided = vec![false; col_count];
+                for (&idx, lit) in idxs.iter().zip(tuple.iter()) {
+                    values[idx] = lit.to_value();
+                    provided[idx] = true;
+                }
+                for (idx, col) in table.schema.columns.iter().enumerate() {
+                    if !provided[idx] {
+                        if let Some(default_lit) = &col.default_value {
+                            values[idx] = default_lit.to_value();
+                        } else if !col.nullable || col.primary_key {
+                            return Err(DbError::new(
+                                ErrorKind::NotNullViolation,
+                                format!(
+                                    "Required column '{}.{}' was omitted from INSERT",
+                                    table.schema.name, col.name
+                                ),
+                            ));
+                        }
+                    }
+                }
+                Row::new(values)
+            }
+        };
+
+        table.validate_row_shape(&row)?;
+
+        if let Some(pidx) = pk_idx {
+            let new_pk = &row.values[pidx];
+            let exists_in_table = if table.has_primary_key_index() {
+                table.contains_primary_key(new_pk)
+            } else {
+                table
+                    .rows
+                    .iter()
+                    .any(|existing| &existing.values[pidx] == new_pk)
+            };
+            if exists_in_table || !batch_pks.insert(new_pk.clone()) {
+                return Err(DbError::new(
+                    ErrorKind::PrimaryKeyViolation,
+                    format!(
+                        "Duplicate PRIMARY KEY value '{}' for column '{}.{}'",
+                        new_pk, table.schema.name, table.schema.columns[pidx].name
+                    ),
+                ));
+            }
+        }
+
+        for (slot, &uidx) in unique_cols.iter().enumerate() {
+            let val = &row.values[uidx];
+            if !val.is_null() {
+                let exists_in_table = table
+                    .rows
+                    .iter()
+                    .any(|existing| &existing.values[uidx] == val);
+                if exists_in_table || !batch_uniques[slot].insert(val.clone()) {
+                    return Err(DbError::new(
+                        ErrorKind::UniqueViolation,
+                        format!(
+                            "Duplicate UNIQUE value '{}' for column '{}.{}'",
+                            val, table.schema.name, table.schema.columns[uidx].name
                         ),
                     ));
                 }
             }
-
-            Row::new(values)
         }
-    };
 
-    table.validate_row_shape(&row)?;
-
-    if let Some(pk_idx) = table.schema.primary_key_index() {
-        let new_pk = &row.values[pk_idx];
-        let exists = if table.has_primary_key_index() {
-            table.contains_primary_key(new_pk)
-        } else {
-            table
-                .rows
-                .iter()
-                .any(|existing| &existing.values[pk_idx] == new_pk)
-        };
-        if exists {
-            return Err(DbError::new(
-                ErrorKind::PrimaryKeyViolation,
-                format!(
-                    "Duplicate PRIMARY KEY value '{}' for column '{}.{}'",
-                    new_pk, table.schema.name, table.schema.columns[pk_idx].name
-                ),
-            ));
-        }
-    }
-
-    Ok(row)
-}
-
-/// Resolves SELECT projection column indices before scanning rows.
-pub fn validate_projection(
-    schema: &TableSchema,
-    projection: &Projection,
-) -> Result<Vec<usize>, DbError> {
-    match projection {
-        Projection::All => Ok((0..schema.columns.len()).collect()),
-        Projection::Columns(names) => {
-            let mut indices = Vec::with_capacity(names.len());
-            for name in names {
-                let Some(idx) = schema.column_index(name) else {
-                    return Err(DbError::new(
-                        ErrorKind::ColumnNotFound,
-                        format!(
-                            "Column '{}' does not exist in table '{}'",
-                            name, schema.name
-                        ),
-                    ));
-                };
-                indices.push(idx);
+        for (col_name, check_sql, bound) in &bound_checks {
+            if eval_predicate_tri(&row, bound) == TriBool::False {
+                return Err(DbError::new(
+                    ErrorKind::CheckViolation,
+                    format!(
+                        "CHECK constraint ({check_sql}) failed for column '{}.{col_name}'",
+                        table.schema.name
+                    ),
+                ));
             }
-            Ok(indices)
         }
+
+        built_rows.push(row);
     }
+
+    Ok(built_rows)
 }
 
-/// Resolves and type-checks a WHERE predicate before scanning any rows.
+/// Resolves and type-checks a WHERE predicate against a single table schema.
 pub fn validate_predicate(
     schema: &TableSchema,
     predicate: &Predicate,
 ) -> Result<BoundPredicate, DbError> {
+    let scope = ScopedSchema::single(schema, None);
+    validate_predicate_scoped(&scope, predicate, "WHERE clause")
+}
+
+/// Resolves and type-checks a predicate against a multi-table `ScopedSchema`.
+pub fn validate_predicate_scoped(
+    scope: &ScopedSchema,
+    predicate: &Predicate,
+    clause: &str,
+) -> Result<BoundPredicate, DbError> {
     match predicate {
         Predicate::IsNull { column, negated } => {
-            let Some(col_idx) = schema.column_index(column) else {
-                return Err(DbError::new(
-                    ErrorKind::ColumnNotFound,
-                    format!(
-                        "Column '{}' in WHERE clause does not exist in table '{}'",
-                        column, schema.name
-                    ),
-                ));
-            };
+            let col_idx = scope.resolve(column, clause)?;
             Ok(BoundPredicate::IsNull {
                 col_idx,
                 negated: *negated,
@@ -252,25 +464,16 @@ pub fn validate_predicate(
             op,
             literal,
         } => {
-            let Some(col_idx) = schema.column_index(column) else {
-                return Err(DbError::new(
-                    ErrorKind::ColumnNotFound,
-                    format!(
-                        "Column '{}' in WHERE clause does not exist in table '{}'",
-                        column, schema.name
-                    ),
-                ));
-            };
-            let col = &schema.columns[col_idx];
+            let col_idx = scope.resolve(column, clause)?;
+            let col = &scope.columns[col_idx].column;
             let val = literal.to_value();
 
             if col.data_type == DataType::Boolean && op.is_ordering() {
                 return Err(DbError::new(
                     ErrorKind::TypeMismatch,
                     format!(
-                        "Ordered comparison '{}' is not supported for BOOLEAN column '{}.{}'",
+                        "Ordered comparison '{}' is not supported for BOOLEAN column '{}'",
                         op.as_str(),
-                        schema.name,
                         col.name
                     ),
                 ));
@@ -282,8 +485,8 @@ pub fn validate_predicate(
                 return Err(DbError::new(
                     ErrorKind::TypeMismatch,
                     format!(
-                        "Type mismatch in WHERE clause: column '{}.{}' is {}, cannot compare with {}",
-                        schema.name, col.name, col.data_type, val_type
+                        "Type mismatch in {clause}: column '{}' is {}, cannot compare with {}",
+                        col.name, col.data_type, val_type
                     ),
                 ));
             }
@@ -294,36 +497,150 @@ pub fn validate_predicate(
                 value: val,
             })
         }
+        Predicate::CompareColumns { left, op, right } => {
+            let left_idx = scope.resolve(left, clause)?;
+            let right_idx = scope.resolve(right, clause)?;
+            let lc = &scope.columns[left_idx].column;
+            let rc = &scope.columns[right_idx].column;
+            if lc.data_type != rc.data_type {
+                return Err(DbError::new(
+                    ErrorKind::TypeMismatch,
+                    format!(
+                        "Type mismatch in {clause}: '{}' ({}) cannot be compared with '{}' ({})",
+                        left.to_sql(),
+                        lc.data_type,
+                        right.to_sql(),
+                        rc.data_type
+                    ),
+                ));
+            }
+            if lc.data_type == DataType::Boolean && op.is_ordering() {
+                return Err(DbError::new(
+                    ErrorKind::TypeMismatch,
+                    format!(
+                        "Ordered comparison '{}' is not supported for BOOLEAN columns",
+                        op.as_str()
+                    ),
+                ));
+            }
+            Ok(BoundPredicate::CompareColumns {
+                left_idx,
+                op: *op,
+                right_idx,
+            })
+        }
+        Predicate::Like {
+            column,
+            pattern,
+            escape,
+            negated,
+        } => {
+            let col_idx = scope.resolve(column, clause)?;
+            let col = &scope.columns[col_idx].column;
+            if col.data_type != DataType::Text {
+                return Err(DbError::new(
+                    ErrorKind::TypeMismatch,
+                    format!(
+                        "LIKE requires a TEXT column, but '{}' is {}",
+                        col.name, col.data_type
+                    ),
+                ));
+            }
+            Ok(BoundPredicate::Like {
+                col_idx,
+                pattern: pattern.clone(),
+                escape: *escape,
+                negated: *negated,
+            })
+        }
+        Predicate::InList {
+            column,
+            list,
+            negated,
+        } => {
+            let col_idx = scope.resolve(column, clause)?;
+            let col = &scope.columns[col_idx].column;
+            let mut values = Vec::with_capacity(list.len());
+            for lit in list {
+                let val = lit.to_value();
+                if let Some(vt) = val.data_type()
+                    && vt != col.data_type
+                {
+                    return Err(DbError::new(
+                        ErrorKind::TypeMismatch,
+                        format!(
+                            "Type mismatch in IN list: column '{}' is {}, got {}",
+                            col.name, col.data_type, vt
+                        ),
+                    ));
+                }
+                values.push(val);
+            }
+            Ok(BoundPredicate::InList {
+                col_idx,
+                values,
+                negated: *negated,
+            })
+        }
+        Predicate::Between {
+            column,
+            low,
+            high,
+            negated,
+        } => {
+            let col_idx = scope.resolve(column, clause)?;
+            let col = &scope.columns[col_idx].column;
+            if col.data_type == DataType::Boolean {
+                return Err(DbError::new(
+                    ErrorKind::TypeMismatch,
+                    format!("BETWEEN is not supported for BOOLEAN column '{}'", col.name),
+                ));
+            }
+            let low_val = low.to_value();
+            let high_val = high.to_value();
+            for v in [&low_val, &high_val] {
+                if let Some(vt) = v.data_type()
+                    && vt != col.data_type
+                {
+                    return Err(DbError::new(
+                        ErrorKind::TypeMismatch,
+                        format!(
+                            "Type mismatch in BETWEEN: column '{}' is {}, got {}",
+                            col.name, col.data_type, vt
+                        ),
+                    ));
+                }
+            }
+            Ok(BoundPredicate::Between {
+                col_idx,
+                low: low_val,
+                high: high_val,
+                negated: *negated,
+            })
+        }
         Predicate::And { left, right } => Ok(BoundPredicate::And(
-            Box::new(validate_predicate(schema, left)?),
-            Box::new(validate_predicate(schema, right)?),
+            Box::new(validate_predicate_scoped(scope, left, clause)?),
+            Box::new(validate_predicate_scoped(scope, right, clause)?),
         )),
         Predicate::Or { left, right } => Ok(BoundPredicate::Or(
-            Box::new(validate_predicate(schema, left)?),
-            Box::new(validate_predicate(schema, right)?),
+            Box::new(validate_predicate_scoped(scope, left, clause)?),
+            Box::new(validate_predicate_scoped(scope, right, clause)?),
         )),
-        Predicate::Not { expr } => Ok(BoundPredicate::Not(Box::new(validate_predicate(
-            schema, expr,
+        Predicate::Not { expr } => Ok(BoundPredicate::Not(Box::new(validate_predicate_scoped(
+            scope, expr, clause,
         )?))),
     }
 }
 
-/// Resolves `ORDER BY` columns against the table schema.
+/// Resolves `ORDER BY` columns against a single table schema.
 pub fn validate_order_by(
     schema: &TableSchema,
     items: &[OrderByItem],
 ) -> Result<Vec<(usize, bool)>, DbError> {
+    let scope = ScopedSchema::single(schema, None);
     let mut resolved = Vec::with_capacity(items.len());
     for item in items {
-        let Some(idx) = schema.column_index(&item.column) else {
-            return Err(DbError::new(
-                ErrorKind::ColumnNotFound,
-                format!(
-                    "Column '{}' in ORDER BY clause does not exist in table '{}'",
-                    item.column, schema.name
-                ),
-            ));
-        };
+        let idx = scope.resolve(&item.column, "ORDER BY clause")?;
         resolved.push((idx, item.descending));
     }
     Ok(resolved)
@@ -458,6 +775,110 @@ pub fn validate_update(
     Ok((bound, predicate))
 }
 
+/// Evaluates two typed values with a comparison operator using SQL three-valued NULL logic.
+pub fn compare_values_tri(left: &Value, op: CompareOp, right: &Value) -> TriBool {
+    let matched = match (left, right) {
+        (Value::Null, _) | (_, Value::Null) => return TriBool::Unknown,
+        (Value::Integer(a), Value::Integer(b)) => match op {
+            CompareOp::Eq => a == b,
+            CompareOp::NotEq => a != b,
+            CompareOp::Lt => a < b,
+            CompareOp::LtEq => a <= b,
+            CompareOp::Gt => a > b,
+            CompareOp::GtEq => a >= b,
+        },
+        (Value::Text(a), Value::Text(b)) => match op {
+            CompareOp::Eq => a == b,
+            CompareOp::NotEq => a != b,
+            CompareOp::Lt => a < b,
+            CompareOp::LtEq => a <= b,
+            CompareOp::Gt => a > b,
+            CompareOp::GtEq => a >= b,
+        },
+        (Value::Boolean(a), Value::Boolean(b)) => match op {
+            CompareOp::Eq => a == b,
+            CompareOp::NotEq => a != b,
+            CompareOp::Lt | CompareOp::LtEq | CompareOp::Gt | CompareOp::GtEq => false,
+        },
+        _ => false,
+    };
+    if matched {
+        TriBool::True
+    } else {
+        TriBool::False
+    }
+}
+
+/// Linear-time / polynomial-bounded SQL LIKE matcher (`%` = 0+ chars, `_` = 1 char, optional ESCAPE).
+pub fn sql_like_match(text: &str, pattern: &str, escape: Option<char>) -> bool {
+    #[derive(Clone, Copy)]
+    enum Pat {
+        AnySeq,
+        AnyOne,
+        Literal(char),
+    }
+    let mut pats = Vec::new();
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        if escape == Some(c) {
+            if let Some(next_c) = chars.next() {
+                pats.push(Pat::Literal(next_c));
+            } else {
+                pats.push(Pat::Literal(c));
+            }
+        } else if c == '%' {
+            if !matches!(pats.last(), Some(Pat::AnySeq)) {
+                pats.push(Pat::AnySeq);
+            }
+        } else if c == '_' {
+            pats.push(Pat::AnyOne);
+        } else {
+            pats.push(Pat::Literal(c));
+        }
+    }
+
+    let t: Vec<char> = text.chars().collect();
+    let mut ti = 0usize;
+    let mut pi = 0usize;
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti = 0usize;
+
+    while ti < t.len() {
+        if pi < pats.len() {
+            match pats[pi] {
+                Pat::Literal(ch) if ch == t[ti] => {
+                    ti += 1;
+                    pi += 1;
+                    continue;
+                }
+                Pat::AnyOne => {
+                    ti += 1;
+                    pi += 1;
+                    continue;
+                }
+                Pat::AnySeq => {
+                    star_pi = Some(pi);
+                    pi += 1;
+                    star_ti = ti;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        if let Some(sp) = star_pi {
+            star_ti += 1;
+            ti = star_ti;
+            pi = sp + 1;
+        } else {
+            return false;
+        }
+    }
+    while pi < pats.len() && matches!(pats[pi], Pat::AnySeq) {
+        pi += 1;
+    }
+    pi == pats.len()
+}
+
 /// Evaluates a schema-bound predicate against a row using SQL three-valued logic.
 pub fn eval_predicate_tri(row: &Row, predicate: &BoundPredicate) -> TriBool {
     match predicate {
@@ -470,37 +891,67 @@ pub fn eval_predicate_tri(row: &Row, predicate: &BoundPredicate) -> TriBool {
             }
         }
         BoundPredicate::Compare { col_idx, op, value } => {
+            compare_values_tri(&row.values[*col_idx], *op, value)
+        }
+        BoundPredicate::CompareColumns {
+            left_idx,
+            op,
+            right_idx,
+        } => compare_values_tri(&row.values[*left_idx], *op, &row.values[*right_idx]),
+        BoundPredicate::Like {
+            col_idx,
+            pattern,
+            escape,
+            negated,
+        } => match &row.values[*col_idx] {
+            Value::Null => TriBool::Unknown,
+            Value::Text(s) => {
+                let matched = sql_like_match(s, pattern, *escape);
+                let out = if *negated { !matched } else { matched };
+                if out { TriBool::True } else { TriBool::False }
+            }
+            _ => TriBool::False,
+        },
+        BoundPredicate::InList {
+            col_idx,
+            values,
+            negated,
+        } => {
             let cell = &row.values[*col_idx];
-            let matched = match (cell, value) {
-                (Value::Null, _) | (_, Value::Null) => return TriBool::Unknown,
-                (Value::Integer(a), Value::Integer(b)) => match op {
-                    CompareOp::Eq => a == b,
-                    CompareOp::NotEq => a != b,
-                    CompareOp::Lt => a < b,
-                    CompareOp::LtEq => a <= b,
-                    CompareOp::Gt => a > b,
-                    CompareOp::GtEq => a >= b,
-                },
-                (Value::Text(a), Value::Text(b)) => match op {
-                    CompareOp::Eq => a == b,
-                    CompareOp::NotEq => a != b,
-                    CompareOp::Lt => a < b,
-                    CompareOp::LtEq => a <= b,
-                    CompareOp::Gt => a > b,
-                    CompareOp::GtEq => a >= b,
-                },
-                (Value::Boolean(a), Value::Boolean(b)) => match op {
-                    CompareOp::Eq => a == b,
-                    CompareOp::NotEq => a != b,
-                    CompareOp::Lt | CompareOp::LtEq | CompareOp::Gt | CompareOp::GtEq => false,
-                },
-                _ => false,
-            };
-            if matched {
+            if cell.is_null() {
+                return TriBool::Unknown;
+            }
+            let mut saw_null = false;
+            for item in values {
+                if item.is_null() {
+                    saw_null = true;
+                } else if cell == item {
+                    return if *negated {
+                        TriBool::False
+                    } else {
+                        TriBool::True
+                    };
+                }
+            }
+            if saw_null {
+                TriBool::Unknown
+            } else if *negated {
                 TriBool::True
             } else {
                 TriBool::False
             }
+        }
+        BoundPredicate::Between {
+            col_idx,
+            low,
+            high,
+            negated,
+        } => {
+            let cell = &row.values[*col_idx];
+            let ge_low = compare_values_tri(cell, CompareOp::GtEq, low);
+            let le_high = compare_values_tri(cell, CompareOp::LtEq, high);
+            let within = ge_low.and(le_high);
+            if *negated { within.negate() } else { within }
         }
         BoundPredicate::And(left, right) => {
             eval_predicate_tri(row, left).and(eval_predicate_tri(row, right))

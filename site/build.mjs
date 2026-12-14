@@ -3,6 +3,7 @@
 // Assembles editorial pages, searchable documentation portal, benchmark artifacts, and
 // the compiled WebAssembly Playground into dist/.
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -23,6 +24,7 @@ import { renderSupport } from "./pages/support.mjs";
 import { loadBenchmarks } from "./lib/bench.mjs";
 import { loadRoadmap } from "./lib/roadmap.mjs";
 import { renderNotFound } from "./pages/not-found.mjs";
+import { renderWebStudioPage } from "./studio-web/page.mjs";
 import { ROUTES } from "./lib/routes.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -57,6 +59,14 @@ function copyDir(src, dest) {
   }
 }
 
+function sha256Hex(bufferOrString) {
+  return crypto.createHash("sha256").update(bufferOrString).digest("hex");
+}
+
+function shortHash(bufferOrString) {
+  return sha256Hex(bufferOrString).slice(0, 10);
+}
+
 /** Facts about this build, derived from the repository rather than typed by hand. */
 function siteFacts() {
   const cargo = fs.readFileSync(path.join(ROOT, "Cargo.toml"), "utf8");
@@ -76,6 +86,7 @@ function siteFacts() {
   }
   return {
     engineVersion,
+    formatVersion: Number(formatVersion),
     formatLabel: `RUSTDB01 v${formatVersion}`,
     commit,
     commitShort: commit.slice(0, 7),
@@ -91,7 +102,20 @@ function main() {
     );
   }
 
-  const wasmBytes = fs.statSync(wasmBinaryPath).size;
+  const wasmBuffer = fs.readFileSync(wasmBinaryPath);
+  if (
+    wasmBuffer.length < 8 ||
+    wasmBuffer[0] !== 0x00 ||
+    wasmBuffer[1] !== 0x61 ||
+    wasmBuffer[2] !== 0x73 ||
+    wasmBuffer[3] !== 0x6d
+  ) {
+    throw new Error(
+      `Invalid WebAssembly binary at ${wasmBinaryPath}: missing 00 61 73 6d Wasm magic header.`
+    );
+  }
+  const wasmBytes = wasmBuffer.length;
+  const wasmSha256 = sha256Hex(wasmBuffer);
   const wasmSizeKb = `${Math.round(wasmBytes / 1024)} KB`;
 
   const legacyManifest = readJson("benchmarks/results/latest/manifest.json");
@@ -157,6 +181,11 @@ function main() {
       path.join(DIST, "benchmarks/raw/results.json")
     );
   }
+  const wasmBenchPath = path.join(ROOT, "benchmarks/results/wasm-latest.json");
+  const wasmBench = fs.existsSync(wasmBenchPath) ? readJson("benchmarks/results/wasm-latest.json") : null;
+  if (wasmBench) {
+    copyFileSafe(wasmBenchPath, path.join(DIST, "benchmarks/raw/wasm-latest.json"));
+  }
   for (const file of ["manifest.json", "metrics.json", "correctness.json"]) {
     const legacySrc = path.join(ROOT, "benchmarks/results/latest", file);
     if (fs.existsSync(legacySrc)) {
@@ -166,7 +195,7 @@ function main() {
 
   // 4. Render primary editorial pages
   writeOut("index.html", renderHome(ctx));
-  writeOut("benchmarks/index.html", renderBenchmarks({ bench, site, legacyManifest }));
+  writeOut("benchmarks/index.html", renderBenchmarks({ bench, site, legacyManifest, wasmBench }));
   writeOut("downloads/index.html", renderDownloads(ctx));
   writeOut("release-manifest.json", `${JSON.stringify(releaseManifest, null, 2)}\n`);
   writeOut("studio/index.html", renderStudio(ctx));
@@ -273,46 +302,78 @@ function main() {
 
   writeOut("search-index.json", JSON.stringify(searchIndex));
 
-  // 6. Assemble /playground/ wrapping the real web/ Workbench + compiled web/wasm/
-  copyFileSafe(path.join(ROOT, "web/styles.css"), path.join(DIST, "playground/styles.css"));
-  copyFileSafe(path.join(ROOT, "web/app.js"), path.join(DIST, "playground/app.js"));
-  copyFileSafe(path.join(ROOT, "web/transport.js"), path.join(DIST, "playground/transport.js"));
+  // 6. Assemble /playground/ as the dedicated browser-first RustDB Web Studio IDE
+  // Keep stable /playground/wasm/* paths for the homepage lazy SQL lab while serving
+  // content-hashed immutable assets + build manifest for the dedicated Web Studio Worker.
   copyFileSafe(wasmJsPath, path.join(DIST, "playground/wasm/rustdb_wasm.js"));
   copyFileSafe(wasmBinaryPath, path.join(DIST, "playground/wasm/rustdb_wasm_bg.wasm"));
 
-  const rawWorkbenchHtml = fs.readFileSync(path.join(ROOT, "web/index.html"), "utf8");
-  const portalHeadInject = `  <meta name="description" content="Run RustDB SQL in a browser with WebAssembly and browser-local database storage.">
-  <link rel="canonical" href="${ORIGIN}/playground/">
-  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
-  <script src="/assets/theme-init.js"></script>
-  <link rel="stylesheet" href="./styles.css">
-  <link rel="stylesheet" href="/assets/playground-chrome.css">
-  <script src="/assets/playground-mode.js"></script>`;
-  const portalBarHtml = `  <nav class="portal-nav-strip" aria-label="RustDB portal navigation">
-    <div class="portal-nav-links">
-      <a class="portal-nav-brand" href="/">RustDB</a>
-      <a href="/docs/">Docs</a>
-      <a href="/benchmarks/">Benchmarks</a>
-      <a href="/downloads/">Downloads</a>
-      <a href="/roadmap/">Roadmap</a>
-      <a href="/studio/">Local Studio</a>
-      <a href="/support/">Support</a>
-    </div>
-    <div class="portal-sandbox-note">
-      <strong>Browser sandbox (${wasmSizeKb} pure-Rust WASM):</strong> data stays locally in this browser's IndexedDB. Export <code>.rdb</code> anytime.
-    </div>
-  </nav>
+  const wasmJsBuffer = fs.readFileSync(wasmJsPath);
+  const wasmHash = wasmSha256.slice(0, 10);
+  const glueHash = shortHash(wasmJsBuffer);
+  const wasmAssetFile = `rustdb_wasm_bg.${wasmHash}.wasm`;
+  const glueAssetFile = `rustdb_wasm.${glueHash}.js`;
+  copyFileSafe(wasmBinaryPath, path.join(DIST, "playground/assets", wasmAssetFile));
+  copyFileSafe(wasmJsPath, path.join(DIST, "playground/assets", glueAssetFile));
 
-  <header class="topbar" role="banner">`;
+  const studioCssBuf = fs.readFileSync(path.join(ROOT, "site/studio-web/studio.css"));
+  const cssHash = shortHash(studioCssBuf);
+  const studioCssFile = `studio.${cssHash}.css`;
+  copyFileSafe(
+    path.join(ROOT, "site/studio-web/studio.css"),
+    path.join(DIST, "playground/assets", studioCssFile)
+  );
 
-  let playgroundHtml = rawWorkbenchHtml
-    .replace("<title>RustDB Workbench</title>", "<title>Playground | RustDB</title>")
-    .replace('  <link rel="stylesheet" href="./styles.css">', portalHeadInject)
-    .replace('  <header class="topbar" role="banner">', portalBarHtml);
+  const workerBuild = buildSync({
+    entryPoints: [path.join(ROOT, "site/studio-web/worker.mjs")],
+    bundle: true,
+    format: "esm",
+    minify: true,
+    write: false,
+    legalComments: "eof",
+  });
+  const workerCode = workerBuild.outputFiles[0].contents;
+  const workerHash = shortHash(workerCode);
+  const workerAssetFile = `worker.${workerHash}.js`;
+  writeOut(`playground/assets/${workerAssetFile}`, Buffer.from(workerCode));
 
-  if (!playgroundHtml.includes("portal-nav-strip") || !playgroundHtml.includes("playground-mode.js")) {
-    throw new Error("Failed to transform web/index.html into dist/playground/index.html.");
-  }
+  const appBuild = buildSync({
+    entryPoints: [path.join(ROOT, "site/studio-web/app.mjs")],
+    bundle: true,
+    format: "esm",
+    minify: true,
+    write: false,
+    legalComments: "eof",
+  });
+  const appCode = appBuild.outputFiles[0].contents;
+  const appHash = shortHash(appCode);
+  const appAssetFile = `studio.${appHash}.js`;
+  writeOut(`playground/assets/${appAssetFile}`, Buffer.from(appCode));
+
+  const studioManifest = {
+    buildId: `${site.commitShort}-${wasmHash}`,
+    engineVersion: site.engineVersion,
+    commit: site.commit,
+    protocolVersion: 2,
+    formatMagic: "RUSTDB01",
+    formatVersion: site.formatVersion,
+    wasmUrl: `/playground/assets/${wasmAssetFile}`,
+    glueUrl: `/playground/assets/${glueAssetFile}`,
+    workerUrl: `/playground/assets/${workerAssetFile}`,
+    appUrl: `/playground/assets/${appAssetFile}`,
+    cssUrl: `/playground/assets/${studioCssFile}`,
+    wasmBytes,
+    wasmSha256,
+  };
+  writeOut("playground/manifest.json", `${JSON.stringify(studioManifest, null, 2)}\n`);
+
+  const playgroundHtml = renderWebStudioPage({
+    manifest: studioManifest,
+    cssUrl: studioManifest.cssUrl,
+    appUrl: studioManifest.appUrl,
+    workerUrl: studioManifest.workerUrl,
+    manifestUrl: "/playground/manifest.json",
+  });
   writeOut("playground/index.html", playgroundHtml);
 
   // 7. Sitemap & robots.txt
@@ -346,10 +407,10 @@ ${canonicalUrls.map((u) => `  <url><loc>${ORIGIN}${u}</loc></url>`).join("\n")}
 
 function docsIntro(hasDownloads) {
   return `<ol class="task-list" aria-label="Start with a task">
-  <li><a href="${ROUTES.install}">Install RustDB</a><span>${hasDownloads ? "Download the macOS installer or build the CLI and Studio server from source." : "Build the CLI and Studio server from source."}</span></li>
-  <li><a href="${ROUTES.quickstart}">Run your first query</a><span>Create a database file, add a table and rows, query them, and check they persist.</span></li>
-  <li><a href="${ROUTES.compatibility}">Read supported SQL</a><span>What the parser accepts today, what it rejects, and the hard limits.</span></li>
-  <li><a href="${ROUTES.troubleshooting}">Fix a problem</a><span>Exit codes, lock conflicts, and common error messages.</span></li>
+  <li><a href="/playground/">Run SQL in your browser</a><span>Zero install: create local databases, run SQL, inspect visual EXPLAIN plans, and export portable .rdb backups in WebAssembly.</span></li>
+  <li><a href="${ROUTES.quickstart}">Quickstart (Browser &amp; CLI)</a><span>Run your first query in the browser or create a native .rdb file and verify persistence across restarts.</span></li>
+  <li><a href="${ROUTES.install}">Install native RustDB</a><span>${hasDownloads ? "Download the macOS installer or build the CLI and Studio server from source." : "Build the CLI and Studio server from source."}</span></li>
+  <li><a href="${ROUTES.compatibility}">Read supported SQL &amp; limits</a><span>Exact DDL, JOIN, aggregate, transaction, index, KV, and storage capabilities verified at this commit.</span></li>
 </ol>`;
 }
 
@@ -382,7 +443,7 @@ function verifyDist(distDir) {
 
   for (const f of textFiles) {
     // Skip generated wasm-bindgen glue from em-dash/style checks
-    if (f.endsWith("rustdb_wasm.js")) continue;
+    if (/rustdb_wasm(\.[a-f0-9]+)?\.js$/.test(f)) continue;
     const text = fs.readFileSync(f, "utf8");
     const rel = path.relative(distDir, f);
     if (privatePattern.test(text)) {

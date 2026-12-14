@@ -1,0 +1,187 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-14T22:28:59.856Z",
+  "provenance": {
+    "source_commit": "8df447b903c9699690f319b07d38e4c4bcbca1bc",
+    "engine_version": "0.1.0",
+    "build_id": "60a3508-806ab0e3e9",
+    "wasm_bytes": 722862,
+    "wasm_sha256": "806ab0e3e95a2ce5f3a1783ce4b896c12cbc51fecf523274d463656052c56319",
+    "browser": "Chrome/159.0.8154.59",
+    "user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+    "os": "darwin 27.2.0 (arm64)",
+    "cpu": "Apple M1",
+    "cpu_cores": 8,
+    "ram_gib": 8,
+    "dataset": "200 users + 500 orders (700 total rows, RUSTDB01 v2 snapshot)",
+    "snapshot_bytes": 27153,
+    "timer_notes": "Query workloads batch 15-50 identical executions per sample and divide by batch size to overcome browser 100 us Spectre timer coarsening; includes JS/Wasm JSON wire boundary."
+  },
+  "workloads": [
+    {
+      "id": "W01-wasm-cold-init",
+      "name": "Cold Wasm fetch + compile + instantiate",
+      "operator": "WebAssembly.compile + wasm-bindgen init",
+      "unit": "ms",
+      "trials": 5,
+      "total_samples": 5,
+      "p50_ms": 6,
+      "p95_ms": 12.2,
+      "p99_ms": 12.2,
+      "samples_ms": [
+        12.2,
+        6.5,
+        6,
+        5.8,
+        5.2
+      ],
+      "correctness_verified": true
+    },
+    {
+      "id": "W02-pk-point-lookup",
+      "name": "Primary-key point lookup (500 rows)",
+      "operator": "PrimaryKeyIndexScan (O(1) hash)",
+      "unit": "us",
+      "trials": 5,
+      "total_samples": 50,
+      "rows_returned": 1,
+      "rows_scanned": 1,
+      "p50_us": 44,
+      "p95_us": 58,
+      "p99_us": 64,
+      "trial_medians_us": [
+        52,
+        44,
+        44,
+        44,
+        42
+      ],
+      "correctness_verified": true
+    },
+    {
+      "id": "W03-seq-scan-eq",
+      "name": "Unindexed equality filter (500 rows)",
+      "operator": "SeqScan + Filter",
+      "unit": "us",
+      "trials": 5,
+      "total_samples": 50,
+      "rows_returned": 5,
+      "rows_scanned": 500,
+      "p50_us": 56,
+      "p95_us": 64,
+      "p99_us": 68,
+      "trial_medians_us": [
+        56,
+        56,
+        56,
+        56,
+        52
+      ],
+      "correctness_verified": true
+    },
+    {
+      "id": "W04-btree-index-eq",
+      "name": "Secondary B-Tree index equality (500 rows)",
+      "operator": "SecondaryIndexScan (O(log N))",
+      "unit": "us",
+      "trials": 5,
+      "total_samples": 50,
+      "rows_returned": 5,
+      "rows_scanned": 5,
+      "p50_us": 44,
+      "p95_us": 48,
+      "p99_us": 48,
+      "trial_medians_us": [
+        46,
+        46,
+        46,
+        44,
+        44
+      ],
+      "correctness_verified": true
+    },
+    {
+      "id": "W05-seq-scan-range",
+      "name": "Unindexed BETWEEN range filter (500 rows)",
+      "operator": "SeqScan + Filter",
+      "unit": "us",
+      "trials": 5,
+      "total_samples": 50,
+      "rows_returned": 100,
+      "rows_scanned": 500,
+      "p50_us": 180,
+      "p95_us": 184,
+      "p99_us": 188,
+      "trial_medians_us": [
+        184,
+        180,
+        180,
+        180,
+        180
+      ],
+      "correctness_verified": true
+    },
+    {
+      "id": "W06-btree-index-range",
+      "name": "Secondary B-Tree index BETWEEN range (500 rows)",
+      "operator": "SecondaryIndexRangeScan (O(log N + K))",
+      "unit": "us",
+      "trials": 5,
+      "total_samples": 50,
+      "rows_returned": 100,
+      "rows_scanned": 100,
+      "p50_us": 172,
+      "p95_us": 176,
+      "p99_us": 176,
+      "trial_medians_us": [
+        172,
+        172,
+        172,
+        172,
+        172
+      ],
+      "correctness_verified": true
+    },
+    {
+      "id": "W07-hash-join-group-by",
+      "name": "INNER JOIN (200x500) + GROUP BY + SUM + ORDER BY",
+      "operator": "HashInnerJoin + GroupAggregate + Sort",
+      "unit": "us",
+      "trials": 5,
+      "total_samples": 50,
+      "rows_returned": 4,
+      "rows_scanned": 700,
+      "p50_us": 280,
+      "p95_us": 293.333,
+      "p99_us": 300,
+      "trial_medians_us": [
+        280,
+        280,
+        280,
+        280,
+        280
+      ],
+      "correctness_verified": true
+    },
+    {
+      "id": "W08-indexeddb-snapshot-commit",
+      "name": "Durable IndexedDB atomic snapshot commit",
+      "operator": "IDBTransaction readwrite + oncomplete",
+      "unit": "ms",
+      "trials": 5,
+      "total_samples": 5,
+      "snapshot_bytes": 27153,
+      "p50_ms": 0.3,
+      "p95_ms": 0.7,
+      "p99_ms": 0.7,
+      "samples_ms": [
+        0.7,
+        0.3,
+        0.4,
+        0.3,
+        0.3
+      ],
+      "correctness_verified": true
+    }
+  ]
+}

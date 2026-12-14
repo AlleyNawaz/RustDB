@@ -202,7 +202,7 @@ function renderPanel({ id, kicker, title, operationNote, configSummary, takeaway
 </section>`;
 }
 
-export function renderBenchmarks({ bench, site, legacyManifest }) {
+export function renderBenchmarks({ bench, site, legacyManifest, wasmBench = null }) {
   const reproduceCode = codeBlock({
     lang: "bash",
     label: "Terminal",
@@ -216,7 +216,49 @@ BENCH_SMOKE=1 ./benchmarks/run.sh`,
   });
 
   if (bench.state !== "ok") {
-    const content = `
+    const wasmSection = wasmBench
+    ? `<section class="section" aria-labelledby="wasm-bench">
+    <div class="section-head">
+      <h2 id="wasm-bench">Browser WebAssembly benchmarks</h2>
+      <p>Measured directly inside headless ${escapeHtml(wasmBench.provenance.browser)} on ${escapeHtml(wasmBench.provenance.cpu)} (${escapeHtml(wasmBench.provenance.os)}) using the actual compiled pure-Rust <code>rustdb-wasm</code> binary (${fmtBytes(wasmBench.provenance.wasm_bytes)}). These numbers include JavaScript/Wasm JSON boundary crossing and are reported separately from native embedded C/Rust benchmarks.</p>
+    </div>
+    ${tableScroll(
+      "Browser WebAssembly benchmark measurements",
+      `<table class="data">
+        <thead>
+          <tr>
+            <th scope="col">ID</th>
+            <th scope="col">Workload</th>
+            <th scope="col">Physical operator</th>
+            <th scope="col" class="num">Median (p50)</th>
+            <th scope="col" class="num">p95</th>
+            <th scope="col" class="num">Rows scanned</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${wasmBench.workloads
+            .map((w) => {
+              const p50 = w.unit === "ms" ? `${w.p50_ms} ms` : `${w.p50_us} us`;
+              const p95 = w.unit === "ms" ? `${w.p95_ms} ms` : `${w.p95_us} us`;
+              const scanned = w.rows_scanned != null ? fmtInt(w.rows_scanned) : "N/A";
+              return `<tr>
+                <td class="mono">${escapeHtml(w.id)}</td>
+                <td>${escapeHtml(w.name)}</td>
+                <td><code>${escapeHtml(w.operator)}</code></td>
+                <td class="num mono">${escapeHtml(p50)}</td>
+                <td class="num mono">${escapeHtml(p95)}</td>
+                <td class="num mono">${escapeHtml(scanned)}</td>
+              </tr>`;
+            })
+            .join("")}
+        </tbody>
+      </table>`
+    )}
+    <p class="meta">Dataset: ${escapeHtml(wasmBench.provenance.dataset)} (${fmtBytes(wasmBench.provenance.snapshot_bytes)} snapshot). ${escapeHtml(wasmBench.provenance.timer_notes || "")} Raw JSON: <a href="/benchmarks/raw/wasm-latest.json">wasm-latest.json</a> · Reproduce: <code>node scripts/bench/run-wasm-bench.mjs</code>.</p>
+  </section>`
+    : "";
+
+  const content = `
 <section class="page-head">
   <div class="container">
     <span class="kicker">Benchmarks</span>
@@ -359,6 +401,48 @@ BENCH_SMOKE=1 ./benchmarks/run.sh`,
   </details>`
     : "";
 
+  const wasmSection = wasmBench
+    ? `<section class="section" aria-labelledby="wasm-bench">
+    <div class="section-head">
+      <h2 id="wasm-bench">Browser WebAssembly benchmarks</h2>
+      <p>Measured directly inside headless ${escapeHtml(wasmBench.provenance.browser)} on ${escapeHtml(wasmBench.provenance.cpu)} (${escapeHtml(wasmBench.provenance.os)}) using the actual compiled pure-Rust <code>rustdb-wasm</code> binary (${fmtBytes(wasmBench.provenance.wasm_bytes)}). These numbers include JavaScript/Wasm JSON boundary crossing and are reported separately from native embedded C/Rust benchmarks.</p>
+    </div>
+    ${tableScroll(
+      "Browser WebAssembly benchmark measurements",
+      `<table class="data">
+        <thead>
+          <tr>
+            <th scope="col">ID</th>
+            <th scope="col">Workload</th>
+            <th scope="col">Physical operator</th>
+            <th scope="col" class="num">Median (p50)</th>
+            <th scope="col" class="num">p95</th>
+            <th scope="col" class="num">Rows scanned</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${wasmBench.workloads
+            .map((w) => {
+              const p50 = w.unit === "ms" ? `${w.p50_ms} ms` : `${w.p50_us} us`;
+              const p95 = w.unit === "ms" ? `${w.p95_ms} ms` : `${w.p95_us} us`;
+              const scanned = w.rows_scanned != null ? fmtInt(w.rows_scanned) : "N/A";
+              return `<tr>
+                <td class="mono">${escapeHtml(w.id)}</td>
+                <td>${escapeHtml(w.name)}</td>
+                <td><code>${escapeHtml(w.operator)}</code></td>
+                <td class="num mono">${escapeHtml(p50)}</td>
+                <td class="num mono">${escapeHtml(p95)}</td>
+                <td class="num mono">${escapeHtml(scanned)}</td>
+              </tr>`;
+            })
+            .join("")}
+        </tbody>
+      </table>`
+    )}
+    <p class="meta">Dataset: ${escapeHtml(wasmBench.provenance.dataset)} (${fmtBytes(wasmBench.provenance.snapshot_bytes)} snapshot). ${escapeHtml(wasmBench.provenance.timer_notes || "")} Raw JSON: <a href="/benchmarks/raw/wasm-latest.json">wasm-latest.json</a> · Reproduce: <code>node scripts/bench/run-wasm-bench.mjs</code>.</p>
+  </section>`
+    : "";
+
   const content = `
 <section class="page-head">
   <div class="container">
@@ -471,8 +555,8 @@ BENCH_SMOKE=1 ./benchmarks/run.sh`,
           </tr>
           <tr>
             <th scope="row">Redis</th>
-            <td>${statusLabel("unavailable", "Not applicable today")}</td>
-            <td>Redis is a key-value store; RustDB currently exposes only relational SQL. A valid comparison waits for an explicit key-value command mode with matched persistence.</td>
+            <td>${statusLabel("unavailable", "Not executed")}</td>
+            <td>RustDB exposes a bounded in-engine SQL <code>KV</code> command set with TTL, not a networked RESP server. A valid comparison requires matching embedded/loopback boundaries and persistence settings.</td>
           </tr>
         </tbody>
       </table>`
@@ -534,6 +618,8 @@ BENCH_SMOKE=1 ./benchmarks/run.sh`,
       </table>`
     )}
   </section>
+
+  ${wasmSection}
 
   <section class="section" aria-labelledby="reproduce">
     <div class="section-head">

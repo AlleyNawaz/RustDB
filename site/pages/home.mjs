@@ -490,7 +490,7 @@ function renderRoadmapStrip(roadmap) {
 }
 
 export function renderHome({ site, bench, roadmap, wasmSizeKb, releases }) {
-  const primaryLabel = releases.length ? "Download for macOS" : "Install RustDB";
+  const nativeLabel = releases.length ? "Download for macOS" : "Install Native CLI";
 
   const content = `
 <!-- SECTION 01: DATA FOUNDRY HERO STAGE -->
@@ -499,16 +499,16 @@ export function renderHome({ site, bench, roadmap, wasmSizeKb, releases }) {
     <div class="hero-copy">
       <p class="hero-status-line">
         <span class="hero-status-marker">Developer preview</span>
-        <span class="mono">v${escapeHtml(site.engineVersion)} · ${escapeHtml(site.formatLabel)}</span>
+        <span class="mono">v${escapeHtml(site.engineVersion)} · ${escapeHtml(site.formatLabel)} / v2 CRC32</span>
         <a href="/changelog/">Changelog</a>
       </p>
       <h1 id="hero-h1" class="hero-title">A SQL database,<br>built in Rust.</h1>
-      <p class="hero-lead">Create typed tables, run SQL with an in-memory primary-key hash index, and persist records in one <code>.rdb</code> file across the CLI, local Studio, Rust code, or WebAssembly.</p>
+      <p class="hero-lead">Create local databases, run relational SQL with JOINs, aggregates, secondary B-Tree indexes, and transactions directly in your browser via pure-Rust WebAssembly, or persist portable <code>.rdb</code> files natively.</p>
       <div class="btn-row hero-actions">
-        <a class="btn btn-primary" href="/downloads/">${primaryLabel}</a>
-        <a class="btn btn-secondary" href="/playground/">Try SQL in your browser</a>
+        <a class="btn btn-primary" href="/playground/">Run SQL in your browser</a>
+        <a class="btn btn-secondary" href="/downloads/">${nativeLabel}</a>
       </div>
-      <p class="hero-safety">Honest preview scope: verified for learning and local single-file workloads, not production durability or remote multi-user access. <a href="${ROUTES.compatibility}">Read exact limits</a>.</p>
+      <p class="hero-safety">Zero install, zero signup, zero remote SQL server: local browser execution with IndexedDB persistence and portable <code>.rdb</code> backups. <a href="${ROUTES.compatibility}">Read exact capabilities &amp; limits</a>.</p>
     </div>
 
     <div class="core-stage-col">
@@ -581,38 +581,38 @@ ${renderSqlLabSection(wasmSizeKb)}
         <li>
           <span class="callout-num">01</span>
           <div>
-            <h3>Focused recursive-descent parser</h3>
-            <p>Supports <code>CREATE TABLE</code>, single-row <code>INSERT</code>, compound <code>WHERE</code>, <code>ORDER BY</code>, <code>LIMIT/OFFSET</code>, <code>UPDATE/DELETE</code> (requiring <code>WHERE</code>), and <code>EXPLAIN</code>.</p>
+            <h3>Hand-written recursive-descent SQL parser</h3>
+            <p>Supports <code>CREATE/ALTER/DROP TABLE</code>, multi-row <code>INSERT</code>, <code>INNER/LEFT JOIN</code>, <code>GROUP BY</code>, aggregates, <code>LIKE/IN/BETWEEN</code>, <code>BEGIN/COMMIT/ROLLBACK/SAVEPOINT</code>, <code>EXPLAIN</code>, and bounded <code>KV</code> commands.</p>
             <a href="${ROUTES.sqlOverview}">SQL reference</a>
           </div>
         </li>
         <li>
           <span class="callout-num">02</span>
           <div>
-            <h3>Candidate-copy constraint validation</h3>
-            <p>Writes clone state in memory, enforce <code>INTEGER</code>/<code>TEXT</code>/<code>BOOLEAN</code> types, <code>NOT NULL</code>, and single-column <code>PRIMARY KEY</code> before touching disk.</p>
+            <h3>Strict candidate-copy constraint validation</h3>
+            <p>Writes stage in memory and enforce strict <code>INTEGER</code>/<code>TEXT</code>/<code>BOOLEAN</code> types, <code>PRIMARY KEY</code>, <code>NOT NULL</code>, <code>UNIQUE</code>, <code>DEFAULT</code>, <code>CHECK</code>, and <code>FOREIGN KEY</code> before committing.</p>
             <a href="/docs/sql/errors/">Error codes &amp; validation</a>
           </div>
         </li>
         <li>
           <span class="callout-num">03</span>
           <div>
-            <h3>Rebuilt primary-key hash index</h3>
-            <p>Equality filters on the primary key execute via <code>PrimaryKeyIndexScan</code> instead of scanning every row in the table.</p>
+            <h3>PK hash index + ordered B-Tree secondary indexes</h3>
+            <p>Primary-key lookups use <code>PrimaryKeyIndexScan</code> (O(1) hash), and <code>CREATE [UNIQUE] INDEX</code> accelerates equality and range filters via <code>SecondaryIndexScan</code> / <code>SecondaryIndexRangeScan</code>.</p>
             <a href="/docs/concepts/architecture/">Engine architecture</a>
           </div>
         </li>
         <li>
           <span class="callout-num">04</span>
           <div>
-            <h3>Atomic single-file snapshot writes</h3>
-            <p>Encodes the full snapshot to a sibling temp file, calls <code>sync_all</code>, and renames over <code>.rdb</code> under an advisory <code>.lock</code>.</p>
+            <h3>Portable single-file RUSTDB01 v1/v2 snapshots</h3>
+            <p>Preserves v1 format byte-for-byte and upgrades to IEEE CRC32-checksummed v2 automatically for extended constraints, indexes, and KV entries across native disk and browser IndexedDB.</p>
             <a href="${ROUTES.fileFormat}">File format spec</a>
           </div>
         </li>
       </ol>
 
-      <p class="scope-footnote"><strong>Verified boundaries today:</strong> <code>JOIN</code>, <code>GROUP BY</code>, aggregates, <code>LIKE</code>, <code>ALTER</code>, <code>DROP</code>, engine-level <code>FOREIGN KEY</code>/<code>UNIQUE</code>, multi-statement transactions, and WAL are not implemented yet. Tables cap at 10,000 rows and Studio binds loopback <code>127.0.0.1</code> only.</p>
+      <p class="scope-footnote"><strong>Verified boundaries today:</strong> Subqueries, CTEs (<code>WITH</code>), <code>UNION</code>, window functions, <code>RIGHT/FULL JOIN</code>, arithmetic expressions, composite keys, page-level WAL/B+Tree disk storage, and Postgres/MySQL wire protocols are not implemented yet. Tables cap at 10,000 rows and local Studio binds loopback <code>127.0.0.1</code> only.</p>
     </div>
   </div>
 </section>

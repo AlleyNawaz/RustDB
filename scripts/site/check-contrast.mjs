@@ -10,10 +10,12 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const css = fs.readFileSync(path.join(ROOT, "site/assets/site.css"), "utf8");
 
-function block(selector) {
-  const idx = css.indexOf(`${selector} {`);
-  if (idx < 0) throw new Error(`token block "${selector}" not found in site/assets/site.css`);
-  const body = css.slice(idx, css.indexOf("}", idx));
+const STUDIO_CSS = fs.readFileSync(path.join(ROOT, "site/studio-web/studio.css"), "utf8");
+
+function blockFrom(source, selector, label) {
+  const idx = source.indexOf(`${selector} {`);
+  if (idx < 0) throw new Error(`token block "${selector}" not found in ${label}`);
+  const body = source.slice(idx, source.indexOf("}", idx));
   const tokens = {};
   for (const m of body.matchAll(/--([a-z0-9-]+):\s*(#[0-9a-f]{6})\s*;/gi)) {
     tokens[m[1]] = m[2];
@@ -21,8 +23,13 @@ function block(selector) {
   return tokens;
 }
 
-const dark = block(':root,\n[data-theme="dark"]');
-const light = { ...dark, ...block('[data-theme="light"]') };
+const dark = blockFrom(css, ':root,\n[data-theme="dark"]', "site/assets/site.css");
+const light = { ...dark, ...blockFrom(css, '[data-theme="light"]', "site/assets/site.css") };
+const studioDark = blockFrom(STUDIO_CSS, ':root,\n[data-theme="dark"]', "site/studio-web/studio.css");
+const studioLight = {
+  ...studioDark,
+  ...blockFrom(STUDIO_CSS, '[data-theme="light"]', "site/studio-web/studio.css"),
+};
 
 function lum(hex) {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -75,18 +82,56 @@ const PAIRS = [
   ["chart-range", "surface", 3.0, "range whisker & median mark"],
 ];
 
+const STUDIO_PAIRS = [
+  ["ws-text", "ws-canvas", 4.5, "Studio primary text on editor canvas"],
+  ["ws-text", "ws-sidebar", 4.5, "Studio primary text on explorer sidebar"],
+  ["ws-text", "ws-surface", 4.5, "Studio primary text on cards/dialogs"],
+  ["ws-text", "ws-elevated", 4.5, "Studio primary text on elevated controls"],
+  ["ws-secondary", "ws-canvas", 4.5, "Studio secondary text on canvas"],
+  ["ws-secondary", "ws-sidebar", 4.5, "Studio secondary text on sidebar"],
+  ["ws-secondary", "ws-surface", 4.5, "Studio secondary text on panels"],
+  ["ws-muted", "ws-canvas", 4.5, "Studio metadata on canvas"],
+  ["ws-muted", "ws-sidebar", 4.5, "Studio metadata on sidebar"],
+  ["ws-muted", "ws-surface", 4.5, "Studio metadata on surface"],
+  ["ws-accent", "ws-canvas", 4.5, "Studio accent on canvas"],
+  ["ws-accent", "ws-surface", 4.5, "Studio accent on panel"],
+  ["ws-accent-ink", "ws-accent", 4.5, "Studio primary CTA text"],
+  ["ws-accent-ink", "ws-accent-hover", 4.5, "Studio primary CTA text on hover"],
+  ["ws-text", "ws-accent-wash", 4.5, "Studio active selection text"],
+  ["ws-success", "ws-success-wash", 4.5, "Studio Ready pill"],
+  ["ws-warning", "ws-warning-wash", 4.5, "Studio warning pill/banner"],
+  ["ws-danger", "ws-danger-wash", 4.5, "Studio error pill/banner"],
+  ["ws-signal", "ws-signal-wash", 4.5, "Studio signal/index badge"],
+  ["ws-signal", "ws-canvas", 4.5, "Studio boolean cell on canvas"],
+  ["hl-kw", "ws-canvas", 4.5, "SQL keyword token"],
+  ["hl-type", "ws-canvas", 4.5, "SQL type token"],
+  ["hl-str", "ws-canvas", 4.5, "SQL string token"],
+  ["hl-num", "ws-canvas", 4.5, "SQL number token"],
+  ["hl-cmt", "ws-canvas", 4.5, "SQL comment token"],
+  ["hl-op", "ws-canvas", 4.5, "SQL operator token"],
+  ["ws-border-strong", "ws-canvas", 3.0, "Studio input boundary on canvas"],
+  ["ws-border-strong", "ws-surface", 3.0, "Studio control boundary on panel"],
+  ["ws-focus", "ws-canvas", 3.0, "Studio focus ring on canvas"],
+  ["ws-focus", "ws-surface", 3.0, "Studio focus ring on panel"],
+];
+
 let failed = 0;
 const rows = [];
-for (const [themeName, tokens] of [
-  ["dark", dark],
-  ["light", light],
+for (const [suite, pairs, darkTokens, lightTokens] of [
+  ["site", PAIRS, dark, light],
+  ["studio", STUDIO_PAIRS, studioDark, studioLight],
 ]) {
-  for (const [fg, bg, min, purpose] of PAIRS) {
-    if (!tokens[fg] || !tokens[bg]) throw new Error(`missing token --${fg} or --${bg} in ${themeName}`);
-    const r = ratio(tokens[fg], tokens[bg]);
-    const ok = r >= min;
-    if (!ok) failed++;
-    rows.push(`${ok ? "PASS" : "FAIL"}  ${themeName.padEnd(5)}  ${r.toFixed(2).padStart(5)}:1  (min ${min})  ${fg} on ${bg}  ${purpose}`);
+  for (const [themeName, tokens] of [
+    ["dark", darkTokens],
+    ["light", lightTokens],
+  ]) {
+    for (const [fg, bg, min, purpose] of pairs) {
+      if (!tokens[fg] || !tokens[bg]) throw new Error(`missing token --${fg} or --${bg} in ${suite}/${themeName}`);
+      const r = ratio(tokens[fg], tokens[bg]);
+      const ok = r >= min;
+      if (!ok) failed++;
+      rows.push(`${ok ? "PASS" : "FAIL"}  ${suite.padEnd(6)} ${themeName.padEnd(5)}  ${r.toFixed(2).padStart(5)}:1  (min ${min})  ${fg} on ${bg}  ${purpose}`);
+    }
   }
 }
 console.log(rows.join("\n"));

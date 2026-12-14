@@ -1,0 +1,159 @@
+{
+  "schema_version": 1,
+  "engine_version": "0.1.0",
+  "bridge_protocol_version": 2,
+  "storage_formats": [
+    {
+      "id": "storage.rustdb01_v1",
+      "label": "RUSTDB01 v1 binary snapshot",
+      "status": "supported",
+      "notes": "Preserved byte-for-byte for schemas using core v1 table definitions (INTEGER, TEXT, BOOLEAN, PRIMARY KEY, NOT NULL)."
+    },
+    {
+      "id": "storage.rustdb01_v2_crc32",
+      "label": "RUSTDB01 v2 binary snapshot with IEEE CRC32 checksum",
+      "status": "supported",
+      "notes": "Automatically emitted when a database uses UNIQUE, DEFAULT, CHECK, FOREIGN KEY, secondary indexes, or KV entries. Verifies CRC32 trailer before decoding."
+    }
+  ],
+  "limits": {
+    "max_sql_bytes": 65536,
+    "max_identifier_bytes": 64,
+    "max_tables": 128,
+    "max_indexes": 128,
+    "max_columns_per_table": 64,
+    "max_rows_per_table": 10000,
+    "max_result_rows": 10000,
+    "max_text_bytes": 65536,
+    "max_kv_entries": 10000,
+    "max_savepoints": 32,
+    "max_predicate_depth": 32,
+    "max_snapshot_bytes": 33554432
+  },
+  "supported": [
+    {
+      "id": "sql.create_table",
+      "category": "DDL",
+      "syntax": "CREATE TABLE [IF NOT EXISTS] name (col TYPE [PRIMARY KEY | NOT NULL | UNIQUE | DEFAULT lit | CHECK (pred) | REFERENCES parent(col) [ON DELETE RESTRICT | CASCADE]], ...)",
+      "evidence": "crates/engine/tests/ddl_and_constraints.rs"
+    },
+    {
+      "id": "sql.drop_table",
+      "category": "DDL",
+      "syntax": "DROP TABLE [IF EXISTS] name",
+      "evidence": "crates/engine/tests/ddl_and_constraints.rs"
+    },
+    {
+      "id": "sql.alter_table",
+      "category": "DDL",
+      "syntax": "ALTER TABLE name (RENAME TO new_name | ADD [COLUMN] col_def | RENAME [COLUMN] old TO new | DROP [COLUMN] col)",
+      "evidence": "crates/engine/tests/ddl_and_constraints.rs"
+    },
+    {
+      "id": "sql.constraints_extended",
+      "category": "Constraints",
+      "syntax": "PRIMARY KEY, NOT NULL, UNIQUE, DEFAULT, CHECK, FOREIGN KEY (ON DELETE RESTRICT | CASCADE)",
+      "evidence": "crates/engine/tests/ddl_and_constraints.rs"
+    },
+    {
+      "id": "sql.insert_single",
+      "category": "DML",
+      "syntax": "INSERT INTO name [(cols)] VALUES (...)",
+      "evidence": "crates/engine/tests/core_and_disk_matrix.rs"
+    },
+    {
+      "id": "sql.insert_multi",
+      "category": "DML",
+      "syntax": "INSERT INTO name [(cols)] VALUES (...), (...), ...",
+      "evidence": "crates/engine/tests/joins_aggregates_and_predicates.rs"
+    },
+    {
+      "id": "sql.select",
+      "category": "Queries",
+      "syntax": "SELECT [DISTINCT] cols/aliases FROM table [AS alias] [WHERE ...] [ORDER BY ...] [LIMIT n] [OFFSET m]",
+      "evidence": "crates/engine/tests/joins_aggregates_and_predicates.rs"
+    },
+    {
+      "id": "sql.where_compound",
+      "category": "Predicates",
+      "syntax": "AND, OR, NOT, parentheses, =, !=, <>, <, <=, >, >=, IS [NOT] NULL (SQL three-valued NULL logic)",
+      "evidence": "crates/engine/tests/index_sql_and_explain.rs"
+    },
+    {
+      "id": "sql.predicates_extended",
+      "category": "Predicates",
+      "syntax": "[NOT] LIKE pattern [ESCAPE char], [NOT] IN (...), [NOT] BETWEEN low AND high, column-to-column comparisons",
+      "evidence": "crates/engine/tests/joins_aggregates_and_predicates.rs"
+    },
+    {
+      "id": "sql.joins",
+      "category": "Queries",
+      "syntax": "INNER JOIN and LEFT [OUTER] JOIN ... ON predicate (equi-hash join optimization + ambiguity detection)",
+      "evidence": "crates/engine/tests/joins_aggregates_and_predicates.rs"
+    },
+    {
+      "id": "sql.aggregates",
+      "category": "Queries",
+      "syntax": "COUNT(*), COUNT([DISTINCT] col), SUM(col), AVG(col), MIN(col), MAX(col), GROUP BY, HAVING",
+      "evidence": "crates/engine/tests/joins_aggregates_and_predicates.rs"
+    },
+    {
+      "id": "sql.update_where",
+      "category": "DML",
+      "syntax": "UPDATE name SET col = lit, ... WHERE predicate",
+      "evidence": "crates/engine/tests/core_and_disk_matrix.rs"
+    },
+    {
+      "id": "sql.delete_where",
+      "category": "DML",
+      "syntax": "DELETE FROM name WHERE predicate",
+      "evidence": "crates/engine/tests/core_and_disk_matrix.rs"
+    },
+    {
+      "id": "sql.explain",
+      "category": "Diagnostics",
+      "syntax": "EXPLAIN <statement>",
+      "evidence": "crates/engine/tests/index_sql_and_explain.rs"
+    },
+    {
+      "id": "sql.primary_key_hash_index",
+      "category": "Indexing",
+      "syntax": "Automatic O(1) in-memory PRIMARY KEY hash index rebuilt on load (PrimaryKeyIndexScan)",
+      "evidence": "crates/engine/tests/index_sql_and_explain.rs"
+    },
+    {
+      "id": "sql.secondary_indexes",
+      "category": "Indexing",
+      "syntax": "CREATE [UNIQUE] INDEX [IF NOT EXISTS] idx ON tbl (col); DROP INDEX [IF EXISTS] idx; B-Tree point and range scans",
+      "evidence": "crates/engine/tests/tx_indexes_and_kv.rs"
+    },
+    {
+      "id": "sql.transactions",
+      "category": "Transactions",
+      "syntax": "BEGIN [TRANSACTION], COMMIT, ROLLBACK, SAVEPOINT name, ROLLBACK TO [SAVEPOINT] name, RELEASE [SAVEPOINT] name",
+      "evidence": "crates/engine/tests/tx_indexes_and_kv.rs"
+    },
+    {
+      "id": "sql.script_atomic",
+      "category": "Execution",
+      "syntax": "All-or-nothing atomic multi-statement script execution in Web Studio Worker",
+      "evidence": "crates/wasm/src/lib.rs"
+    },
+    {
+      "id": "kv.core",
+      "category": "Key-Value",
+      "syntax": "KV SET 'k' 'v' [EX sec], KV GET 'k', KV DEL 'k', KV EXISTS 'k', KV TTL 'k', KV KEYS ['prefix']",
+      "evidence": "crates/engine/tests/tx_indexes_and_kv.rs"
+    }
+  ],
+  "unsupported": [
+    "Subqueries, CTEs (WITH), UNION / INTERSECT / EXCEPT, and window functions",
+    "RIGHT JOIN, FULL OUTER JOIN, and CROSS JOIN",
+    "Arithmetic expressions in SELECT/WHERE (e.g. price * qty or id + 1)",
+    "UPDATE or DELETE without a WHERE clause (intentionally blocked to prevent accidental bulk data loss)",
+    "Floating-point (REAL/FLOAT), DECIMAL, BLOB, DATE/TIMESTAMP column types (AVG returns exact 4-decimal TEXT)",
+    "Composite multi-column PRIMARY KEY or multi-column secondary indexes",
+    "Page-level WAL / B+Tree disk engine (currently uses atomic whole-snapshot RUSTDB01 v1/v2 files)",
+    "Multi-user authentication, network SQL wire protocol (Postgres/MySQL), and SQL GRANT/REVOKE"
+  ]
+}
