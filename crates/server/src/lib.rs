@@ -261,12 +261,20 @@ fn error_status(kind: ErrorKind) -> StatusCode {
         | ErrorKind::InvalidSchema
         | ErrorKind::TypeMismatch
         | ErrorKind::ColumnNotFound
-        | ErrorKind::DuplicateColumn => StatusCode::BAD_REQUEST,
+        | ErrorKind::DuplicateColumn
+        | ErrorKind::AmbiguousColumn
+        | ErrorKind::TransactionError => StatusCode::BAD_REQUEST,
         ErrorKind::PermissionDenied => StatusCode::FORBIDDEN,
-        ErrorKind::TableNotFound | ErrorKind::StorageNotFound => StatusCode::NOT_FOUND,
+        ErrorKind::TableNotFound | ErrorKind::IndexNotFound | ErrorKind::StorageNotFound => {
+            StatusCode::NOT_FOUND
+        }
         ErrorKind::TableAlreadyExists
+        | ErrorKind::IndexAlreadyExists
         | ErrorKind::NotNullViolation
         | ErrorKind::PrimaryKeyViolation
+        | ErrorKind::UniqueViolation
+        | ErrorKind::ForeignKeyViolation
+        | ErrorKind::CheckViolation
         | ErrorKind::ConstraintViolation
         | ErrorKind::StorageAlreadyExists
         | ErrorKind::StorageLocked => StatusCode::CONFLICT,

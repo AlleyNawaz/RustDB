@@ -1,17 +1,22 @@
+use crate::ast::{ForeignKeySpec, Literal, OnDeleteAction};
 use crate::catalog::{Column, Database, Row, Table, TableSchema};
 use crate::error::{DbError, ErrorKind};
 use crate::types::{
     DataType, MAX_COLUMNS_PER_TABLE, MAX_IDENTIFIER_BYTES, MAX_ROWS_PER_TABLE, MAX_SNAPSHOT_BYTES,
-    MAX_TABLES, MAX_TEXT_BYTES, Value, canonicalize_identifier,
+    MAX_SQL_BYTES, MAX_TABLES, MAX_TEXT_BYTES, Value, canonicalize_identifier,
 };
 use serde::{Deserialize, Serialize};
 
 /// 8-byte ASCII magic header identifying a RustDB binary snapshot file.
 pub const SNAPSHOT_MAGIC: [u8; 8] = *b"RUSTDB01";
-/// Supported binary format version.
+/// Base binary format version (preserved byte-for-byte for v1 schemas).
 pub const SNAPSHOT_VERSION: u16 = 1;
+/// Extended binary format version supporting UNIQUE, DEFAULT, CHECK, FK, indexes, KV, and CRC32.
+pub const SNAPSHOT_VERSION_V2: u16 = 2;
 /// Reserved header flags (must be 0 in format v1).
 pub const SNAPSHOT_FLAGS_NONE: u16 = 0;
+/// Format v2 flag bit 0: trailing 4-byte little-endian IEEE CRC32 over header + payload.
+pub const SNAPSHOT_FLAG_CRC32: u16 = 0x0001;
 /// Fixed header size: 8 (magic) + 2 (version) + 2 (flags) + 8 (payload_len).
 pub const SNAPSHOT_HEADER_LEN: usize = 20;
 
@@ -23,10 +28,36 @@ const CONSTRAINT_NULLABLE_BIT: u8 = 0b0000_0001;
 const CONSTRAINT_PRIMARY_KEY_BIT: u8 = 0b0000_0010;
 const CONSTRAINT_VALID_MASK: u8 = CONSTRAINT_NULLABLE_BIT | CONSTRAINT_PRIMARY_KEY_BIT;
 
+const V2_COL_UNIQUE_BIT: u8 = 0b0000_0100;
+const V2_COL_DEFAULT_BIT: u8 = 0b0000_1000;
+const V2_COL_CHECK_BIT: u8 = 0b0001_0000;
+const V2_COL_FK_BIT: u8 = 0b0010_0000;
+const V2_CONSTRAINT_VALID_MASK: u8 = CONSTRAINT_VALID_MASK
+    | V2_COL_UNIQUE_BIT
+    | V2_COL_DEFAULT_BIT
+    | V2_COL_CHECK_BIT
+    | V2_COL_FK_BIT;
+
+const ON_DELETE_RESTRICT_TAG: u8 = 0;
+const ON_DELETE_CASCADE_TAG: u8 = 1;
+
 const VALUE_TAG_NULL: u8 = 0;
 const VALUE_TAG_INTEGER: u8 = 1;
 const VALUE_TAG_TEXT: u8 = 2;
 const VALUE_TAG_BOOLEAN: u8 = 3;
+
+/// Deterministic pure-Rust IEEE 802.3 CRC32 (no external crate required; identical on native + wasm32).
+fn crc32_ieee(bytes: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &byte in bytes {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320u32 & mask);
+        }
+    }
+    !crc
+}
 
 /// Summary of binary header and table layout for CLI `inspect` and GUI Inspector.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,9 +80,12 @@ pub struct TableBinarySummary {
     pub row_count: usize,
 }
 
-/// Encodes a validated `Database` into the deterministic little-endian `RUSTDB01` v1 binary format.
+/// Encodes a validated `Database` into the deterministic little-endian `RUSTDB01` format.
+/// Preserves exact byte-for-byte v1 output when only v1 schema features are used;
+/// automatically upgrades to checksummed v2 when extended constraints/indexes/KV are present.
 pub fn encode_snapshot(db: &Database) -> Result<Vec<u8>, DbError> {
     db.validate_all()?;
+    let is_v2 = db.has_v2_features();
 
     let mut payload = Vec::new();
     let table_count = u32::try_from(db.table_count())
@@ -85,7 +119,38 @@ pub fn encode_snapshot(db: &Database) -> Result<Vec<u8>, DbError> {
             if col.primary_key {
                 constraint_bits |= CONSTRAINT_PRIMARY_KEY_BIT;
             }
+            if is_v2 {
+                if col.unique && !col.primary_key {
+                    constraint_bits |= V2_COL_UNIQUE_BIT;
+                }
+                if col.default_value.is_some() {
+                    constraint_bits |= V2_COL_DEFAULT_BIT;
+                }
+                if col.check_sql.is_some() {
+                    constraint_bits |= V2_COL_CHECK_BIT;
+                }
+                if col.foreign_key.is_some() {
+                    constraint_bits |= V2_COL_FK_BIT;
+                }
+            }
             payload.push(constraint_bits);
+
+            if is_v2 {
+                if let Some(default_lit) = &col.default_value {
+                    encode_value(&mut payload, &default_lit.to_value())?;
+                }
+                if let Some(check_sql) = &col.check_sql {
+                    write_str(&mut payload, check_sql)?;
+                }
+                if let Some(fk) = &col.foreign_key {
+                    write_str(&mut payload, &fk.ref_table)?;
+                    write_str(&mut payload, &fk.ref_column)?;
+                    payload.push(match fk.on_delete {
+                        OnDeleteAction::Restrict => ON_DELETE_RESTRICT_TAG,
+                        OnDeleteAction::Cascade => ON_DELETE_CASCADE_TAG,
+                    });
+                }
+            }
         }
 
         let row_count = u32::try_from(table.rows.len()).map_err(|_| {
@@ -97,21 +162,7 @@ pub fn encode_snapshot(db: &Database) -> Result<Vec<u8>, DbError> {
         for row in &table.rows {
             row_buf.clear();
             for val in &row.values {
-                match val {
-                    Value::Null => row_buf.push(VALUE_TAG_NULL),
-                    Value::Integer(n) => {
-                        row_buf.push(VALUE_TAG_INTEGER);
-                        row_buf.extend_from_slice(&n.to_le_bytes());
-                    }
-                    Value::Text(s) => {
-                        row_buf.push(VALUE_TAG_TEXT);
-                        write_str(&mut row_buf, s)?;
-                    }
-                    Value::Boolean(b) => {
-                        row_buf.push(VALUE_TAG_BOOLEAN);
-                        row_buf.push(u8::from(*b));
-                    }
-                }
+                encode_value(&mut row_buf, val)?;
             }
 
             let record_len = u32::try_from(row_buf.len()).map_err(|_| {
@@ -132,8 +183,16 @@ pub fn encode_snapshot(db: &Database) -> Result<Vec<u8>, DbError> {
         }
     }
 
+    if is_v2 {
+        // Reserve deterministic v2 extension counts (secondary indexes + KV entries).
+        payload.extend_from_slice(&0u32.to_le_bytes()); // index_count
+        payload.extend_from_slice(&0u32.to_le_bytes()); // kv_count
+    }
+
+    let crc_len = if is_v2 { 4usize } else { 0usize };
     let total_len = SNAPSHOT_HEADER_LEN
         .checked_add(payload.len())
+        .and_then(|n| n.checked_add(crc_len))
         .ok_or_else(|| DbError::new(ErrorKind::LimitExceeded, "Snapshot length overflow"))?;
     if total_len > MAX_SNAPSHOT_BYTES {
         return Err(DbError::new(
@@ -142,23 +201,57 @@ pub fn encode_snapshot(db: &Database) -> Result<Vec<u8>, DbError> {
         ));
     }
 
-    let payload_len = u64::try_from(payload.len()).map_err(|_| {
+    let payload_len = u64::try_from(payload.len() + crc_len).map_err(|_| {
         DbError::new(
             ErrorKind::LimitExceeded,
             "Payload length exceeds u64 encoding",
         )
     })?;
 
+    let version = if is_v2 {
+        SNAPSHOT_VERSION_V2
+    } else {
+        SNAPSHOT_VERSION
+    };
+    let flags = if is_v2 {
+        SNAPSHOT_FLAG_CRC32
+    } else {
+        SNAPSHOT_FLAGS_NONE
+    };
+
     let mut out = Vec::with_capacity(total_len);
     out.extend_from_slice(&SNAPSHOT_MAGIC);
-    out.extend_from_slice(&SNAPSHOT_VERSION.to_le_bytes());
-    out.extend_from_slice(&SNAPSHOT_FLAGS_NONE.to_le_bytes());
+    out.extend_from_slice(&version.to_le_bytes());
+    out.extend_from_slice(&flags.to_le_bytes());
     out.extend_from_slice(&payload_len.to_le_bytes());
     out.extend_from_slice(&payload);
+    if is_v2 {
+        let crc = crc32_ieee(&out);
+        out.extend_from_slice(&crc.to_le_bytes());
+    }
     Ok(out)
 }
 
-/// Decodes and strictly validates a `RUSTDB01` v1 binary snapshot without unsafe allocation.
+fn encode_value(out: &mut Vec<u8>, val: &Value) -> Result<(), DbError> {
+    match val {
+        Value::Null => out.push(VALUE_TAG_NULL),
+        Value::Integer(n) => {
+            out.push(VALUE_TAG_INTEGER);
+            out.extend_from_slice(&n.to_le_bytes());
+        }
+        Value::Text(s) => {
+            out.push(VALUE_TAG_TEXT);
+            write_str(out, s)?;
+        }
+        Value::Boolean(b) => {
+            out.push(VALUE_TAG_BOOLEAN);
+            out.push(u8::from(*b));
+        }
+    }
+    Ok(())
+}
+
+/// Decodes and strictly validates a `RUSTDB01` v1 or v2 binary snapshot without unsafe allocation.
 pub fn decode_snapshot(bytes: &[u8]) -> Result<Database, DbError> {
     if bytes.len() > MAX_SNAPSHOT_BYTES {
         return Err(DbError::new(
@@ -184,23 +277,32 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Database, DbError> {
     if magic != SNAPSHOT_MAGIC {
         return Err(DbError::new(
             ErrorKind::StorageCorrupt,
-            "Invalid snapshot magic header; file is not a RustDB v1 database",
+            "Invalid snapshot magic header; file is not a RustDB database",
         ));
     }
 
     let version = reader.read_u16("format version")?;
-    if version != SNAPSHOT_VERSION {
+    if version != SNAPSHOT_VERSION && version != SNAPSHOT_VERSION_V2 {
         return Err(DbError::new(
             ErrorKind::StorageCorrupt,
-            format!("Unsupported snapshot format version {version}; expected {SNAPSHOT_VERSION}"),
+            format!(
+                "Unsupported snapshot format version {version}; expected {SNAPSHOT_VERSION} or {SNAPSHOT_VERSION_V2}"
+            ),
         ));
     }
 
     let flags = reader.read_u16("header flags")?;
-    if flags != SNAPSHOT_FLAGS_NONE {
+    let expected_flags = if version == SNAPSHOT_VERSION_V2 {
+        SNAPSHOT_FLAG_CRC32
+    } else {
+        SNAPSHOT_FLAGS_NONE
+    };
+    if flags != expected_flags {
         return Err(DbError::new(
             ErrorKind::StorageCorrupt,
-            format!("Unsupported snapshot flags 0x{flags:04x}; expected 0x0000"),
+            format!(
+                "Unsupported snapshot flags 0x{flags:04x} for format v{version}; expected 0x{expected_flags:04x}"
+            ),
         ));
     }
 
@@ -225,7 +327,32 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Database, DbError> {
         ));
     }
 
-    let table_count = reader.read_u32("table count")? as usize;
+    let is_v2 = version == SNAPSHOT_VERSION_V2;
+    let body_slice = if is_v2 {
+        if bytes.len() < SNAPSHOT_HEADER_LEN + 4 {
+            return Err(DbError::new(
+                ErrorKind::StorageCorrupt,
+                "Truncated v2 snapshot: missing CRC32 trailer",
+            ));
+        }
+        let body_end = bytes.len() - 4;
+        let expected_crc = u32::from_le_bytes(bytes[body_end..].try_into().expect("4 CRC bytes"));
+        let actual_crc = crc32_ieee(&bytes[..body_end]);
+        if expected_crc != actual_crc {
+            return Err(DbError::new(
+                ErrorKind::StorageCorrupt,
+                format!(
+                    "Snapshot CRC32 checksum mismatch (expected 0x{expected_crc:08x}, computed 0x{actual_crc:08x})"
+                ),
+            ));
+        }
+        &bytes[SNAPSHOT_HEADER_LEN..body_end]
+    } else {
+        &bytes[SNAPSHOT_HEADER_LEN..]
+    };
+
+    let mut body = ByteReader::new(body_slice);
+    let table_count = body.read_u32("table count")? as usize;
     if table_count > MAX_TABLES {
         return Err(DbError::new(
             ErrorKind::StorageCorrupt,
@@ -236,7 +363,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Database, DbError> {
     let mut db = Database::new();
 
     for _ in 0..table_count {
-        let raw_table_name = reader.read_string(MAX_IDENTIFIER_BYTES, "table name")?;
+        let raw_table_name = body.read_string(MAX_IDENTIFIER_BYTES, "table name")?;
         let table_name = canonicalize_identifier(&raw_table_name).map_err(|err| {
             DbError::new(
                 ErrorKind::StorageCorrupt,
@@ -250,7 +377,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Database, DbError> {
             ));
         }
 
-        let col_count = reader.read_u32("column count")? as usize;
+        let col_count = body.read_u32("column count")? as usize;
         if col_count == 0 || col_count > MAX_COLUMNS_PER_TABLE {
             return Err(DbError::new(
                 ErrorKind::StorageCorrupt,
@@ -260,9 +387,14 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Database, DbError> {
             ));
         }
 
-        let mut columns = Vec::with_capacity(col_count.min(reader.remaining()));
+        let mut columns = Vec::with_capacity(col_count.min(body.remaining()));
+        let valid_mask = if is_v2 {
+            V2_CONSTRAINT_VALID_MASK
+        } else {
+            CONSTRAINT_VALID_MASK
+        };
         for _ in 0..col_count {
-            let raw_col_name = reader.read_string(MAX_IDENTIFIER_BYTES, "column name")?;
+            let raw_col_name = body.read_string(MAX_IDENTIFIER_BYTES, "column name")?;
             let col_name = canonicalize_identifier(&raw_col_name).map_err(|err| {
                 DbError::new(
                     ErrorKind::StorageCorrupt,
@@ -276,7 +408,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Database, DbError> {
                 ));
             }
 
-            let type_tag = reader.read_u8("column type tag")?;
+            let type_tag = body.read_u8("column type tag")?;
             let data_type = match type_tag {
                 TYPE_TAG_INTEGER => DataType::Integer,
                 TYPE_TAG_TEXT => DataType::Text,
@@ -289,8 +421,8 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Database, DbError> {
                 }
             };
 
-            let constraint_bits = reader.read_u8("column constraint bits")?;
-            if (constraint_bits & !CONSTRAINT_VALID_MASK) != 0 {
+            let constraint_bits = body.read_u8("column constraint bits")?;
+            if (constraint_bits & !valid_mask) != 0 {
                 return Err(DbError::new(
                     ErrorKind::StorageCorrupt,
                     format!(
@@ -307,11 +439,56 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Database, DbError> {
                 ));
             }
 
+            let unique = is_v2 && (constraint_bits & V2_COL_UNIQUE_BIT) != 0;
+            let default_value = if is_v2 && (constraint_bits & V2_COL_DEFAULT_BIT) != 0 {
+                Some(Literal::from_value(&read_value(
+                    &mut body,
+                    &table_name,
+                    0,
+                    0,
+                )?))
+            } else {
+                None
+            };
+            let check_sql = if is_v2 && (constraint_bits & V2_COL_CHECK_BIT) != 0 {
+                Some(body.read_string(MAX_SQL_BYTES, "column check constraint")?)
+            } else {
+                None
+            };
+            let foreign_key = if is_v2 && (constraint_bits & V2_COL_FK_BIT) != 0 {
+                let ref_table = body.read_string(MAX_IDENTIFIER_BYTES, "FK ref table")?;
+                let ref_column = body.read_string(MAX_IDENTIFIER_BYTES, "FK ref column")?;
+                let on_delete_tag = body.read_u8("FK on_delete action")?;
+                let on_delete = match on_delete_tag {
+                    ON_DELETE_RESTRICT_TAG => OnDeleteAction::Restrict,
+                    ON_DELETE_CASCADE_TAG => OnDeleteAction::Cascade,
+                    other => {
+                        return Err(DbError::new(
+                            ErrorKind::StorageCorrupt,
+                            format!(
+                                "Unknown FK ON DELETE action tag {other} on '{table_name}.{col_name}'"
+                            ),
+                        ));
+                    }
+                };
+                Some(ForeignKeySpec {
+                    ref_table,
+                    ref_column,
+                    on_delete,
+                })
+            } else {
+                None
+            };
+
             columns.push(Column {
                 name: col_name,
                 data_type,
                 nullable,
                 primary_key,
+                unique,
+                default_value,
+                check_sql,
+                foreign_key,
             });
         }
 
@@ -323,7 +500,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Database, DbError> {
             )
         })?;
 
-        let row_count = reader.read_u32("row count")? as usize;
+        let row_count = body.read_u32("row count")? as usize;
         if row_count > MAX_ROWS_PER_TABLE {
             return Err(DbError::new(
                 ErrorKind::StorageCorrupt,
@@ -333,46 +510,15 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Database, DbError> {
             ));
         }
 
-        let mut rows = Vec::with_capacity(row_count.min(reader.remaining() / 4));
+        let mut rows = Vec::with_capacity(row_count.min(body.remaining() / 4));
         for row_idx in 0..row_count {
-            let record_len = reader.read_u32("row record length")? as usize;
-            let record_bytes = reader.read_exact(record_len, "row record payload")?;
+            let record_len = body.read_u32("row record length")? as usize;
+            let record_bytes = body.read_exact(record_len, "row record payload")?;
             let mut row_reader = ByteReader::new(record_bytes);
 
             let mut values = Vec::with_capacity(col_count);
             for col_idx in 0..col_count {
-                let tag = row_reader.read_u8("cell value tag")?;
-                let val = match tag {
-                    VALUE_TAG_NULL => Value::Null,
-                    VALUE_TAG_INTEGER => Value::Integer(row_reader.read_i64("integer cell")?),
-                    VALUE_TAG_TEXT => {
-                        Value::Text(row_reader.read_string(MAX_TEXT_BYTES, "text cell")?)
-                    }
-                    VALUE_TAG_BOOLEAN => {
-                        let raw_bool = row_reader.read_u8("boolean cell")?;
-                        match raw_bool {
-                            0 => Value::Boolean(false),
-                            1 => Value::Boolean(true),
-                            other => {
-                                return Err(DbError::new(
-                                    ErrorKind::StorageCorrupt,
-                                    format!(
-                                        "Invalid boolean byte {other} at '{table_name}' row {row_idx} col {col_idx}"
-                                    ),
-                                ));
-                            }
-                        }
-                    }
-                    other => {
-                        return Err(DbError::new(
-                            ErrorKind::StorageCorrupt,
-                            format!(
-                                "Unknown cell value tag {other} at '{table_name}' row {row_idx} col {col_idx}"
-                            ),
-                        ));
-                    }
-                };
-                values.push(val);
+                values.push(read_value(&mut row_reader, &table_name, row_idx, col_idx)?);
             }
 
             if row_reader.remaining() != 0 {
@@ -396,17 +542,77 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Database, DbError> {
         })?;
     }
 
-    if reader.remaining() != 0 {
+    if is_v2 {
+        let index_count = body.read_u32("v2 index count")?;
+        if index_count != 0 {
+            return Err(DbError::new(
+                ErrorKind::StorageCorrupt,
+                format!("Unexpected v2 index count {index_count}"),
+            ));
+        }
+        let kv_count = body.read_u32("v2 kv count")?;
+        if kv_count != 0 {
+            return Err(DbError::new(
+                ErrorKind::StorageCorrupt,
+                format!("Unexpected v2 kv count {kv_count}"),
+            ));
+        }
+    }
+
+    if body.remaining() != 0 {
         return Err(DbError::new(
             ErrorKind::StorageCorrupt,
             format!(
                 "Snapshot contains {} unexpected trailing bytes after last table",
-                reader.remaining()
+                body.remaining()
             ),
         ));
     }
 
+    db.validate_all().map_err(|err| {
+        DbError::new(
+            ErrorKind::StorageCorrupt,
+            format!(
+                "Snapshot referential integrity check failed: {}",
+                err.message
+            ),
+        )
+    })?;
+
     Ok(db)
+}
+
+fn read_value(
+    reader: &mut ByteReader<'_>,
+    table_name: &str,
+    row_idx: usize,
+    col_idx: usize,
+) -> Result<Value, DbError> {
+    let tag = reader.read_u8("cell value tag")?;
+    match tag {
+        VALUE_TAG_NULL => Ok(Value::Null),
+        VALUE_TAG_INTEGER => Ok(Value::Integer(reader.read_i64("integer cell")?)),
+        VALUE_TAG_TEXT => Ok(Value::Text(
+            reader.read_string(MAX_TEXT_BYTES, "text cell")?,
+        )),
+        VALUE_TAG_BOOLEAN => {
+            let raw_bool = reader.read_u8("boolean cell")?;
+            match raw_bool {
+                0 => Ok(Value::Boolean(false)),
+                1 => Ok(Value::Boolean(true)),
+                other => Err(DbError::new(
+                    ErrorKind::StorageCorrupt,
+                    format!(
+                        "Invalid boolean byte {other} at '{table_name}' row {row_idx} col {col_idx}"
+                    ),
+                )),
+            }
+        }
+        other => Err(DbError::new(
+            ErrorKind::StorageCorrupt,
+            format!("Unknown cell value tag {other} at '{table_name}' row {row_idx} col {col_idx}"),
+        )),
+    }
 }
 
 /// Decodes snapshot bytes and returns structured header + hex metadata for inspection.

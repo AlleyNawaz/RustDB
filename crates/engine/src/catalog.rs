@@ -1,8 +1,11 @@
+use crate::ast::{ForeignKeySpec, Literal};
 use crate::error::{DbError, ErrorKind};
+use crate::parser::parse_predicate_sql;
 use crate::types::{
     DataType, MAX_COLUMNS_PER_TABLE, MAX_ROWS_PER_TABLE, MAX_TABLES, MAX_TEXT_BYTES, Value,
     canonicalize_identifier,
 };
+use crate::validate::{TriBool, eval_predicate_tri, validate_predicate};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -13,6 +16,14 @@ pub struct Column {
     pub data_type: DataType,
     pub nullable: bool,
     pub primary_key: bool,
+    #[serde(default)]
+    pub unique: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_value: Option<Literal>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_sql: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foreign_key: Option<ForeignKeySpec>,
 }
 
 impl Column {
@@ -27,7 +38,81 @@ impl Column {
             data_type,
             nullable: if primary_key { false } else { nullable },
             primary_key,
+            unique: false,
+            default_value: None,
+            check_sql: None,
+            foreign_key: None,
         }
+    }
+
+    pub fn has_v2_features(&self) -> bool {
+        self.unique
+            || self.default_value.is_some()
+            || self.check_sql.is_some()
+            || self.foreign_key.is_some()
+    }
+
+    pub fn validate_default(&self, table_name: &str) -> Result<(), DbError> {
+        let Some(lit) = &self.default_value else {
+            return Ok(());
+        };
+        let val = lit.to_value();
+        match &val {
+            Value::Null => {
+                if !self.nullable || self.primary_key {
+                    return Err(DbError::new(
+                        ErrorKind::NotNullViolation,
+                        format!(
+                            "DEFAULT NULL is invalid on NOT NULL column '{table_name}.{}'",
+                            self.name
+                        ),
+                    ));
+                }
+            }
+            Value::Text(s) => {
+                if self.data_type != DataType::Text {
+                    return Err(DbError::new(
+                        ErrorKind::TypeMismatch,
+                        format!(
+                            "DEFAULT value for '{table_name}.{}' expects {}, got TEXT",
+                            self.name, self.data_type
+                        ),
+                    ));
+                }
+                if s.len() > MAX_TEXT_BYTES {
+                    return Err(DbError::new(
+                        ErrorKind::LimitExceeded,
+                        format!(
+                            "DEFAULT text for '{table_name}.{}' exceeds limit of {MAX_TEXT_BYTES} bytes",
+                            self.name
+                        ),
+                    ));
+                }
+            }
+            Value::Integer(_) => {
+                if self.data_type != DataType::Integer {
+                    return Err(DbError::new(
+                        ErrorKind::TypeMismatch,
+                        format!(
+                            "DEFAULT value for '{table_name}.{}' expects {}, got INTEGER",
+                            self.name, self.data_type
+                        ),
+                    ));
+                }
+            }
+            Value::Boolean(_) => {
+                if self.data_type != DataType::Boolean {
+                    return Err(DbError::new(
+                        ErrorKind::TypeMismatch,
+                        format!(
+                            "DEFAULT value for '{table_name}.{}' expects {}, got BOOLEAN",
+                            self.name, self.data_type
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -117,6 +202,15 @@ impl TableSchema {
                         ),
                     ));
                 }
+            }
+            col.validate_default(&self.name)?;
+        }
+
+        // Validate CHECK predicates against the complete schema.
+        for col in &self.columns {
+            if let Some(check_sql) = &col.check_sql {
+                let pred = parse_predicate_sql(check_sql)?;
+                let _ = validate_predicate(self, &pred)?;
             }
         }
 
@@ -295,7 +389,7 @@ impl Table {
         Ok(())
     }
 
-    /// Validates schema, row limits, every row's shape/types/nullability, and PK uniqueness.
+    /// Validates schema, row limits, every row's shape/types/nullability, PK, UNIQUE, and CHECK rules.
     pub fn validate_all_rows(&self) -> Result<(), DbError> {
         self.schema.validate()?;
         if self.rows.len() > MAX_ROWS_PER_TABLE {
@@ -311,6 +405,27 @@ impl Table {
         let pk_idx = self.schema.primary_key_index();
         let mut seen_pks: HashSet<&Value> = HashSet::with_capacity(self.rows.len());
 
+        let unique_cols: Vec<usize> = self
+            .schema
+            .columns
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| (c.unique && !c.primary_key).then_some(i))
+            .collect();
+        let mut seen_uniques: Vec<HashSet<&Value>> = unique_cols
+            .iter()
+            .map(|_| HashSet::with_capacity(self.rows.len()))
+            .collect();
+
+        let mut bound_checks = Vec::new();
+        for col in &self.schema.columns {
+            if let Some(check_sql) = &col.check_sql {
+                let pred = parse_predicate_sql(check_sql)?;
+                let bound = validate_predicate(&self.schema, &pred)?;
+                bound_checks.push((col.name.as_str(), check_sql.as_str(), bound));
+            }
+        }
+
         for row in &self.rows {
             self.validate_row_shape(row)?;
             if let Some(idx) = pk_idx {
@@ -321,6 +436,29 @@ impl Table {
                         format!(
                             "Duplicate PRIMARY KEY value '{}' in table '{}'",
                             pk_val, self.schema.name
+                        ),
+                    ));
+                }
+            }
+            for (u_slot, &col_idx) in unique_cols.iter().enumerate() {
+                let val = &row.values[col_idx];
+                if !val.is_null() && !seen_uniques[u_slot].insert(val) {
+                    return Err(DbError::new(
+                        ErrorKind::UniqueViolation,
+                        format!(
+                            "Duplicate UNIQUE value '{}' for column '{}.{}'",
+                            val, self.schema.name, self.schema.columns[col_idx].name
+                        ),
+                    ));
+                }
+            }
+            for (col_name, check_sql, bound) in &bound_checks {
+                if eval_predicate_tri(row, bound) == TriBool::False {
+                    return Err(DbError::new(
+                        ErrorKind::CheckViolation,
+                        format!(
+                            "CHECK constraint ({check_sql}) failed for column '{}.{col_name}'",
+                            self.schema.name
                         ),
                     ));
                 }
@@ -367,6 +505,49 @@ impl Database {
         self.tables.values()
     }
 
+    pub fn tables_mut(&mut self) -> impl Iterator<Item = &mut Table> {
+        self.tables.values_mut()
+    }
+
+    pub fn has_v2_features(&self) -> bool {
+        self.tables
+            .values()
+            .any(|t| t.schema.columns.iter().any(Column::has_v2_features))
+    }
+
+    pub fn remove_table(&mut self, canonical_name: &str) -> Option<Table> {
+        self.tables.remove(canonical_name)
+    }
+
+    pub fn rename_table(&mut self, old_name: &str, new_name: &str) -> Result<(), DbError> {
+        if self.tables.contains_key(new_name) {
+            return Err(DbError::new(
+                ErrorKind::TableAlreadyExists,
+                format!("Table '{new_name}' already exists"),
+            ));
+        }
+        let mut table = self.tables.remove(old_name).ok_or_else(|| {
+            DbError::new(
+                ErrorKind::TableNotFound,
+                format!("Table '{old_name}' does not exist"),
+            )
+        })?;
+        table.schema.name = new_name.to_string();
+        self.tables.insert(new_name.to_string(), table);
+
+        // Update any foreign keys referencing old_name -> new_name.
+        for tbl in self.tables.values_mut() {
+            for col in &mut tbl.schema.columns {
+                if let Some(fk) = &mut col.foreign_key
+                    && fk.ref_table == old_name
+                {
+                    fk.ref_table = new_name.to_string();
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn add_table(&mut self, table: Table) -> Result<(), DbError> {
         if self.tables.len() >= MAX_TABLES {
             return Err(DbError::new(
@@ -384,6 +565,95 @@ impl Database {
         let mut indexed = table;
         indexed.rebuild_pk_index();
         self.tables.insert(indexed.schema.name.clone(), indexed);
+        Ok(())
+    }
+
+    pub fn validate_foreign_keys(&self) -> Result<(), DbError> {
+        for table in self.tables.values() {
+            for (col_idx, col) in table.schema.columns.iter().enumerate() {
+                let Some(fk) = &col.foreign_key else {
+                    continue;
+                };
+                let parent = self.tables.get(&fk.ref_table).ok_or_else(|| {
+                    DbError::new(
+                        ErrorKind::ForeignKeyViolation,
+                        format!(
+                            "Foreign key '{}.{}' references missing table '{}'",
+                            table.schema.name, col.name, fk.ref_table
+                        ),
+                    )
+                })?;
+                let parent_col_idx =
+                    parent.schema.column_index(&fk.ref_column).ok_or_else(|| {
+                        DbError::new(
+                            ErrorKind::ForeignKeyViolation,
+                            format!(
+                                "Foreign key '{}.{}' references missing column '{}.{}'",
+                                table.schema.name, col.name, fk.ref_table, fk.ref_column
+                            ),
+                        )
+                    })?;
+                let parent_col = &parent.schema.columns[parent_col_idx];
+                if !parent_col.primary_key && !parent_col.unique {
+                    return Err(DbError::new(
+                        ErrorKind::InvalidSchema,
+                        format!(
+                            "Foreign key target '{}.{}' must be PRIMARY KEY or UNIQUE",
+                            fk.ref_table, fk.ref_column
+                        ),
+                    ));
+                }
+                if parent_col.data_type != col.data_type {
+                    return Err(DbError::new(
+                        ErrorKind::TypeMismatch,
+                        format!(
+                            "Foreign key '{}.{}' ({}) does not match target '{}.{}' ({})",
+                            table.schema.name,
+                            col.name,
+                            col.data_type,
+                            fk.ref_table,
+                            fk.ref_column,
+                            parent_col.data_type
+                        ),
+                    ));
+                }
+
+                // Check every non-null child value exists in parent column.
+                if parent_col.primary_key && parent.has_primary_key_index() {
+                    for row in &table.rows {
+                        let val = &row.values[col_idx];
+                        if !val.is_null() && !parent.contains_primary_key(val) {
+                            return Err(DbError::new(
+                                ErrorKind::ForeignKeyViolation,
+                                format!(
+                                    "Foreign key violation on '{}.{}': value '{}' does not exist in '{}.{}'",
+                                    table.schema.name, col.name, val, fk.ref_table, fk.ref_column
+                                ),
+                            ));
+                        }
+                    }
+                } else {
+                    let parent_vals: HashSet<&Value> = parent
+                        .rows
+                        .iter()
+                        .map(|r| &r.values[parent_col_idx])
+                        .filter(|v| !v.is_null())
+                        .collect();
+                    for row in &table.rows {
+                        let val = &row.values[col_idx];
+                        if !val.is_null() && !parent_vals.contains(val) {
+                            return Err(DbError::new(
+                                ErrorKind::ForeignKeyViolation,
+                                format!(
+                                    "Foreign key violation on '{}.{}': value '{}' does not exist in '{}.{}'",
+                                    table.schema.name, col.name, val, fk.ref_table, fk.ref_column
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -406,6 +676,7 @@ impl Database {
             }
             table.validate_all_rows()?;
         }
+        self.validate_foreign_keys()?;
         Ok(())
     }
 }

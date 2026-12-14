@@ -1,6 +1,7 @@
 use crate::ast::{
-    Assignment, ColumnDef, CompareOp, CreateTableStmt, DeleteStmt, ExplainStmt, InsertStmt,
-    Literal, OrderByItem, Predicate, Projection, SelectStmt, Statement, UpdateStmt,
+    AlterTableAction, AlterTableStmt, Assignment, ColumnDef, CompareOp, CreateTableStmt,
+    DeleteStmt, DropTableStmt, ExplainStmt, ForeignKeySpec, InsertStmt, Literal, OnDeleteAction,
+    OrderByItem, Predicate, Projection, SelectStmt, Statement, UpdateStmt,
 };
 use crate::error::{DbError, ErrorKind};
 use crate::lexer::{Token, TokenKind, tokenize};
@@ -10,6 +11,25 @@ use crate::types::{DataType, MAX_PREDICATE_DEPTH};
 pub fn parse_sql(sql: &str) -> Result<Statement, DbError> {
     let tokens = tokenize(sql)?;
     parse_tokens(&tokens)
+}
+
+/// Parses a standalone SQL predicate expression (used for persisted CHECK constraints).
+pub fn parse_predicate_sql(sql: &str) -> Result<Predicate, DbError> {
+    let tokens = tokenize(sql)?;
+    let mut parser = Parser::new(&tokens);
+    let pred = parser.parse_predicate()?;
+    if parser.peek().kind != TokenKind::Eof {
+        let tok = parser.peek();
+        return Err(DbError::with_span(
+            ErrorKind::ParseError,
+            format!(
+                "Unexpected trailing {} in CHECK predicate",
+                tok.kind.description()
+            ),
+            tok.span,
+        ));
+    }
+    Ok(pred)
 }
 
 /// Parses a pre-tokenized stream into a typed AST without performing any I/O.
@@ -54,6 +74,36 @@ impl<'a> Parser<'a> {
                 format!(
                     "Expected {}, found {}",
                     expected.description(),
+                    tok.kind.description()
+                ),
+                tok.span,
+            ))
+        }
+    }
+
+    fn peek_ident_eq(&self, kw: &str) -> bool {
+        matches!(&self.peek().kind, TokenKind::Identifier(s) if s == kw)
+    }
+
+    fn eat_ident_eq(&mut self, kw: &str) -> bool {
+        if self.peek_ident_eq(kw) {
+            self.advance();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expect_ident_eq(&mut self, kw: &str) -> Result<&'a Token, DbError> {
+        let tok = self.peek();
+        if matches!(&tok.kind, TokenKind::Identifier(s) if s == kw) {
+            Ok(self.advance())
+        } else {
+            Err(DbError::with_span(
+                ErrorKind::ParseError,
+                format!(
+                    "Expected {}, found {}",
+                    kw.to_ascii_uppercase(),
                     tok.kind.description()
                 ),
                 tok.span,
@@ -134,24 +184,18 @@ impl<'a> Parser<'a> {
     fn parse_executable_statement(&mut self) -> Result<Statement, DbError> {
         match &self.peek().kind {
             TokenKind::Create => self.parse_create_table(),
+            TokenKind::Drop => self.parse_drop_table(),
+            TokenKind::Identifier(word) if word == "alter" => self.parse_alter_table(),
             TokenKind::Insert => self.parse_insert(),
             TokenKind::Select => self.parse_select(),
             TokenKind::Update => self.parse_update(),
             TokenKind::Delete => self.parse_delete(),
-            TokenKind::Drop => {
-                let tok = self.peek();
-                Err(DbError::with_span(
-                    ErrorKind::UnsupportedSyntax,
-                    "DROP statement is not supported in the core RustDB SQL subset",
-                    tok.span,
-                ))
-            }
             TokenKind::Identifier(word) => {
                 let tok = self.peek();
                 Err(DbError::with_span(
                     ErrorKind::UnsupportedSyntax,
                     format!(
-                        "Unsupported SQL statement starting with '{word}'; supported statements are CREATE TABLE, INSERT, SELECT, UPDATE, DELETE, and EXPLAIN"
+                        "Unsupported SQL statement starting with '{word}'; supported statements are CREATE TABLE, DROP TABLE, ALTER TABLE, INSERT, SELECT, UPDATE, DELETE, and EXPLAIN"
                     ),
                     tok.span,
                 ))
@@ -193,6 +237,13 @@ impl<'a> Parser<'a> {
     fn parse_create_table(&mut self) -> Result<Statement, DbError> {
         self.expect(TokenKind::Create)?;
         self.expect(TokenKind::Table)?;
+        let if_not_exists = if self.eat_ident_eq("if") {
+            self.expect(TokenKind::Not)?;
+            self.expect_ident_eq("exists")?;
+            true
+        } else {
+            false
+        };
         let table_name = self.parse_ident("table name")?;
         self.expect(TokenKind::LParen)?;
 
@@ -205,9 +256,20 @@ impl<'a> Parser<'a> {
             ));
         }
 
-        let mut columns = Vec::new();
+        let mut columns: Vec<ColumnDef> = Vec::new();
+        let mut table_fks: Vec<(String, ForeignKeySpec)> = Vec::new();
         loop {
-            columns.push(self.parse_column_definition()?);
+            if self.peek().kind == TokenKind::Foreign {
+                self.advance();
+                self.expect(TokenKind::Key)?;
+                self.expect(TokenKind::LParen)?;
+                let col_name = self.parse_ident("foreign key column name")?;
+                self.expect(TokenKind::RParen)?;
+                let fk = self.parse_references_clause()?;
+                table_fks.push((col_name, fk));
+            } else {
+                columns.push(self.parse_column_definition()?);
+            }
             if self.peek().kind == TokenKind::Comma {
                 self.advance();
                 if self.peek().kind == TokenKind::RParen {
@@ -224,10 +286,117 @@ impl<'a> Parser<'a> {
         }
 
         self.expect(TokenKind::RParen)?;
+
+        for (col_name, fk) in table_fks {
+            let Some(col) = columns.iter_mut().find(|c| c.name == col_name) else {
+                return Err(DbError::new(
+                    ErrorKind::ColumnNotFound,
+                    format!(
+                        "FOREIGN KEY references unknown column '{col_name}' in table '{table_name}'"
+                    ),
+                ));
+            };
+            if col.foreign_key.is_some() {
+                return Err(DbError::new(
+                    ErrorKind::InvalidSchema,
+                    format!("Column '{col_name}' already has a FOREIGN KEY constraint"),
+                ));
+            }
+            col.foreign_key = Some(fk);
+        }
+
         Ok(Statement::CreateTable(CreateTableStmt {
             table_name,
+            if_not_exists,
             columns,
         }))
+    }
+
+    fn parse_drop_table(&mut self) -> Result<Statement, DbError> {
+        self.expect(TokenKind::Drop)?;
+        self.expect(TokenKind::Table)?;
+        let if_exists = if self.eat_ident_eq("if") {
+            self.expect_ident_eq("exists")?;
+            true
+        } else {
+            false
+        };
+        let table_name = self.parse_ident("table name")?;
+        Ok(Statement::DropTable(DropTableStmt {
+            table_name,
+            if_exists,
+        }))
+    }
+
+    fn parse_alter_table(&mut self) -> Result<Statement, DbError> {
+        self.expect_ident_eq("alter")?;
+        self.expect(TokenKind::Table)?;
+        let table_name = self.parse_ident("table name")?;
+        let action = if self.eat_ident_eq("rename") {
+            if self.eat_ident_eq("to") {
+                let new_name = self.parse_ident("new table name")?;
+                AlterTableAction::RenameTable { new_name }
+            } else {
+                let _ = self.eat_ident_eq("column");
+                let old_name = self.parse_ident("existing column name")?;
+                self.expect_ident_eq("to")?;
+                let new_name = self.parse_ident("new column name")?;
+                AlterTableAction::RenameColumn { old_name, new_name }
+            }
+        } else if self.eat_ident_eq("add") {
+            let _ = self.eat_ident_eq("column");
+            let column = self.parse_column_definition()?;
+            AlterTableAction::AddColumn { column }
+        } else if self.peek().kind == TokenKind::Drop {
+            self.advance();
+            let _ = self.eat_ident_eq("column");
+            let column_name = self.parse_ident("column name to drop")?;
+            AlterTableAction::DropColumn { column_name }
+        } else {
+            let tok = self.peek();
+            return Err(DbError::with_span(
+                ErrorKind::ParseError,
+                format!(
+                    "Expected RENAME TO, ADD [COLUMN], RENAME [COLUMN], or DROP [COLUMN] after ALTER TABLE, found {}",
+                    tok.kind.description()
+                ),
+                tok.span,
+            ));
+        };
+        Ok(Statement::AlterTable(AlterTableStmt { table_name, action }))
+    }
+
+    fn parse_references_clause(&mut self) -> Result<ForeignKeySpec, DbError> {
+        self.expect(TokenKind::References)?;
+        let ref_table = self.parse_ident("referenced table name")?;
+        self.expect(TokenKind::LParen)?;
+        let ref_column = self.parse_ident("referenced column name")?;
+        self.expect(TokenKind::RParen)?;
+        let mut on_delete = OnDeleteAction::Restrict;
+        if self.peek().kind == TokenKind::On {
+            self.advance();
+            self.expect(TokenKind::Delete)?;
+            if self.eat_ident_eq("cascade") {
+                on_delete = OnDeleteAction::Cascade;
+            } else if self.eat_ident_eq("restrict") {
+                on_delete = OnDeleteAction::Restrict;
+            } else {
+                let tok = self.peek();
+                return Err(DbError::with_span(
+                    ErrorKind::UnsupportedSyntax,
+                    format!(
+                        "Unsupported ON DELETE action {}; supported actions are RESTRICT and CASCADE",
+                        tok.kind.description()
+                    ),
+                    tok.span,
+                ));
+            }
+        }
+        Ok(ForeignKeySpec {
+            ref_table,
+            ref_column,
+            on_delete,
+        })
     }
 
     fn parse_column_definition(&mut self) -> Result<ColumnDef, DbError> {
@@ -235,6 +404,10 @@ impl<'a> Parser<'a> {
         let data_type = self.parse_data_type()?;
         let mut not_null = false;
         let mut primary_key = false;
+        let mut unique = false;
+        let mut default = None;
+        let mut check = None;
+        let mut foreign_key = None;
 
         loop {
             match &self.peek().kind {
@@ -264,23 +437,62 @@ impl<'a> Parser<'a> {
                     self.expect(TokenKind::Key)?;
                     primary_key = true;
                 }
-                TokenKind::Foreign | TokenKind::References => {
-                    let tok = self.peek();
-                    return Err(DbError::with_span(
-                        ErrorKind::UnsupportedSyntax,
-                        format!(
-                            "Column constraint {} is not supported in core RustDB DDL",
-                            tok.kind.description()
-                        ),
-                        tok.span,
-                    ));
+                TokenKind::References => {
+                    let span = self.peek().span;
+                    if foreign_key.is_some() {
+                        return Err(DbError::with_span(
+                            ErrorKind::ParseError,
+                            format!("Duplicate REFERENCES constraint on column '{name}'"),
+                            span,
+                        ));
+                    }
+                    foreign_key = Some(self.parse_references_clause()?);
+                }
+                TokenKind::Identifier(word) if word == "unique" => {
+                    let span = self.peek().span;
+                    if unique {
+                        return Err(DbError::with_span(
+                            ErrorKind::ParseError,
+                            format!("Duplicate UNIQUE constraint on column '{name}'"),
+                            span,
+                        ));
+                    }
+                    self.advance();
+                    unique = true;
+                }
+                TokenKind::Identifier(word) if word == "default" => {
+                    let span = self.peek().span;
+                    if default.is_some() {
+                        return Err(DbError::with_span(
+                            ErrorKind::ParseError,
+                            format!("Duplicate DEFAULT constraint on column '{name}'"),
+                            span,
+                        ));
+                    }
+                    self.advance();
+                    default = Some(self.parse_literal()?);
+                }
+                TokenKind::Identifier(word) if word == "check" => {
+                    let span = self.peek().span;
+                    if check.is_some() {
+                        return Err(DbError::with_span(
+                            ErrorKind::ParseError,
+                            format!("Duplicate CHECK constraint on column '{name}'"),
+                            span,
+                        ));
+                    }
+                    self.advance();
+                    self.expect(TokenKind::LParen)?;
+                    let pred = self.parse_predicate()?;
+                    self.expect(TokenKind::RParen)?;
+                    check = Some(pred);
                 }
                 TokenKind::Identifier(word) => {
                     let tok = self.peek();
                     return Err(DbError::with_span(
                         ErrorKind::UnsupportedSyntax,
                         format!(
-                            "Unsupported column constraint '{word}'; supported constraints are NOT NULL and PRIMARY KEY"
+                            "Unsupported column constraint '{word}'; supported constraints are PRIMARY KEY, NOT NULL, UNIQUE, DEFAULT, CHECK, and REFERENCES"
                         ),
                         tok.span,
                     ));
@@ -294,6 +506,10 @@ impl<'a> Parser<'a> {
             data_type,
             not_null: not_null || primary_key,
             primary_key,
+            unique: unique || primary_key,
+            default,
+            check,
+            foreign_key,
         })
     }
 

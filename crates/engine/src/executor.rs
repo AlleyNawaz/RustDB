@@ -1,16 +1,18 @@
-use crate::ast::{SelectStmt, Statement};
+use crate::ast::{AlterTableAction, OnDeleteAction, SelectStmt, Statement};
 use crate::catalog::{Database, Row, Table, TableSchema};
 use crate::codec::{SnapshotInspection, inspect_snapshot_bytes};
 use crate::error::{DbError, ErrorKind};
 use crate::lexer::{Token, split_sql_statements, tokenize};
-use crate::parser::parse_tokens;
+use crate::parser::{parse_predicate_sql, parse_tokens};
 use crate::storage::StorageBackend;
 use crate::types::{DataType, MAX_RESULT_ROWS, Value, WireValue};
 use crate::validate::{
-    eval_predicate, extract_pk_point_lookup, validate_and_build_insert_row, validate_create_table,
-    validate_order_by, validate_predicate, validate_projection, validate_update,
+    column_from_def, eval_predicate, extract_pk_point_lookup, validate_and_build_insert_row,
+    validate_create_table, validate_order_by, validate_predicate, validate_projection,
+    validate_update,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 /// Simulated educational demo roles enforced on parsed AST statement kinds.
 /// This is NOT production authentication; actual SQL GRANT/REVOKE is shown in MySQL.
@@ -230,6 +232,20 @@ impl<S: StorageBackend> Engine<S> {
                 Ok(result)
             }
             Statement::CreateTable(create_stmt) => {
+                if create_stmt.if_not_exists && self.db.get_table(&create_stmt.table_name).is_some()
+                {
+                    let table_name = create_stmt.table_name.clone();
+                    steps.push(format!(
+                        "Table '{table_name}' already exists; IF NOT EXISTS skipped creation"
+                    ));
+                    self.record_trace(sql, tokens, stmt, steps, 0, false);
+                    return Ok(QueryResult::Command {
+                        command: "CREATE TABLE".to_string(),
+                        table: table_name.clone(),
+                        affected_rows: 0,
+                        message: format!("Table '{table_name}' already exists (IF NOT EXISTS)"),
+                    });
+                }
                 let mut candidate = self.db.clone();
                 let schema = validate_create_table(&candidate, create_stmt)?;
                 let table_name = schema.name.clone();
@@ -239,6 +255,7 @@ impl<S: StorageBackend> Engine<S> {
                     table_name
                 ));
                 candidate.add_table(Table::new(schema))?;
+                candidate.validate_foreign_keys()?;
                 self.store.save(&candidate)?;
                 self.db = candidate;
                 steps.push("Persisted binary snapshot and committed in-memory state".to_string());
@@ -249,6 +266,227 @@ impl<S: StorageBackend> Engine<S> {
                     table: table_name.clone(),
                     affected_rows: 0,
                     message: format!("Created table '{table_name}' with {col_count} column(s)"),
+                })
+            }
+            Statement::DropTable(drop_stmt) => {
+                let table_name = drop_stmt.table_name.clone();
+                if self.db.get_table(&table_name).is_none() {
+                    if drop_stmt.if_exists {
+                        steps.push(format!(
+                            "Table '{table_name}' does not exist; DROP TABLE IF EXISTS skipped"
+                        ));
+                        self.record_trace(sql, tokens, stmt, steps, 0, false);
+                        return Ok(QueryResult::Command {
+                            command: "DROP TABLE".to_string(),
+                            table: table_name.clone(),
+                            affected_rows: 0,
+                            message: format!("Table '{table_name}' does not exist (IF EXISTS)"),
+                        });
+                    }
+                    return Err(DbError::new(
+                        ErrorKind::TableNotFound,
+                        format!("Table '{table_name}' does not exist"),
+                    ));
+                }
+
+                // Refuse dropping a table referenced by another table's FOREIGN KEY.
+                for other in self.db.tables() {
+                    if other.schema.name == table_name {
+                        continue;
+                    }
+                    for col in &other.schema.columns {
+                        if let Some(fk) = &col.foreign_key
+                            && fk.ref_table == table_name
+                        {
+                            return Err(DbError::new(
+                                ErrorKind::ForeignKeyViolation,
+                                format!(
+                                    "Cannot drop table '{table_name}': referenced by foreign key '{}.{}'",
+                                    other.schema.name, col.name
+                                ),
+                            ));
+                        }
+                    }
+                }
+
+                let mut candidate = self.db.clone();
+                let removed = candidate.remove_table(&table_name).unwrap();
+                let dropped_rows = removed.rows.len();
+                self.store.save(&candidate)?;
+                self.db = candidate;
+                steps.push(format!(
+                    "Dropped table '{table_name}' ({dropped_rows} row(s)) and persisted snapshot"
+                ));
+
+                self.record_trace(sql, tokens, stmt, steps, dropped_rows, true);
+                Ok(QueryResult::Command {
+                    command: "DROP TABLE".to_string(),
+                    table: table_name.clone(),
+                    affected_rows: dropped_rows,
+                    message: format!("Dropped table '{table_name}'"),
+                })
+            }
+            Statement::AlterTable(alter_stmt) => {
+                let mut candidate = self.db.clone();
+                let table_name = alter_stmt.table_name.clone();
+                if candidate.get_table(&table_name).is_none() {
+                    return Err(DbError::new(
+                        ErrorKind::TableNotFound,
+                        format!("Table '{table_name}' does not exist"),
+                    ));
+                }
+
+                let summary_msg = match &alter_stmt.action {
+                    AlterTableAction::RenameTable { new_name } => {
+                        candidate.rename_table(&table_name, new_name)?;
+                        format!("Renamed table '{table_name}' to '{new_name}'")
+                    }
+                    AlterTableAction::AddColumn { column } => {
+                        let new_col = column_from_def(column);
+                        if new_col.primary_key {
+                            return Err(DbError::new(
+                                ErrorKind::InvalidSchema,
+                                "ALTER TABLE ADD COLUMN cannot add a PRIMARY KEY column",
+                            ));
+                        }
+                        new_col.validate_default(&table_name)?;
+                        let backfill = match &new_col.default_value {
+                            Some(lit) => lit.to_value(),
+                            None => Value::Null,
+                        };
+                        let tbl = candidate.get_table_mut(&table_name).unwrap();
+                        if !new_col.nullable && backfill.is_null() && !tbl.rows.is_empty() {
+                            return Err(DbError::new(
+                                ErrorKind::NotNullViolation,
+                                format!(
+                                    "Cannot add NOT NULL column '{}.{}' without a DEFAULT value when table has {} row(s)",
+                                    table_name,
+                                    new_col.name,
+                                    tbl.rows.len()
+                                ),
+                            ));
+                        }
+                        let col_name = new_col.name.clone();
+                        tbl.schema.columns.push(new_col);
+                        for row in &mut tbl.rows {
+                            row.values.push(backfill.clone());
+                        }
+                        format!("Added column '{col_name}' to table '{table_name}'")
+                    }
+                    AlterTableAction::RenameColumn { old_name, new_name } => {
+                        let tbl = candidate.get_table_mut(&table_name).unwrap();
+                        let col_idx = tbl.schema.column_index(old_name).ok_or_else(|| {
+                            DbError::new(
+                                ErrorKind::ColumnNotFound,
+                                format!(
+                                    "Column '{old_name}' does not exist in table '{table_name}'"
+                                ),
+                            )
+                        })?;
+                        if tbl.schema.column_index(new_name).is_some() {
+                            return Err(DbError::new(
+                                ErrorKind::DuplicateColumn,
+                                format!(
+                                    "Column '{new_name}' already exists in table '{table_name}'"
+                                ),
+                            ));
+                        }
+                        tbl.schema.columns[col_idx].name = new_name.clone();
+                        // Update CHECK constraints on this table referencing old_name.
+                        for col in &mut tbl.schema.columns {
+                            if let Some(check_sql) = &col.check_sql {
+                                let mut pred = parse_predicate_sql(check_sql)?;
+                                pred.rename_column(old_name, new_name);
+                                col.check_sql = Some(pred.to_canonical_sql());
+                            }
+                        }
+                        // Update any foreign keys across database pointing to table_name.old_name.
+                        for other in candidate.tables_mut() {
+                            for col in &mut other.schema.columns {
+                                if let Some(fk) = &mut col.foreign_key
+                                    && fk.ref_table == table_name
+                                    && fk.ref_column == *old_name
+                                {
+                                    fk.ref_column = new_name.clone();
+                                }
+                            }
+                        }
+                        format!("Renamed column '{table_name}.{old_name}' to '{new_name}'")
+                    }
+                    AlterTableAction::DropColumn { column_name } => {
+                        // Refuse dropping a column referenced by any foreign key.
+                        for other in candidate.tables() {
+                            for col in &other.schema.columns {
+                                if let Some(fk) = &col.foreign_key
+                                    && fk.ref_table == table_name
+                                    && fk.ref_column == *column_name
+                                {
+                                    return Err(DbError::new(
+                                        ErrorKind::ForeignKeyViolation,
+                                        format!(
+                                            "Cannot drop column '{table_name}.{column_name}': referenced by foreign key '{}.{}'",
+                                            other.schema.name, col.name
+                                        ),
+                                    ));
+                                }
+                            }
+                        }
+                        let tbl = candidate.get_table_mut(&table_name).unwrap();
+                        let col_idx = tbl.schema.column_index(column_name).ok_or_else(|| {
+                            DbError::new(
+                                ErrorKind::ColumnNotFound,
+                                format!(
+                                    "Column '{column_name}' does not exist in table '{table_name}'"
+                                ),
+                            )
+                        })?;
+                        if tbl.schema.columns.len() <= 1 {
+                            return Err(DbError::new(
+                                ErrorKind::InvalidSchema,
+                                format!(
+                                    "Cannot drop the only remaining column '{column_name}' from table '{table_name}'"
+                                ),
+                            ));
+                        }
+                        // Refuse if another column's CHECK references the dropped column.
+                        for (i, col) in tbl.schema.columns.iter().enumerate() {
+                            if i != col_idx
+                                && let Some(check_sql) = &col.check_sql
+                            {
+                                let pred = parse_predicate_sql(check_sql)?;
+                                if pred.references_column(column_name) {
+                                    return Err(DbError::new(
+                                        ErrorKind::ConstraintViolation,
+                                        format!(
+                                            "Cannot drop column '{table_name}.{column_name}': referenced by CHECK constraint on column '{}'",
+                                            col.name
+                                        ),
+                                    ));
+                                }
+                            }
+                        }
+                        tbl.schema.columns.remove(col_idx);
+                        for row in &mut tbl.rows {
+                            row.values.remove(col_idx);
+                        }
+                        tbl.rebuild_pk_index();
+                        format!("Dropped column '{column_name}' from table '{table_name}'")
+                    }
+                };
+
+                candidate.validate_all()?;
+                self.store.save(&candidate)?;
+                self.db = candidate;
+                steps.push(format!(
+                    "{summary_msg}; validated full database and persisted snapshot"
+                ));
+
+                self.record_trace(sql, tokens, stmt, steps, 0, true);
+                Ok(QueryResult::Command {
+                    command: "ALTER TABLE".to_string(),
+                    table: table_name,
+                    affected_rows: 0,
+                    message: summary_msg,
                 })
             }
             Statement::Insert(insert_stmt) => {
@@ -263,8 +501,9 @@ impl<S: StorageBackend> Engine<S> {
 
                 let row = validate_and_build_insert_row(table, insert_stmt)?;
                 table.push_validated_row(row);
+                candidate.validate_foreign_keys()?;
                 steps.push(format!(
-                    "Validated row types, NOT NULL, and O(1) PRIMARY KEY index on table '{table_name}'"
+                    "Validated row types, NOT NULL, UNIQUE, CHECK, FK, and PK index on table '{table_name}'"
                 ));
 
                 self.store.save(&candidate)?;
@@ -303,12 +542,13 @@ impl<S: StorageBackend> Engine<S> {
                     }
                 }
 
-                // Atomically validate all table invariants (including multi-row PK collisions)
-                // across the final candidate table before persisting anything.
+                // Atomically validate all table + cross-table FK invariants
+                // across the final candidate database before persisting anything.
                 table.validate_all_rows()?;
                 table.rebuild_pk_index();
+                candidate.validate_foreign_keys()?;
                 steps.push(format!(
-                    "Scanned {rows_scanned} row(s), matched {matched}, validated final table constraints"
+                    "Scanned {rows_scanned} row(s), matched {matched}, validated final constraints and foreign keys"
                 ));
 
                 let persisted = if matched > 0 {
@@ -345,13 +585,24 @@ impl<S: StorageBackend> Engine<S> {
 
                 let predicate = validate_predicate(&table.schema, &delete_stmt.predicate)?;
                 let original_len = table.rows.len();
-                table.rows.retain(|row| !eval_predicate(row, &predicate));
-                let deleted = original_len - table.rows.len();
+                let mut removed_rows = Vec::new();
+                let mut kept_rows = Vec::with_capacity(original_len);
+                for row in table.rows.drain(..) {
+                    if eval_predicate(&row, &predicate) {
+                        removed_rows.push(row);
+                    } else {
+                        kept_rows.push(row);
+                    }
+                }
+                table.rows = kept_rows;
+                let deleted = removed_rows.len();
                 if deleted > 0 {
                     table.rebuild_pk_index();
+                    apply_on_delete_cascades(&mut candidate, &table_name, &removed_rows)?;
+                    candidate.validate_foreign_keys()?;
                 }
                 steps.push(format!(
-                    "Scanned {original_len} row(s) and removed {deleted} matching row(s)"
+                    "Scanned {original_len} row(s), removed {deleted} matching row(s), and verified referential integrity"
                 ));
 
                 let persisted = if deleted > 0 {
@@ -597,17 +848,44 @@ impl<S: StorageBackend> Engine<S> {
                 push_step(
                     "ValidateCreateTable",
                     format!(
-                        "table='{}', columns={}, single-PK check",
+                        "table='{}', columns={}, constraints + FK check",
                         schema.name,
                         schema.columns.len()
                     ),
                 );
                 push_step(
                     "AtomicSnapshotPersist",
-                    "encode RUSTDB01 v1 catalog -> temp file -> sync_all -> atomic rename"
-                        .to_string(),
+                    "encode RUSTDB01 catalog -> temp file -> sync_all -> atomic rename".to_string(),
                 );
                 schema.name
+            }
+            Statement::DropTable(dt) => {
+                push_step(
+                    "ValidateDropTable",
+                    format!(
+                        "table='{}', if_exists={}, check inbound foreign keys",
+                        dt.table_name, dt.if_exists
+                    ),
+                );
+                push_step(
+                    "AtomicSnapshotPersist",
+                    "remove table from catalog and persist RUSTDB01 snapshot".to_string(),
+                );
+                dt.table_name.clone()
+            }
+            Statement::AlterTable(at) => {
+                push_step(
+                    "ValidateAlterTable",
+                    format!(
+                        "table='{}', clone candidate, apply schema mutation, re-validate all rows & FKs",
+                        at.table_name
+                    ),
+                );
+                push_step(
+                    "AtomicSnapshotPersist",
+                    "encode updated RUSTDB01 snapshot atomically".to_string(),
+                );
+                at.table_name.clone()
             }
             Statement::Explain(_) => {
                 return Err(DbError::new(
@@ -775,4 +1053,72 @@ impl<S: StorageBackend> Engine<S> {
             persisted_write,
         });
     }
+}
+
+/// Applies `ON DELETE CASCADE` iteratively across referencing child tables with a bounded depth guard.
+fn apply_on_delete_cascades(
+    db: &mut Database,
+    initial_table: &str,
+    initial_removed: &[Row],
+) -> Result<(), DbError> {
+    let mut queue: Vec<(String, Vec<Row>)> =
+        vec![(initial_table.to_string(), initial_removed.to_vec())];
+    let mut iterations = 0usize;
+    while let Some((parent_name, removed_rows)) = queue.pop() {
+        if removed_rows.is_empty() {
+            continue;
+        }
+        iterations += 1;
+        if iterations > 64 {
+            return Err(DbError::new(
+                ErrorKind::LimitExceeded,
+                "Foreign key ON DELETE CASCADE exceeded maximum recursion depth",
+            ));
+        }
+        let Some(parent_schema) = db.get_schema(&parent_name).cloned() else {
+            continue;
+        };
+
+        // Find all child tables with ON DELETE CASCADE targeting parent_name.
+        let mut child_targets: Vec<(String, usize, usize)> = Vec::new();
+        for t in db.tables() {
+            for (col_idx, col) in t.schema.columns.iter().enumerate() {
+                if let Some(fk) = &col.foreign_key
+                    && fk.ref_table == parent_name
+                    && fk.on_delete == OnDeleteAction::Cascade
+                    && let Some(parent_col_idx) = parent_schema.column_index(&fk.ref_column)
+                {
+                    child_targets.push((t.schema.name.clone(), col_idx, parent_col_idx));
+                }
+            }
+        }
+
+        for (child_name, child_col_idx, parent_col_idx) in child_targets {
+            let deleted_keys: HashSet<&Value> = removed_rows
+                .iter()
+                .map(|r| &r.values[parent_col_idx])
+                .filter(|v| !v.is_null())
+                .collect();
+            if deleted_keys.is_empty() {
+                continue;
+            }
+            if let Some(child_table) = db.get_table_mut(&child_name) {
+                let mut child_removed = Vec::new();
+                let mut child_kept = Vec::with_capacity(child_table.rows.len());
+                for row in child_table.rows.drain(..) {
+                    if deleted_keys.contains(&row.values[child_col_idx]) {
+                        child_removed.push(row);
+                    } else {
+                        child_kept.push(row);
+                    }
+                }
+                child_table.rows = child_kept;
+                if !child_removed.is_empty() {
+                    child_table.rebuild_pk_index();
+                    queue.push((child_name, child_removed));
+                }
+            }
+        }
+    }
+    Ok(())
 }

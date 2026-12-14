@@ -1,8 +1,10 @@
 use crate::ast::{
-    CompareOp, CreateTableStmt, InsertStmt, Literal, OrderByItem, Predicate, Projection, UpdateStmt,
+    ColumnDef, CompareOp, CreateTableStmt, InsertStmt, Literal, OrderByItem, Predicate, Projection,
+    UpdateStmt,
 };
 use crate::catalog::{Column, Database, Row, Table, TableSchema};
 use crate::error::{DbError, ErrorKind};
+use crate::parser::parse_predicate_sql;
 use crate::types::{DataType, MAX_ROWS_PER_TABLE, MAX_TABLES, MAX_TEXT_BYTES, Value};
 use std::collections::HashSet;
 
@@ -57,6 +59,20 @@ pub enum BoundPredicate {
     Not(Box<BoundPredicate>),
 }
 
+pub fn column_from_def(def: &ColumnDef) -> Column {
+    let nullable = !def.not_null && !def.primary_key;
+    Column {
+        name: def.name.clone(),
+        data_type: def.data_type,
+        nullable,
+        primary_key: def.primary_key,
+        unique: def.unique && !def.primary_key,
+        default_value: def.default.clone(),
+        check_sql: def.check.as_ref().map(Predicate::to_canonical_sql),
+        foreign_key: def.foreign_key.clone(),
+    }
+}
+
 /// Validates a CREATE TABLE AST against the current catalog and builds its `TableSchema`.
 pub fn validate_create_table(
     db: &Database,
@@ -75,17 +91,63 @@ pub fn validate_create_table(
         ));
     }
 
-    let columns: Vec<Column> = stmt
-        .columns
-        .iter()
-        .map(|def| {
-            let nullable = !def.not_null && !def.primary_key;
-            Column::new(def.name.clone(), def.data_type, nullable, def.primary_key)
-        })
-        .collect();
+    let columns: Vec<Column> = stmt.columns.iter().map(column_from_def).collect();
 
     let schema = TableSchema::new(stmt.table_name.clone(), columns);
     schema.validate()?;
+
+    // Validate foreign key targets against existing catalog (or self-referencing table).
+    for col in &schema.columns {
+        if let Some(fk) = &col.foreign_key {
+            let parent_schema = if fk.ref_table == schema.name {
+                &schema
+            } else {
+                db.get_schema(&fk.ref_table).ok_or_else(|| {
+                    DbError::new(
+                        ErrorKind::ForeignKeyViolation,
+                        format!(
+                            "Foreign key '{}.{}' references nonexistent table '{}'",
+                            schema.name, col.name, fk.ref_table
+                        ),
+                    )
+                })?
+            };
+            let parent_col_idx = parent_schema.column_index(&fk.ref_column).ok_or_else(|| {
+                DbError::new(
+                    ErrorKind::ForeignKeyViolation,
+                    format!(
+                        "Foreign key '{}.{}' references nonexistent column '{}.{}'",
+                        schema.name, col.name, fk.ref_table, fk.ref_column
+                    ),
+                )
+            })?;
+            let parent_col = &parent_schema.columns[parent_col_idx];
+            if !parent_col.primary_key && !parent_col.unique {
+                return Err(DbError::new(
+                    ErrorKind::InvalidSchema,
+                    format!(
+                        "Foreign key target '{}.{}' must be PRIMARY KEY or UNIQUE",
+                        fk.ref_table, fk.ref_column
+                    ),
+                ));
+            }
+            if parent_col.data_type != col.data_type {
+                return Err(DbError::new(
+                    ErrorKind::TypeMismatch,
+                    format!(
+                        "Foreign key '{}.{}' ({}) does not match referenced column '{}.{}' ({})",
+                        schema.name,
+                        col.name,
+                        col.data_type,
+                        fk.ref_table,
+                        fk.ref_column,
+                        parent_col.data_type
+                    ),
+                ));
+            }
+        }
+    }
+
     Ok(schema)
 }
 
@@ -157,16 +219,20 @@ pub fn validate_and_build_insert_row(table: &Table, stmt: &InsertStmt) -> Result
                 values[idx] = lit.to_value();
             }
 
-            // Explicitly report omitted required columns before full row validation.
+            // Apply DEFAULT values for omitted columns, then report omitted required columns.
             for (idx, col) in table.schema.columns.iter().enumerate() {
-                if !seen_indices.contains(&idx) && (!col.nullable || col.primary_key) {
-                    return Err(DbError::new(
-                        ErrorKind::NotNullViolation,
-                        format!(
-                            "Required column '{}.{}' was omitted from INSERT",
-                            table.schema.name, col.name
-                        ),
-                    ));
+                if !seen_indices.contains(&idx) {
+                    if let Some(default_lit) = &col.default_value {
+                        values[idx] = default_lit.to_value();
+                    } else if !col.nullable || col.primary_key {
+                        return Err(DbError::new(
+                            ErrorKind::NotNullViolation,
+                            format!(
+                                "Required column '{}.{}' was omitted from INSERT",
+                                table.schema.name, col.name
+                            ),
+                        ));
+                    }
                 }
             }
 
@@ -194,6 +260,44 @@ pub fn validate_and_build_insert_row(table: &Table, stmt: &InsertStmt) -> Result
                     new_pk, table.schema.name, table.schema.columns[pk_idx].name
                 ),
             ));
+        }
+    }
+
+    // Enforce UNIQUE column constraints (multiple NULLs allowed).
+    for (idx, col) in table.schema.columns.iter().enumerate() {
+        if col.unique && !col.primary_key {
+            let val = &row.values[idx];
+            if !val.is_null()
+                && table
+                    .rows
+                    .iter()
+                    .any(|existing| &existing.values[idx] == val)
+            {
+                return Err(DbError::new(
+                    ErrorKind::UniqueViolation,
+                    format!(
+                        "Duplicate UNIQUE value '{}' for column '{}.{}'",
+                        val, table.schema.name, col.name
+                    ),
+                ));
+            }
+        }
+    }
+
+    // Enforce CHECK constraints on the candidate row.
+    for col in &table.schema.columns {
+        if let Some(check_sql) = &col.check_sql {
+            let pred = parse_predicate_sql(check_sql)?;
+            let bound = validate_predicate(&table.schema, &pred)?;
+            if eval_predicate_tri(&row, &bound) == TriBool::False {
+                return Err(DbError::new(
+                    ErrorKind::CheckViolation,
+                    format!(
+                        "CHECK constraint ({check_sql}) failed for column '{}.{}'",
+                        table.schema.name, col.name
+                    ),
+                ));
+            }
         }
     }
 

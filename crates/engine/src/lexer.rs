@@ -55,6 +55,7 @@ pub enum TokenKind {
     LParen,
     RParen,
     Comma,
+    Dot,
     Semicolon,
     Star,
 
@@ -156,6 +157,7 @@ impl TokenKind {
             Self::LParen => "'('".to_string(),
             Self::RParen => "')'".to_string(),
             Self::Comma => "','".to_string(),
+            Self::Dot => "'.'".to_string(),
             Self::Semicolon => "';'".to_string(),
             Self::Star => "'*'".to_string(),
             Self::Eq => "'='".to_string(),
@@ -230,6 +232,10 @@ pub fn tokenize(input: &str) -> Result<Vec<Token>, DbError> {
             ',' => {
                 iter.next();
                 tokens.push(Token::new(TokenKind::Comma, start, start + 1));
+            }
+            '.' => {
+                iter.next();
+                tokens.push(Token::new(TokenKind::Dot, start, start + 1));
             }
             ';' => {
                 iter.next();

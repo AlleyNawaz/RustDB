@@ -11,13 +11,15 @@ pub mod types;
 pub mod validate;
 
 pub use ast::{
-    Assignment, ColumnDef, CompareOp, CreateTableStmt, DeleteStmt, ExplainStmt, InsertStmt,
-    Literal, OrderByItem, Predicate, Projection, SelectStmt, Statement, UpdateStmt,
+    AlterTableAction, AlterTableStmt, Assignment, ColumnDef, CompareOp, CreateTableStmt,
+    DeleteStmt, DropTableStmt, ExplainStmt, ForeignKeySpec, InsertStmt, Literal, OnDeleteAction,
+    OrderByItem, Predicate, Projection, SelectStmt, Statement, UpdateStmt,
 };
 pub use catalog::{Column, Database, Row, Table, TableSchema};
 pub use codec::{
-    SNAPSHOT_FLAGS_NONE, SNAPSHOT_HEADER_LEN, SNAPSHOT_MAGIC, SNAPSHOT_VERSION, SnapshotInspection,
-    TableBinarySummary, decode_snapshot, encode_snapshot, inspect_snapshot_bytes,
+    SNAPSHOT_FLAG_CRC32, SNAPSHOT_FLAGS_NONE, SNAPSHOT_HEADER_LEN, SNAPSHOT_MAGIC,
+    SNAPSHOT_VERSION, SNAPSHOT_VERSION_V2, SnapshotInspection, TableBinarySummary, decode_snapshot,
+    encode_snapshot, inspect_snapshot_bytes,
 };
 pub use error::{DbError, ErrorKind, Span};
 pub use executor::{DemoRole, Engine, QueryResult, QueryTrace, WireQueryResult};
