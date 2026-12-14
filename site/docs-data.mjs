@@ -203,9 +203,33 @@ scripts/macos/install-test.sh arm64`,
   {
     slug: "quickstart",
     section: "Start",
-    title: "Quickstart: First Query & Persistence",
-    description: "Create a scratch .rdb file, define a table, write and query rows, inspect EXPLAIN, and verify persistence across restarts.",
+    title: "Quickstart: Browser & Native Persistence",
+    description: "Run your first SQL queries immediately in the browser with zero install, or create a native .rdb file via rustdb-cli and verify persistence.",
     body: `
+<h2 id="browser-quickstart">Fastest path: Run SQL directly in your browser (zero install)</h2>
+<p>You do not need Cargo, Docker, a DMG installer, or a local server to use RustDB. Open <a href="/playground/">RustDB Web Studio</a> to run the compiled pure-Rust WebAssembly engine inside a dedicated browser Web Worker with local IndexedDB persistence:</p>
+<ol>
+  <li>Open <a href="/playground/"><code>/playground/</code></a> and click <strong>Create Empty DB</strong> (or <strong>Create Sample DB</strong> to inspect pre-seeded <code>notes</code> and <code>tags</code> tables).</li>
+  <li>Run SQL with <code>Ctrl/Cmd + Enter</code> (or <strong>Run Script</strong> for atomic multi-statement scripts):</li>
+</ol>
+${codeBlock({
+  lang: "sql",
+  label: "Browser SQL Studio",
+  code: `CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done BOOLEAN NOT NULL DEFAULT false);
+INSERT INTO notes (id, title) VALUES (1, 'Runs locally in WebAssembly'), (2, 'Persists in IndexedDB');
+SELECT id, title, done FROM notes ORDER BY id ASC;`,
+})}
+<ol start="3">
+  <li>Click <strong>Explain</strong> to inspect the live visual execution plan, then refresh the page to confirm your database reopens automatically from IndexedDB.</li>
+  <li>Click <strong>Import / Export</strong> anytime to download a portable <code>.rdb</code> binary snapshot, <code>.sql</code> script, <code>.csv</code>, or lossless <code>.json</code> file.</li>
+</ol>
+${notice({
+  kind: "info",
+  title: "Browser storage quotas and backups",
+  html: `<p>Browser databases stay on your device inside origin-scoped IndexedDB, guarded by per-database Web Locks and atomic generation commits. Clearing browser site data or running in strict private mode can evict local data; export a <code>.rdb</code> backup for anything important. Read <a href="/docs/concepts/browser-storage/">Browser Storage &amp; Safety</a>.</p>`,
+})}
+
+<h2 id="native-quickstart">Native CLI quickstart (local disk file)</h2>
 <p><strong>Task:</strong> Create a disposable database file in a scratch folder, run your first SQL statements, inspect the query plan, confirm data persists after closing, and know where your files live.</p>
 <p><strong>Prerequisites:</strong> <code>rustdb-cli</code> available on <code>PATH</code> from <a href="/docs/getting-started/install/">Installation</a> (or prefix each command with <code>./target/release/</code>).</p>
 <p><strong>Expected result:</strong> A 179-byte <code>notes.rdb</code> file with 1 table and 3 rows that survives reopening in a fresh process, verified by <code>rustdb-cli doctor</code>.</p>
@@ -452,25 +476,32 @@ ${codeBlock({
   {
     slug: "concepts/browser-storage",
     section: "Concepts",
-    title: "Browser Sandbox Storage",
-    description: "How IndexedDB persistence in /playground/ compares with native .rdb files.",
+    title: "Browser Storage & Safety",
+    description: "How multi-database IndexedDB persistence, Web Locks, generation CAS commits, corruption rollback, and .rdb backups work in /playground/.",
     body: `
-<p>The <a href="/playground/">Browser Playground</a> executes the compiled pure-Rust engine inside your browser tab and stores <code>RUSTDB01</code> bytes locally in IndexedDB.</p>
+<p><a href="/playground/">RustDB Web Studio</a> executes the compiled pure-Rust <code>rustdb-engine</code> inside a dedicated ES-module Web Worker and stores multiple isolated local databases inside origin-scoped IndexedDB (<code>rustdb_studio_v2</code>). No remote SQL server or native daemon is ever contacted.</p>
 
 ${tableScroll(
-  "Native disk storage vs browser sandbox storage",
+  "Native disk storage vs browser Web Studio storage",
   `<table class="data">
-    <thead><tr><th scope="col">Property</th><th scope="col">Native (CLI / Server / App)</th><th scope="col">Browser Playground</th></tr></thead>
+    <thead><tr><th scope="col">Property</th><th scope="col">Native (CLI / Server / App)</th><th scope="col">Browser Web Studio (/playground/)</th></tr></thead>
     <tbody>
-      <tr><th scope="row">Engine</th><td>Native <code>rustdb-engine</code></td><td>Same <code>rustdb-engine</code> compiled to <code>wasm32</code> (<code>{{WASM_SIZE_KB}}</code>)</td></tr>
-      <tr><th scope="row">File format</th><td><code>RUSTDB01</code> v1 <code>.rdb</code></td><td>Identical <code>RUSTDB01</code> v1 bytes</td></tr>
-      <tr><th scope="row">Storage</th><td>Local OS filesystem</td><td>Origin-scoped browser IndexedDB</td></tr>
-      <tr><th scope="row">Concurrency guard</th><td>OS advisory <code>.lock</code> file</td><td>Web Locks API + revision check</td></tr>
-      <tr><th scope="row">Permanence</th><td>Stays until deleted</td><td>Evicted when browser site data is cleared or in strict private mode</td></tr>
+      <tr><th scope="row">Engine</th><td>Native <code>rustdb-engine</code></td><td>Same pure-Rust <code>rustdb-engine</code> compiled to <code>wasm32</code> (<code>{{WASM_SIZE_KB}}</code>) in a Web Worker</td></tr>
+      <tr><th scope="row">File format</th><td><code>RUSTDB01</code> v1 / v2 (CRC32) <code>.rdb</code></td><td>Identical portable <code>RUSTDB01</code> v1 / v2 (CRC32) bytes</td></tr>
+      <tr><th scope="row">Storage</th><td>Local OS filesystem</td><td>Multi-database origin-scoped IndexedDB with atomic generation CAS commits</td></tr>
+      <tr><th scope="row">Concurrency guard</th><td>OS advisory <code>.lock</code> file</td><td>Per-database Web Locks (<code>navigator.locks</code>) + <code>BroadcastChannel</code> sync + read-only fallback</td></tr>
+      <tr><th scope="row">Corruption recovery</th><td>Atomic temp-file rename + <code>doctor</code></td><td>Previous committed generation retained (<code>previousBytes</code>) + explicit recovery screen</td></tr>
+      <tr><th scope="row">Permanence</th><td>Stays until deleted</td><td>Survives normal reloads; subject to browser storage quotas and site-data eviction</td></tr>
     </tbody>
   </table>`
 )}
-<p>Export a <code>.rdb</code> backup from the playground toolbar if you want to keep your database permanently or open it with <code>rustdb-cli</code>.</p>
+
+<h2 id="quotas">Quotas, private browsing, and backups</h2>
+<ul>
+  <li><strong>No silent data loss:</strong> If IndexedDB is blocked (for example, in strict private browsing), Web Studio fails visibly and requires explicit opt-in before enabling Temporary Memory Mode.</li>
+  <li><strong>Storage quota visibility:</strong> Open <strong>Inspector -> Storage</strong> inside Web Studio to inspect live <code>navigator.storage.estimate()</code> usage, persistence grant status, snapshot generation, and byte size.</li>
+  <li><strong>Portable backups:</strong> Use <strong>Import / Export</strong> to download a binary <code>.rdb</code> snapshot that opens identically in another browser or with native <code>rustdb-cli</code>.</li>
+</ul>
 `,
   },
 
@@ -793,15 +824,18 @@ ${tableScroll(
   `<table class="data">
     <thead><tr><th scope="col">Capability</th><th scope="col">Status</th><th scope="col">Native CLI / Embedded</th><th scope="col">Local Server / App</th><th scope="col">Browser WASM</th></tr></thead>
     <tbody>
-      <tr><th scope="row"><code>CREATE TABLE</code>, single-row <code>INSERT</code>, <code>SELECT</code>, <code>UPDATE ... WHERE</code>, <code>DELETE ... WHERE</code></th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
-      <tr><th scope="row">Compound <code>WHERE</code> (<code>AND</code>/<code>OR</code>/<code>NOT</code>/<code>()</code>/<code>IS NULL</code>)</th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
-      <tr><th scope="row"><code>ORDER BY</code> (<code>NULLS LAST</code>), <code>LIMIT</code>, <code>OFFSET</code>, <code>EXPLAIN</code></th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
-      <tr><th scope="row">In-memory PK hash index (<code>PrimaryKeyIndexScan</code>)</th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
-      <tr><th scope="row"><code>RUSTDB01</code> v1 binary file persistence</th><td>${statusLabel("supported", "Supported")}</td><td>OS disk + <code>sync_all</code> + <code>.lock</code></td><td>OS disk + <code>sync_all</code> + <code>.lock</code></td><td>IndexedDB + <code>.rdb</code> export/import</td></tr>
-      <tr><th scope="row"><code>FOREIGN KEY</code>, <code>UNIQUE</code>, <code>CHECK</code></th><td>${statusLabel("partial", "App-layer only")}</td><td><code>UniversityService</code> only</td><td><code>UniversityService</code> only</td><td><code>UniversityService</code> only</td></tr>
-      <tr><th scope="row"><code>JOIN</code>, <code>GROUP BY</code>, aggregates (<code>COUNT</code>/<code>SUM</code>/etc.), <code>LIKE</code></th><td>${statusLabel("unsupported", "Unsupported")}</td><td>Rejected</td><td>Rejected</td><td>Rejected</td></tr>
-      <tr><th scope="row"><code>ALTER TABLE</code>, <code>DROP TABLE</code>, multi-row <code>VALUES</code></th><td>${statusLabel("unsupported", "Unsupported")}</td><td>Rejected</td><td>Rejected</td><td>Rejected</td></tr>
-      <tr><th scope="row"><code>BEGIN</code> / <code>COMMIT</code> / <code>ROLLBACK</code> &amp; WAL</th><td>${statusLabel("unsupported", "Unsupported")}</td><td>Not implemented</td><td>Not implemented</td><td>Not implemented</td></tr>
+      <tr><th scope="row"><code>CREATE TABLE [IF NOT EXISTS]</code>, <code>DROP TABLE [IF EXISTS]</code>, <code>ALTER TABLE</code></th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
+      <tr><th scope="row"><code>PRIMARY KEY</code>, <code>NOT NULL</code>, <code>UNIQUE</code>, <code>DEFAULT</code>, <code>CHECK</code>, <code>FOREIGN KEY</code> (<code>RESTRICT</code>/<code>CASCADE</code>)</th><td>${statusLabel("supported", "Supported")}</td><td>Verified (on by default)</td><td>Verified (on by default)</td><td>Verified (on by default)</td></tr>
+      <tr><th scope="row">Single &amp; multi-row atomic <code>INSERT</code>, <code>UPDATE ... WHERE</code>, <code>DELETE ... WHERE</code></th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
+      <tr><th scope="row"><code>SELECT [DISTINCT]</code>, aliases (<code>AS</code>), <code>INNER JOIN</code>, <code>LEFT [OUTER] JOIN</code></th><td>${statusLabel("supported", "Supported")}</td><td>Verified (equi-hash join)</td><td>Verified (equi-hash join)</td><td>Verified (equi-hash join)</td></tr>
+      <tr><th scope="row"><code>COUNT</code>, <code>SUM</code>, <code>AVG</code>, <code>MIN</code>, <code>MAX</code>, <code>GROUP BY</code>, <code>HAVING</code></th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
+      <tr><th scope="row">Compound <code>WHERE</code>, <code>LIKE [ESCAPE]</code>, <code>IN</code>, <code>BETWEEN</code>, <code>ORDER BY</code>, <code>LIMIT/OFFSET</code>, <code>EXPLAIN</code></th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
+      <tr><th scope="row"><code>BEGIN</code> / <code>COMMIT</code> / <code>ROLLBACK</code> / <code>SAVEPOINT</code> / <code>RELEASE</code></th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
+      <tr><th scope="row">PK hash index (<code>PrimaryKeyIndexScan</code>) + ordered B-Tree secondary indexes (<code>CREATE [UNIQUE] INDEX</code>)</th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
+      <tr><th scope="row">Bounded Redis-inspired KV store (<code>KV SET/GET/DEL/EXISTS/TTL/KEYS</code>)</th><td>${statusLabel("supported", "Supported")}</td><td>Verified</td><td>Verified</td><td>Verified</td></tr>
+      <tr><th scope="row"><code>RUSTDB01</code> v1 (preserved) &amp; v2 (IEEE CRC32) binary snapshots</th><td>${statusLabel("supported", "Supported")}</td><td>OS disk + <code>sync_all</code> + <code>.lock</code></td><td>OS disk + <code>sync_all</code> + <code>.lock</code></td><td>IndexedDB CAS + Web Locks + <code>.rdb</code> export</td></tr>
+      <tr><th scope="row">Subqueries, CTEs (<code>WITH</code>), <code>UNION</code>, window functions, <code>RIGHT/FULL JOIN</code></th><td>${statusLabel("unsupported", "Unsupported")}</td><td>Rejected</td><td>Rejected</td><td>Rejected</td></tr>
+      <tr><th scope="row">Page-level WAL / B+Tree disk engine &amp; OPFS storage adapter</th><td>${statusLabel("unsupported", "Planned")}</td><td>Snapshot-only today</td><td>Snapshot-only today</td><td>IndexedDB today</td></tr>
       <tr><th scope="row">PostgreSQL / MySQL wire protocol or Redis RESP</th><td>${statusLabel("unsupported", "Unsupported")}</td><td>Not implemented</td><td>Not implemented</td><td>Not implemented</td></tr>
     </tbody>
   </table>`

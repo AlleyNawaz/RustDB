@@ -407,10 +407,10 @@ ${canonicalUrls.map((u) => `  <url><loc>${ORIGIN}${u}</loc></url>`).join("\n")}
 
 function docsIntro(hasDownloads) {
   return `<ol class="task-list" aria-label="Start with a task">
-  <li><a href="${ROUTES.install}">Install RustDB</a><span>${hasDownloads ? "Download the macOS installer or build the CLI and Studio server from source." : "Build the CLI and Studio server from source."}</span></li>
-  <li><a href="${ROUTES.quickstart}">Run your first query</a><span>Create a database file, add a table and rows, query them, and check they persist.</span></li>
-  <li><a href="${ROUTES.compatibility}">Read supported SQL</a><span>What the parser accepts today, what it rejects, and the hard limits.</span></li>
-  <li><a href="${ROUTES.troubleshooting}">Fix a problem</a><span>Exit codes, lock conflicts, and common error messages.</span></li>
+  <li><a href="/playground/">Run SQL in your browser</a><span>Zero install: create local databases, run SQL, inspect visual EXPLAIN plans, and export portable .rdb backups in WebAssembly.</span></li>
+  <li><a href="${ROUTES.quickstart}">Quickstart (Browser &amp; CLI)</a><span>Run your first query in the browser or create a native .rdb file and verify persistence across restarts.</span></li>
+  <li><a href="${ROUTES.install}">Install native RustDB</a><span>${hasDownloads ? "Download the macOS installer or build the CLI and Studio server from source." : "Build the CLI and Studio server from source."}</span></li>
+  <li><a href="${ROUTES.compatibility}">Read supported SQL &amp; limits</a><span>Exact DDL, JOIN, aggregate, transaction, index, KV, and storage capabilities verified at this commit.</span></li>
 </ol>`;
 }
 
