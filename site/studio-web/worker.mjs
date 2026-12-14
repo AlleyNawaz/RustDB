@@ -1,0 +1,736 @@
+// Dedicated ES-module Web Worker hosting the compiled pure-Rust rustdb-engine (WASM)
+// and crash-safe browser storage coordination.
+//
+// Security & correctness invariants:
+// - Never probes any localhost or remote native HTTP service.
+// - Validates manifest, HTTP status, Wasm magic (00 61 73 6d), MIME header, compile step,
+//   and bridge ABI protocol version explicitly before advertising readiness.
+// - Serializes all database operations and enforces expected-generation CAS commits.
+
+import { PROTOCOL_VERSION, StudioError, hydrateStudioError } from "./protocol.mjs";
+import { IndexedDbDatabaseStore, MemoryDatabaseStore } from "./storage.mjs";
+
+const WASM_MAGIC = [0x00, 0x61, 0x73, 0x6d];
+
+let wasmMod = null;
+let bridgeInfo = null;
+let manifest = null;
+let store = new IndexedDbDatabaseStore();
+let storageAvailable = false;
+let storageError = null;
+let activeDbId = null;
+let activeDbMeta = null;
+let activeEngine = null;
+let activeReadOnly = false;
+let lockMechanism = "none";
+let mimeWarning = null;
+
+// Strict sequential promise chain inside the worker so mutations never interleave.
+let workQueue = Promise.resolve();
+
+function hasWasmMagic(bytes) {
+  return (
+    bytes &&
+    bytes.length >= 4 &&
+    bytes[0] === WASM_MAGIC[0] &&
+    bytes[1] === WASM_MAGIC[1] &&
+    bytes[2] === WASM_MAGIC[2] &&
+    bytes[3] === WASM_MAGIC[3]
+  );
+}
+
+function looksLikeHtml(bytes) {
+  if (!bytes || bytes.length < 5) return false;
+  const prefix = new TextDecoder().decode(bytes.slice(0, 64)).trimStart().toLowerCase();
+  return prefix.startsWith("<!doctype") || prefix.startsWith("<html") || prefix.startsWith("<head");
+}
+
+function parseBridgeJson(rawJson) {
+  const parsed = JSON.parse(rawJson);
+  if (parsed && parsed.ok === false) {
+    const err = parsed.error || {};
+    throw new StudioError(err.code || "engine_error", err.message || "Engine error", {
+      category: "sql_error",
+      span: err.span || null,
+      detail: parsed,
+    });
+  }
+  return parsed;
+}
+
+function ensureWasmReady() {
+  if (!wasmMod || !bridgeInfo) {
+    throw new StudioError("engine_not_ready", "WebAssembly engine is not initialized yet.", {
+      category: "engine",
+    });
+  }
+}
+
+function ensureActiveDatabase() {
+  ensureWasmReady();
+  if (!activeEngine || !activeDbId || !activeDbMeta) {
+    throw new StudioError("no_active_database", "Open or create a database first.", {
+      category: "workspace",
+    });
+  }
+}
+
+function releaseActiveEngine() {
+  if (activeEngine && typeof activeEngine.free === "function") {
+    try {
+      activeEngine.free();
+    } catch {
+      /* ignore double-free */
+    }
+  }
+  activeEngine = null;
+  activeDbId = null;
+  activeDbMeta = null;
+  activeReadOnly = false;
+}
+
+function buildActiveSnapshotSummary() {
+  if (!activeEngine || !activeDbMeta) return null;
+  const status = parseBridgeJson(activeEngine.status_json());
+  const tables = parseBridgeJson(activeEngine.tables_json()).tables || [];
+  return {
+    database: {
+      ...activeDbMeta,
+      sizeBytes: status.file_bytes ?? activeDbMeta.sizeBytes,
+      tableCount: tables.length,
+    },
+    readOnly: activeReadOnly,
+    lockMechanism,
+    storageMode: store.persistent ? "indexeddb" : "temporary-memory",
+    adapterName: store.adapterName,
+    status,
+    tables,
+  };
+}
+
+async function handleHello({ manifestUrl }) {
+  if (typeof WebAssembly === "undefined" || typeof WebAssembly.compile !== "function") {
+    throw new StudioError(
+      "wasm_unavailable",
+      "This browser does not support WebAssembly. Use a modern browser or install the native RustDB CLI/App.",
+      { category: "wasm_unavailable", recoverable: false }
+    );
+  }
+
+  const t0 = performance.now();
+
+  // 1. Load coherent build manifest
+  let manifestResp;
+  try {
+    manifestResp = await fetch(manifestUrl, { cache: "no-cache" });
+  } catch (err) {
+    throw new StudioError(
+      "manifest_fetch_failed",
+      `Failed to fetch RustDB Web manifest (${manifestUrl}): ${err.message || err}`,
+      { category: "network" }
+    );
+  }
+  if (!manifestResp.ok) {
+    throw new StudioError(
+      "manifest_http_error",
+      `Build manifest returned HTTP ${manifestResp.status} for ${manifestUrl}.`,
+      { category: "http", httpStatus: manifestResp.status }
+    );
+  }
+  try {
+    manifest = await manifestResp.json();
+  } catch {
+    throw new StudioError(
+      "manifest_invalid_json",
+      "Build manifest response is not valid JSON (server may have returned an HTML fallback).",
+      { category: "html_fallback" }
+    );
+  }
+  if (!manifest || !manifest.wasmUrl || !manifest.glueUrl) {
+    throw new StudioError(
+      "manifest_incomplete",
+      "Build manifest is missing required wasmUrl or glueUrl entries.",
+      { category: "abi_mismatch" }
+    );
+  }
+
+  // 2. Fetch and validate the compiled .wasm binary explicitly
+  let wasmResp;
+  try {
+    wasmResp = await fetch(manifest.wasmUrl, { cache: "force-cache" });
+  } catch (err) {
+    throw new StudioError(
+      "wasm_fetch_failed",
+      `Failed to fetch WebAssembly binary (${manifest.wasmUrl}): ${err.message || err}`,
+      { category: "network" }
+    );
+  }
+  if (!wasmResp.ok) {
+    throw new StudioError(
+      "wasm_http_error",
+      `WebAssembly binary request returned HTTP ${wasmResp.status} (${manifest.wasmUrl}).`,
+      { category: "http", httpStatus: wasmResp.status }
+    );
+  }
+
+  const contentType = (wasmResp.headers.get("content-type") || "").toLowerCase();
+  const wasmBuf = await wasmResp.arrayBuffer();
+  const wasmBytes = new Uint8Array(wasmBuf);
+
+  if (looksLikeHtml(wasmBytes)) {
+    throw new StudioError(
+      "wasm_html_fallback",
+      `Server returned HTML instead of a WebAssembly binary at ${manifest.wasmUrl} (Content-Type: ${contentType || "missing"}). Check static routing and asset allowlist.`,
+      { category: "html_fallback", httpStatus: wasmResp.status }
+    );
+  }
+
+  if (!hasWasmMagic(wasmBytes)) {
+    throw new StudioError(
+      "wasm_invalid_magic",
+      `File at ${manifest.wasmUrl} does not begin with WebAssembly magic bytes (00 61 73 6d).`,
+      { category: "wasm_magic" }
+    );
+  }
+
+  mimeWarning = null;
+  if (!contentType.includes("application/wasm")) {
+    mimeWarning = `Wasm served with Content-Type "${contentType || "unset"}" instead of "application/wasm"; initialized via verified byte compilation fallback.`;
+  }
+
+  // 3. Compile Wasm bytes explicitly so corruption is separated from glue errors
+  let compiledModule;
+  try {
+    compiledModule = await WebAssembly.compile(wasmBytes);
+  } catch (err) {
+    throw new StudioError(
+      "wasm_compile_failed",
+      `WebAssembly binary compilation failed: ${err.message || err}`,
+      { category: "wasm_compile" }
+    );
+  }
+
+  // 4. Import exact wasm-bindgen glue module and instantiate via generated contract
+  let importedGlue;
+  try {
+    importedGlue = await import(/* @vite-ignore */ manifest.glueUrl);
+  } catch (err) {
+    throw new StudioError(
+      "glue_import_failed",
+      `Failed to load WebAssembly JS bindings (${manifest.glueUrl}): ${err.message || err}`,
+      { category: "network" }
+    );
+  }
+
+  try {
+    await importedGlue.default({ module_or_path: compiledModule });
+  } catch (err) {
+    throw new StudioError(
+      "wasm_link_failed",
+      `WebAssembly module linking failed (possible glue/binary mismatch): ${err.message || err}`,
+      { category: "abi_mismatch" }
+    );
+  }
+
+  if (typeof importedGlue.bridge_info_json !== "function") {
+    throw new StudioError(
+      "abi_mismatch",
+      "Loaded WebAssembly bindings do not export bridge_info_json (stale or mismatched bundle). Reload the page to fetch the latest build.",
+      { category: "abi_mismatch" }
+    );
+  }
+
+  const info = parseBridgeJson(importedGlue.bridge_info_json());
+  if (info.bridge_protocol !== PROTOCOL_VERSION) {
+    throw new StudioError(
+      "abi_mismatch",
+      `WebAssembly bridge protocol v${info.bridge_protocol} does not match Studio worker protocol v${PROTOCOL_VERSION}. Reload the page.`,
+      { category: "abi_mismatch" }
+    );
+  }
+
+  wasmMod = importedGlue;
+  bridgeInfo = info;
+  const initMs = Number((performance.now() - t0).toFixed(2));
+
+  // 5. Inspect IndexedDB availability without silently dropping to temporary memory
+  store = new IndexedDbDatabaseStore();
+  storageAvailable = false;
+  storageError = null;
+  let databases = [];
+  let estimate = await store.getStorageEstimate();
+
+  try {
+    const storageInfo = await store.inspectAvailability({
+      migrateLegacy: true,
+      inspectSnapshotFn: (bytes) => parseBridgeJson(wasmMod.inspect_snapshot_bytes_json(bytes)).inspection,
+    });
+    storageAvailable = storageInfo.available;
+    databases = storageInfo.databases;
+    estimate = storageInfo.estimate;
+  } catch (err) {
+    storageAvailable = false;
+    storageError = hydrateStudioError(err).toJSON();
+  }
+
+  return {
+    manifest,
+    bridgeInfo,
+    initMs,
+    wasmBytes: wasmBytes.length,
+    mimeWarning,
+    storageAvailable,
+    storageError,
+    storageMode: storageAvailable ? "indexeddb" : "unavailable",
+    adapterName: storageAvailable ? store.adapterName : "Unavailable",
+    databases,
+    estimate,
+  };
+}
+
+async function handleEnableTemporaryMode() {
+  ensureWasmReady();
+  await store.releaseWriterLock();
+  releaseActiveEngine();
+  store = new MemoryDatabaseStore();
+  storageAvailable = true;
+  storageError = null;
+  return {
+    storageMode: "temporary-memory",
+    adapterName: store.adapterName,
+    databases: await store.listDatabases(),
+    estimate: await store.getStorageEstimate(),
+  };
+}
+
+async function handleOpenDatabase({ dbId, forceReadOnly = false }) {
+  ensureWasmReady();
+  const record = await store.getDatabaseRecord(dbId);
+  if (!record) {
+    throw new StudioError("db_not_found", "Requested database was not found in browser storage.", {
+      category: "workspace",
+    });
+  }
+
+  let candidateEngine;
+  try {
+    candidateEngine = wasmMod.WasmRustDb.from_snapshot_bytes(record.bytes);
+  } catch (err) {
+    throw new StudioError(
+      "storage_corrupt",
+      `Stored RUSTDB01 snapshot for "${record.name}" failed validation: ${err}`,
+      {
+        category: "storage_corrupt",
+        detail: {
+          dbId: record.id,
+          name: record.name,
+          generation: record.generation,
+          hasPreviousGeneration: Boolean(record.previousBytes && record.previousBytes.length > 0),
+          previousGeneration: record.previousGeneration || 0,
+        },
+      }
+    );
+  }
+
+  let granted = false;
+  let mechanism = "readonly";
+  if (forceReadOnly) {
+    await store.releaseWriterLock();
+  } else {
+    const lockRes = await store.acquireWriterLock(dbId);
+    granted = lockRes.granted;
+    mechanism = lockRes.mechanism;
+  }
+
+  releaseActiveEngine();
+  activeEngine = candidateEngine;
+  activeDbId = record.id;
+  activeDbMeta = {
+    id: record.id,
+    name: record.name,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+    generation: record.generation,
+    sizeBytes: record.bytes.length,
+    tableCount: record.tableCount,
+    lastBackupAt: record.lastBackupAt,
+    storageFormat: record.storageFormat,
+    hasPreviousGeneration: Boolean(record.previousBytes && record.previousBytes.length > 0),
+    previousGeneration: record.previousGeneration || 0,
+  };
+  activeReadOnly = !granted;
+  lockMechanism = mechanism;
+
+  return buildActiveSnapshotSummary();
+}
+
+async function handleCreateDatabase({ name, template = "empty" }) {
+  ensureWasmReady();
+  let engine;
+  if (template === "starter") {
+    engine = wasmMod.WasmRustDb.new_seeded_starter();
+  } else if (template === "university") {
+    engine = wasmMod.WasmRustDb.new_seeded_university();
+  } else {
+    engine = new wasmMod.WasmRustDb();
+  }
+
+  try {
+    const bytes = engine.export_snapshot_bytes();
+    const tables = parseBridgeJson(engine.tables_json()).tables || [];
+    const summary = await store.createDatabase({
+      name,
+      bytes,
+      tableCount: tables.length,
+      sourceKind: template,
+      storageFormat: `${bridgeInfo.format_magic} v${bridgeInfo.format_version}`,
+    });
+    engine.free();
+    const opened = await handleOpenDatabase({ dbId: summary.id });
+    return {
+      ...opened,
+      databases: await store.listDatabases(),
+    };
+  } catch (err) {
+    engine.free();
+    throw err;
+  }
+}
+
+async function handleExecute({ sql, role = "admin", mode = "single", dbId = null }) {
+  ensureActiveDatabase();
+  if (dbId && dbId !== activeDbId) {
+    throw new StudioError("stale_database_target", "Active database changed before query started.", {
+      category: "generation_conflict",
+    });
+  }
+
+  const trimmed = String(sql || "").trim();
+  if (!trimmed) {
+    throw new StudioError("empty_statement", "Enter a SQL statement before running.", {
+      category: "sql_error",
+    });
+  }
+
+  // Enforce read-only mode before running mutations
+  const splitRes = parseBridgeJson(wasmMod.split_sql_statements_json(trimmed));
+  const statements = splitRes.statements || [];
+  if (mode === "single" && statements.length > 1) {
+    throw new StudioError(
+      "multiple_statements",
+      `Editor contains ${statements.length} SQL statements. Select one statement or use "Run Script (Atomic)" to run all statements together.`,
+      { category: "sql_error" }
+    );
+  }
+
+  const prevBytes = activeEngine.export_snapshot_bytes();
+  const prevWriteCount = parseBridgeJson(activeEngine.status_json()).write_count || 0;
+
+  const tEngine0 = performance.now();
+  let rawOutput;
+  if (mode === "script") {
+    rawOutput = activeEngine.execute_script_atomic_json(trimmed, role);
+  } else {
+    rawOutput = activeEngine.execute_query_json(trimmed, role);
+  }
+  const engineMs = Number((performance.now() - tEngine0).toFixed(2));
+
+  const parsed = JSON.parse(rawOutput);
+  if (!parsed || parsed.ok === false) {
+    const err = parsed?.error || {};
+    throw new StudioError(err.code || "sql_error", err.message || "SQL execution failed.", {
+      category: "sql_error",
+      span: err.span || null,
+      detail: {
+        failedIndex: parsed?.failed_index ?? null,
+        failedSql: parsed?.failed_sql ?? null,
+        rolledBack: Boolean(parsed?.rolled_back),
+      },
+    });
+  }
+
+  const newStatus = parseBridgeJson(activeEngine.status_json());
+  const mutated = (newStatus.write_count || 0) > prevWriteCount || Boolean(parsed.mutated);
+
+  let storageMs = 0;
+  if (mutated) {
+    if (activeReadOnly) {
+      // Revert in-memory mutation immediately and reject cleanly.
+      activeEngine.free();
+      activeEngine = wasmMod.WasmRustDb.from_snapshot_bytes(prevBytes);
+      throw new StudioError(
+        "readonly_locked",
+        "This database is open in Read-Only mode because another tab holds the writer lock. Close the other tab or click Take Control to write.",
+        { category: "readonly_locked" }
+      );
+    }
+
+    const newBytes = activeEngine.export_snapshot_bytes();
+    const tables = parseBridgeJson(activeEngine.tables_json()).tables || [];
+    const tStore0 = performance.now();
+    try {
+      const committed = await store.commitSnapshotCas(activeDbId, activeDbMeta.generation, newBytes, {
+        tableCount: tables.length,
+        storageFormat: `${bridgeInfo.format_magic} v${bridgeInfo.format_version}`,
+      });
+      storageMs = Number((performance.now() - tStore0).toFixed(2));
+      activeDbMeta = committed;
+    } catch (commitErr) {
+      // Restore prior committed snapshot in worker memory so displayed state is always truthful.
+      activeEngine.free();
+      activeEngine = wasmMod.WasmRustDb.from_snapshot_bytes(prevBytes);
+      throw commitErr;
+    }
+  }
+
+  return {
+    mode,
+    mutated,
+    engineMs,
+    storageMs,
+    result: parsed.result || null,
+    results: parsed.results || null,
+    statementCount: parsed.statement_count || 1,
+    trace: parsed.trace || null,
+    workspace: buildActiveSnapshotSummary(),
+  };
+}
+
+async function handleInspectRdb({ bytes }) {
+  ensureWasmReady();
+  const payload = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const res = parseBridgeJson(wasmMod.inspect_snapshot_bytes_json(payload));
+  // Also validate full decode cleanly via WasmRustDb.from_snapshot_bytes
+  let temp;
+  try {
+    temp = wasmMod.WasmRustDb.from_snapshot_bytes(payload);
+    const tables = parseBridgeJson(temp.tables_json()).tables || [];
+    return {
+      inspection: res.inspection,
+      tables,
+      byteLength: payload.length,
+    };
+  } catch (err) {
+    throw new StudioError(
+      "import_invalid",
+      `Snapshot validation failed: ${err}`,
+      { category: "import_invalid" }
+    );
+  } finally {
+    if (temp) temp.free();
+  }
+}
+
+async function handleImportRdb({ bytes, mode = "new", name = "Imported DB", targetDbId = null }) {
+  ensureWasmReady();
+  const payload = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  let candidate;
+  try {
+    candidate = wasmMod.WasmRustDb.from_snapshot_bytes(payload);
+  } catch (err) {
+    throw new StudioError("import_invalid", `Invalid .rdb snapshot: ${err}`, {
+      category: "import_invalid",
+    });
+  }
+
+  try {
+    const verifiedBytes = candidate.export_snapshot_bytes();
+    const tables = parseBridgeJson(candidate.tables_json()).tables || [];
+    if (mode === "replace" && targetDbId) {
+      if (targetDbId !== activeDbId) {
+        throw new StudioError("generation_conflict", "Open the target database before replacing it.", {
+          category: "generation_conflict",
+        });
+      }
+      if (activeReadOnly) {
+        throw new StudioError("readonly_locked", "Cannot replace a read-only database.", {
+          category: "readonly_locked",
+        });
+      }
+      const committed = await store.commitSnapshotCas(activeDbId, activeDbMeta.generation, verifiedBytes, {
+        tableCount: tables.length,
+        storageFormat: `${bridgeInfo.format_magic} v${bridgeInfo.format_version}`,
+      });
+      activeEngine.free();
+      activeEngine = candidate;
+      candidate = null;
+      activeDbMeta = committed;
+      return {
+        workspace: buildActiveSnapshotSummary(),
+        databases: await store.listDatabases(),
+      };
+    }
+
+    const summary = await store.createDatabase({
+      name,
+      bytes: verifiedBytes,
+      tableCount: tables.length,
+      sourceKind: "imported_rdb",
+      storageFormat: `${bridgeInfo.format_magic} v${bridgeInfo.format_version}`,
+    });
+    candidate.free();
+    candidate = null;
+    const opened = await handleOpenDatabase({ dbId: summary.id });
+    return {
+      workspace: opened,
+      databases: await store.listDatabases(),
+    };
+  } finally {
+    if (candidate) candidate.free();
+  }
+}
+
+async function handleExportRdb({ dbId = null }) {
+  ensureWasmReady();
+  let bytes;
+  let name;
+  let targetId = dbId || activeDbId;
+  if (targetId === activeDbId && activeEngine) {
+    bytes = activeEngine.export_snapshot_bytes();
+    name = activeDbMeta.name;
+  } else {
+    const record = await store.getDatabaseRecord(targetId);
+    if (!record) {
+      throw new StudioError("db_not_found", "Database not found for export.", { category: "workspace" });
+    }
+    bytes = new Uint8Array(record.bytes);
+    name = record.name;
+  }
+
+  const updated = await store.markBackupCompleted(targetId).catch(() => null);
+  if (updated && targetId === activeDbId) {
+    activeDbMeta = updated;
+  }
+
+  const safeSlug = String(name || "rustdb")
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "") || "rustdb";
+  return {
+    filename: `${safeSlug}.rdb`,
+    bytes,
+    sizeBytes: bytes.length,
+    database: updated || activeDbMeta,
+  };
+}
+
+async function handleExportCorruptRaw({ dbId }) {
+  const record = await store.getDatabaseRecord(dbId);
+  if (!record) {
+    throw new StudioError("db_not_found", "Database record not found.", { category: "workspace" });
+  }
+  const safeSlug = String(record.name || "corrupt")
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-") || "corrupt";
+  return {
+    filename: `${safeSlug}-raw-gen${record.generation}.rdb`,
+    bytes: new Uint8Array(record.bytes),
+    sizeBytes: record.bytes.length,
+  };
+}
+
+async function dispatch(op, params = {}) {
+  switch (op) {
+    case "HELLO":
+      return handleHello(params);
+    case "ENABLE_TEMPORARY_MODE":
+      return handleEnableTemporaryMode();
+    case "LIST_DATABASES":
+      return { databases: await store.listDatabases() };
+    case "CREATE_DATABASE":
+      return handleCreateDatabase(params);
+    case "OPEN_DATABASE":
+      return handleOpenDatabase(params);
+    case "RENAME_DATABASE": {
+      const updated = await store.renameDatabase(params.dbId, params.name);
+      if (params.dbId === activeDbId && updated) activeDbMeta = updated;
+      return { database: updated, databases: await store.listDatabases() };
+    }
+    case "DUPLICATE_DATABASE": {
+      const created = await store.duplicateDatabase(params.dbId, params.name);
+      return { database: created, databases: await store.listDatabases() };
+    }
+    case "DELETE_DATABASE": {
+      if (params.dbId === activeDbId) {
+        await store.releaseWriterLock();
+        releaseActiveEngine();
+      }
+      await store.deleteDatabase(params.dbId);
+      return { deletedId: params.dbId, databases: await store.listDatabases() };
+    }
+    case "TAKE_WRITER_LOCK": {
+      if (!activeDbId) throw new StudioError("no_active_database", "No database is open.");
+      return handleOpenDatabase({ dbId: activeDbId, forceReadOnly: false });
+    }
+    case "RELOAD_ACTIVE": {
+      if (!activeDbId) throw new StudioError("no_active_database", "No database is open.");
+      return handleOpenDatabase({ dbId: activeDbId, forceReadOnly: activeReadOnly });
+    }
+    case "RECOVER_PREVIOUS": {
+      const restored = await store.recoverPreviousGeneration(params.dbId);
+      const opened = await handleOpenDatabase({ dbId: restored.id });
+      return { workspace: opened, databases: await store.listDatabases() };
+    }
+    case "EXECUTE":
+      return handleExecute(params);
+    case "SPLIT_STATEMENTS":
+      ensureWasmReady();
+      return parseBridgeJson(wasmMod.split_sql_statements_json(params.sql || ""));
+    case "GET_SCHEMA":
+      ensureActiveDatabase();
+      return buildActiveSnapshotSummary();
+    case "GET_INSPECT":
+      ensureActiveDatabase();
+      return {
+        ...parseBridgeJson(activeEngine.inspect_json()),
+        workspace: buildActiveSnapshotSummary(),
+      };
+    case "INSPECT_RDB":
+      return handleInspectRdb(params);
+    case "IMPORT_RDB":
+      return handleImportRdb(params);
+    case "EXPORT_RDB":
+      return handleExportRdb(params);
+    case "EXPORT_CORRUPT_RAW":
+      return handleExportCorruptRaw(params);
+    case "GET_STORAGE_STATUS":
+      return {
+        storageMode: store.persistent ? "indexeddb" : "temporary-memory",
+        adapterName: store.adapterName,
+        estimate: await store.getStorageEstimate(),
+        database: activeDbMeta,
+        readOnly: activeReadOnly,
+        lockMechanism,
+        mimeWarning,
+      };
+    case "REQUEST_PERSIST":
+      return store.requestPersistentStorage();
+    case "SHUTDOWN":
+      await store.releaseWriterLock();
+      releaseActiveEngine();
+      return { shutdown: true };
+    default:
+      throw new StudioError("unsupported_operation", `Unsupported worker operation "${op}".`, {
+        category: "unsupported",
+      });
+  }
+}
+
+self.addEventListener("message", (event) => {
+  const { requestId, op, params } = event.data || {};
+  if (!requestId || !op) return;
+
+  workQueue = workQueue
+    .then(() => dispatch(op, params))
+    .then((payload) => {
+      const transfers = [];
+      if (payload?.bytes instanceof Uint8Array) {
+        transfers.push(payload.bytes.buffer);
+      }
+      self.postMessage({ requestId, ok: true, payload }, transfers);
+    })
+    .catch((err) => {
+      const studioErr = hydrateStudioError(err);
+      self.postMessage({ requestId, ok: false, error: studioErr.toJSON() });
+    });
+});

@@ -1,13 +1,98 @@
 use rustdb_engine::{
     CourseRecord, DbError, DemoRole, DepartmentRecord, Engine, EnrollmentRecord, ErrorKind,
-    MAX_COLUMNS_PER_TABLE, MAX_ROWS_PER_TABLE, MAX_SNAPSHOT_BYTES, MAX_SQL_BYTES, MAX_TABLES,
-    MemoryStore, StorageBackend, StudentRecord, UniversityService,
+    MAX_COLUMNS_PER_TABLE, MAX_RESULT_ROWS, MAX_ROWS_PER_TABLE, MAX_SNAPSHOT_BYTES, MAX_SQL_BYTES,
+    MAX_TABLES, MemoryStore, SNAPSHOT_VERSION, StorageBackend, StudentRecord, UniversityService,
+    inspect_snapshot_bytes, split_sql_statements, tokenize,
 };
 use serde_json::json;
 use wasm_bindgen::prelude::*;
 
+pub const BRIDGE_PROTOCOL_VERSION: u32 = 2;
+
+const STARTER_SAMPLE_SQL: &[&str] = &[
+    "CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL, category TEXT NOT NULL, done BOOLEAN NOT NULL);",
+    "INSERT INTO notes VALUES (1, 'Create your first table', 'quickstart', true);",
+    "INSERT INTO notes VALUES (2, 'Filter rows with compound WHERE', 'quickstart', true);",
+    "INSERT INTO notes VALUES (3, 'Inspect EXPLAIN primary-key lookups', 'performance', false);",
+    "INSERT INTO notes VALUES (4, 'Export a portable .rdb snapshot', 'storage', false);",
+    "CREATE TABLE tags (tag_id INTEGER PRIMARY KEY, label TEXT NOT NULL, priority INTEGER NOT NULL);",
+    "INSERT INTO tags VALUES (1, 'quickstart', 1);",
+    "INSERT INTO tags VALUES (2, 'performance', 2);",
+    "INSERT INTO tags VALUES (3, 'storage', 3);",
+];
+
+/// Returns bridge metadata, format version, resource limits, and verified capabilities
+/// so the browser worker validates ABI coherence before opening any database.
+#[wasm_bindgen]
+pub fn bridge_info_json() -> String {
+    json!({
+        "ok": true,
+        "bridge_protocol": BRIDGE_PROTOCOL_VERSION,
+        "engine_version": env!("CARGO_PKG_VERSION"),
+        "format_magic": "RUSTDB01",
+        "format_version": SNAPSHOT_VERSION,
+        "limits": {
+            "max_sql_bytes": MAX_SQL_BYTES,
+            "max_tables": MAX_TABLES,
+            "max_columns_per_table": MAX_COLUMNS_PER_TABLE,
+            "max_rows_per_table": MAX_ROWS_PER_TABLE,
+            "max_result_rows": MAX_RESULT_ROWS,
+            "max_snapshot_bytes": MAX_SNAPSHOT_BYTES
+        },
+        "capabilities": [
+            "sql.create_table",
+            "sql.insert_single",
+            "sql.select",
+            "sql.where_compound",
+            "sql.order_by",
+            "sql.limit_offset",
+            "sql.update_where",
+            "sql.delete_where",
+            "sql.explain",
+            "sql.primary_key_hash_index",
+            "sql.script_atomic",
+            "storage.rustdb01_v1"
+        ]
+    })
+    .to_string()
+}
+
+/// Splits a SQL script into individual statements using the real RustDB lexer
+/// (quote-aware and comment-aware; never naive semicolon splitting).
+#[wasm_bindgen]
+pub fn split_sql_statements_json(sql: &str) -> String {
+    match split_sql_statements(sql) {
+        Ok(statements) => json!({ "ok": true, "statements": statements }).to_string(),
+        Err(err) => err_json(err),
+    }
+}
+
+/// Tokenizes SQL using the real RustDB lexer and returns token kinds with UTF-8 byte spans.
+#[wasm_bindgen]
+pub fn tokenize_sql_json(sql: &str) -> String {
+    match tokenize(sql) {
+        Ok(tokens) => json!({ "ok": true, "tokens": tokens }).to_string(),
+        Err(err) => err_json(err),
+    }
+}
+
+/// Validates and inspects a binary RUSTDB01 snapshot without mutating any active database.
+#[wasm_bindgen]
+pub fn inspect_snapshot_bytes_json(bytes: &[u8]) -> String {
+    if bytes.len() > MAX_SNAPSHOT_BYTES {
+        return err_json(DbError::new(
+            ErrorKind::LimitExceeded,
+            format!("Snapshot exceeds maximum limit of {MAX_SNAPSHOT_BYTES} bytes"),
+        ));
+    }
+    match inspect_snapshot_bytes(bytes) {
+        Ok(inspection) => json!({ "ok": true, "inspection": inspection }).to_string(),
+        Err(err) => err_json(err),
+    }
+}
+
 /// WebAssembly adapter exposing the exact same pure-Rust `rustdb-engine` and `RUSTDB01`
-/// binary codec to the browser workbench (`web/transport.js` + IndexedDB persistence).
+/// binary codec to the browser worker and IndexedDB persistence layer.
 #[wasm_bindgen]
 pub struct WasmRustDb {
     engine: Engine<MemoryStore>,
@@ -24,6 +109,14 @@ impl WasmRustDb {
     pub fn new_seeded_university() -> Result<WasmRustDb, JsValue> {
         let mut engine = Engine::open(MemoryStore::new_empty()).map_err(err_to_js)?;
         UniversityService::seed_university(&mut engine).map_err(err_to_js)?;
+        Ok(Self { engine })
+    }
+
+    pub fn new_seeded_starter() -> Result<WasmRustDb, JsValue> {
+        let mut engine = Engine::open(MemoryStore::new_empty()).map_err(err_to_js)?;
+        for stmt in STARTER_SAMPLE_SQL {
+            engine.execute(stmt).map_err(err_to_js)?;
+        }
         Ok(Self { engine })
     }
 
@@ -116,6 +209,70 @@ impl WasmRustDb {
             .to_string(),
             Err(err) => err_json(err),
         }
+    }
+
+    /// Executes a multi-statement SQL script atomically (all-or-nothing).
+    /// On any error, restores the exact pre-script snapshot so no partial mutation survives.
+    pub fn execute_script_atomic_json(&mut self, sql: &str, role: &str) -> String {
+        let demo_role = parse_role(role);
+        let statements = match split_sql_statements(sql) {
+            Ok(s) => s,
+            Err(err) => return err_json(err),
+        };
+        if statements.is_empty() {
+            return err_json(DbError::new(
+                ErrorKind::EmptyStatement,
+                "Enter at least one SQL statement before running.",
+            ));
+        }
+
+        let prev_bytes = self.engine.store().snapshot_bytes().to_vec();
+        let initial_writes = self.engine.store().write_count();
+        let mut results = Vec::with_capacity(statements.len());
+
+        for (idx, stmt_sql) in statements.iter().enumerate() {
+            match self.engine.execute_with_role(stmt_sql, demo_role) {
+                Ok(res) => {
+                    results.push(json!({
+                        "index": idx,
+                        "sql": stmt_sql,
+                        "result": res.to_wire(),
+                    }));
+                }
+                Err(err) => {
+                    // Atomically restore the prior committed snapshot before returning the error.
+                    if let Ok(store) = MemoryStore::from_bytes(prev_bytes)
+                        && let Ok(restored) = Engine::open(store)
+                    {
+                        self.engine = restored;
+                    }
+                    return json!({
+                        "ok": false,
+                        "failed_index": idx,
+                        "failed_sql": stmt_sql,
+                        "rolled_back": true,
+                        "error": {
+                            "kind": err.kind,
+                            "code": err.code(),
+                            "message": err.message,
+                            "span": err.span,
+                        }
+                    })
+                    .to_string();
+                }
+            }
+        }
+
+        let mutated = self.engine.store().write_count() > initial_writes;
+        json!({
+            "ok": true,
+            "role": demo_role,
+            "statement_count": results.len(),
+            "mutated": mutated,
+            "results": results,
+            "trace": self.engine.last_trace(),
+        })
+        .to_string()
     }
 
     pub fn university_overview_json(&mut self) -> String {
@@ -334,5 +491,43 @@ mod tests {
         assert_eq!(sel["ok"], true);
         assert_eq!(sel["result"]["rows"][0][1]["value"], "9223372036854775807");
         assert_eq!(sel["result"]["rows"][1][1]["value"], "-9223372036854775808");
+    }
+
+    #[test]
+    fn bridge_info_splitter_inspector_and_atomic_script_rollback_work() {
+        let info: serde_json::Value = serde_json::from_str(&bridge_info_json()).unwrap();
+        assert_eq!(info["ok"], true);
+        assert_eq!(info["bridge_protocol"], BRIDGE_PROTOCOL_VERSION);
+        assert_eq!(info["format_magic"], "RUSTDB01");
+        assert_eq!(info["format_version"], SNAPSHOT_VERSION);
+
+        let split: serde_json::Value = serde_json::from_str(&split_sql_statements_json(
+            "-- comment; ignored\nCREATE TABLE a (id INTEGER PRIMARY KEY);\nINSERT INTO a VALUES (1);",
+        ))
+        .unwrap();
+        assert_eq!(split["ok"], true);
+        assert_eq!(split["statements"].as_array().unwrap().len(), 2);
+
+        let mut db = WasmRustDb::new_seeded_starter().unwrap();
+        let bytes = db.export_snapshot_bytes();
+        let inspected: serde_json::Value =
+            serde_json::from_str(&inspect_snapshot_bytes_json(&bytes)).unwrap();
+        assert_eq!(inspected["ok"], true);
+        assert_eq!(inspected["inspection"]["table_count"], 2);
+
+        // Atomic script rollback: first insert succeeds, second violates PK -> full rollback
+        let bad_script = "INSERT INTO notes VALUES (10, 'Temp', 'test', false); INSERT INTO notes VALUES (1, 'Dup', 'test', false);";
+        let res: serde_json::Value =
+            serde_json::from_str(&db.execute_script_atomic_json(bad_script, "admin")).unwrap();
+        assert_eq!(res["ok"], false);
+        assert_eq!(res["rolled_back"], true);
+        assert_eq!(res["failed_index"], 1);
+
+        // Confirm row 10 was NOT persisted
+        let check: serde_json::Value = serde_json::from_str(
+            &db.execute_query_json("SELECT id FROM notes WHERE id = 10;", "admin"),
+        )
+        .unwrap();
+        assert_eq!(check["result"]["row_count"], 0);
     }
 }
