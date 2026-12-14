@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Local install/launch test for a built DMG. Needs a logged-in GUI session (uses
-# `open` and AppleScript quit), so it is not part of CI. Data and logs go to a
+# Install/launch test for a built DMG. Needs a logged-in GUI session (uses
+# `open`). Data and logs go to a
 # temporary directory via the launcher's test hooks, never your real Library.
 #
 #   scripts/macos/install-test.sh arm64
@@ -31,7 +31,11 @@ mkdir -p "$APP_DIR" "$DATA" "$LOGS" "$MNT"
 APP="$APP_DIR/RustDB.app"
 LAUNCHER_LOG="$LOGS/launcher.log"
 RESULTS="$ARCH_DIR/install-test.txt"
-: >"$RESULTS"
+{
+  echo "DMG: $(basename "$DMG")"
+  echo "SHA-256: $(sha256_of "$DMG")"
+  echo "Test host: macOS $(sw_vers -productVersion) ($(uname -m))"
+} >"$RESULTS"
 FAILED=0
 BLOCKER_PIDS=()
 
@@ -82,7 +86,8 @@ quit_app() {
   local lp sp how="osascript"
   lp="$(launcher_pid)"
   sp="$(server_pids)"
-  if ! osascript -e "tell application \"$APP\" to quit" >/dev/null 2>&1; then
+  # Hosted runners should not request permission to send Apple events.
+  if [[ "${CI:-}" == true ]] || ! osascript -e "tell application \"$APP\" to quit" >/dev/null 2>&1; then
     how="SIGTERM"
     [[ -n "$lp" ]] && kill -TERM $lp
   fi
@@ -235,5 +240,6 @@ codesign --verify --strict "$APP" 2>/dev/null &&
 [[ -z "$(server_pids)" && -z "$(launcher_pid)" ]] && result "cleanup: no RustDB processes left" PASS ||
   result "cleanup: no RustDB processes left" FAIL
 
+printf 'Install test failures: %s\n' "$FAILED" >>"$RESULTS"
 echo "Results: $RESULTS ($FAILED failure(s))" >&2
 [[ $FAILED -eq 0 ]]

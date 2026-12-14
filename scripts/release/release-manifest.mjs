@@ -40,16 +40,23 @@ const URL_FIELDS = /\.(url|release_url|verification)$/;
 const CREDENTIAL = /(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_|AKIA[0-9A-Z]{16}|-----BEGIN|PRIVATE KEY|xox[abp]-|\b(password|passwd|secret|api[_-]?key|token)\s*[=:])/i;
 const RUNNER_PATH = /(\/Users\/|\/home\/|\/private\/var\/|\/var\/folders\/|\/tmp\/|\/Volumes\/|\/opt\/hostedtoolcache|\/runner\/|[A-Za-z]:\\|\\\\)/;
 
-function tagFor(version) {
-  return `v${version}`;
+function releaseTag(version, previewRevision) {
+  return previewRevision ? `macos-preview-v${version}-${previewRevision}` : `v${version}`;
 }
 
-export function expectedReleaseUrl(version) {
-  return `${REPO_URL}/releases/tag/${tagFor(version)}`;
+export function expectedReleaseUrl(version, previewRevision) {
+  return `${REPO_URL}/releases/tag/${releaseTag(version, previewRevision)}`;
 }
 
-export function expectedAssetUrl(version, filename) {
-  return `${REPO_URL}/releases/download/${tagFor(version)}/${filename}`;
+export function expectedAssetUrl(version, filename, previewRevision) {
+  return `${REPO_URL}/releases/download/${releaseTag(version, previewRevision)}/${filename}`;
+}
+
+function previewRevisionFromUrl(version, url) {
+  const prefix = `${REPO_URL}/releases/tag/macos-preview-v${version}-`;
+  if (typeof url !== "string" || !url.startsWith(prefix)) return;
+  const revision = url.slice(prefix.length);
+  if (/^[1-9]\d*$/.test(revision)) return revision;
 }
 
 function collectStrings(value, path, out) {
@@ -95,7 +102,7 @@ export function validateManifest(manifest) {
     if (URL_FIELDS.test(path) && LOCAL_URL.test(s)) errors.push(`${path}: must not point to a local or non-HTTPS URL`);
   }
 
-  const versions = new Set();
+  const releaseUrls = new Set();
   manifest.releases.forEach((rel, ri) => {
     const rp = `releases[${ri}]`;
     if (!isPlainObject(rel)) {
@@ -108,16 +115,20 @@ export function validateManifest(manifest) {
       errors.push(`${rp}.version: must be a semantic version like 0.1.0`);
       return;
     }
-    if (versions.has(version)) errors.push(`${rp}.version: duplicate release ${version}`);
-    versions.add(version);
     if (!CHANNELS.includes(rel.channel)) errors.push(`${rp}.channel: must be one of ${CHANNELS.join(", ")}`);
+    const preview = rel.channel === "unsigned-preview";
+    const previewRevision = previewRevisionFromUrl(version, rel.release_url);
+    if (releaseUrls.has(rel.release_url)) errors.push(`${rp}.release_url: duplicate release`);
+    releaseUrls.add(rel.release_url);
     if (typeof rel.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(rel.date) || Number.isNaN(Date.parse(rel.date))) {
       errors.push(`${rp}.date: must be YYYY-MM-DD`);
     }
     if (typeof rel.source_commit !== "string" || !/^[0-9a-f]{40}$/.test(rel.source_commit)) {
       errors.push(`${rp}.source_commit: must be a full 40-character lowercase commit SHA`);
     }
-    if (rel.release_url !== expectedReleaseUrl(version)) {
+    if (preview && !previewRevision) {
+      errors.push(`${rp}.release_url: must use the macos-preview-v${version}-<revision> tag`);
+    } else if (!preview && rel.release_url !== expectedReleaseUrl(version)) {
       errors.push(`${rp}.release_url: must be ${expectedReleaseUrl(version)}`);
     }
     if (typeof rel.notes !== "string" || rel.notes.trim().length === 0) {
@@ -128,7 +139,7 @@ export function validateManifest(manifest) {
       return;
     }
 
-    const filenames = new Set();
+    const architectures = new Set();
     rel.assets.forEach((asset, ai) => {
       const ap = `${rp}.assets[${ai}]`;
       if (!isPlainObject(asset)) {
@@ -144,11 +155,12 @@ export function validateManifest(manifest) {
         errors.push(`${ap}.filename: must be RustDB-${version}-macos-<arm64|x86_64>[-unsigned].dmg`);
         return;
       }
-      if (filenames.has(asset.filename)) errors.push(`${ap}.filename: duplicate asset`);
-      filenames.add(asset.filename);
+      if (architectures.has(m[1])) errors.push(`${ap}.filename: duplicate architecture`);
+      architectures.add(m[1]);
       const unsignedName = Boolean(m[2]);
-      if (asset.url !== expectedAssetUrl(version, asset.filename)) {
-        errors.push(`${ap}.url: must be ${expectedAssetUrl(version, asset.filename)}`);
+      const assetUrl = expectedAssetUrl(version, asset.filename, previewRevision);
+      if (asset.url !== assetUrl) {
+        errors.push(`${ap}.url: must be ${assetUrl}`);
       }
       if (asset.os !== "macos") errors.push(`${ap}.os: must be "macos"`);
       if (!ARCHITECTURES.includes(asset.architecture)) {
@@ -181,11 +193,11 @@ export function validateManifest(manifest) {
         !(asset.signing === "developer-id" && asset.notarization === "accepted")) {
         errors.push(`${ap}: ${rel.channel} releases require developer-id signing and accepted notarization`);
       }
-      if (rel.channel === "unsigned-preview" && asset.notarization === "accepted") {
-        errors.push(`${ap}: a notarized asset should not be published as unsigned-preview`);
+      if (preview && !(asset.signing === "ad-hoc" && asset.notarization === "not-submitted")) {
+        errors.push(`${ap}: developer previews require ad-hoc signing and no notarization submission`);
       }
       const verification = asset.verification;
-      const verificationUrl = expectedAssetUrl(version, `${asset.filename}.verification.json`);
+      const verificationUrl = `${assetUrl}.verification.json`;
       const relRecord = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*\.json$/;
       if (typeof verification !== "string" ||
         !(verification === verificationUrl || (relRecord.test(verification) && !verification.includes("..")))) {
@@ -230,6 +242,7 @@ export async function generateManifest(opts) {
   }
   if (opts.files.length === 0) throw new Error("at least one staged .dmg path is required");
   const version = opts.version;
+  const previewRevision = previewRevisionFromUrl(version, opts["release-url"]);
   const assets = [];
   for (const file of opts.files) {
     const filename = basename(file);
@@ -244,11 +257,12 @@ export async function generateManifest(opts) {
     const bytes = statSync(file).size;
     const sha256 = await sha256File(file);
     if (record.sha256 !== sha256 || record.bytes !== bytes) {
-      throw new Error(`${filename}: bytes changed since verification (re-run verify.sh after final stapling)`);
+      throw new Error(`${filename}: bytes changed since verification (re-run verify.sh on the final DMG)`);
     }
+    const url = expectedAssetUrl(version, filename, previewRevision);
     assets.push({
       filename,
-      url: expectedAssetUrl(version, filename),
+      url,
       os: "macos",
       architecture: record.architecture,
       min_os: record.min_os,
@@ -256,7 +270,7 @@ export async function generateManifest(opts) {
       sha256,
       signing: record.signing,
       notarization: record.notarization,
-      verification: expectedAssetUrl(version, `${filename}.verification.json`),
+      verification: `${url}.verification.json`,
     });
   }
   assets.sort((a, b) => a.filename.localeCompare(b.filename));
@@ -274,9 +288,6 @@ export async function generateManifest(opts) {
     base = JSON.parse(readFileSync(opts.base, "utf8"));
     const baseCheck = validateManifest(base);
     if (!baseCheck.ok) throw new Error(`--base manifest is invalid:\n  ${baseCheck.errors.join("\n  ")}`);
-    if (base.releases.some((r) => r.version === version)) {
-      throw new Error(`release ${version} already exists in the base manifest; publish a new version instead of overwriting`);
-    }
   }
   const manifest = { schema_version: 1, releases: [release, ...base.releases] };
   const result = validateManifest(manifest);

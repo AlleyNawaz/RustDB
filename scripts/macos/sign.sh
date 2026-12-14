@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Signs dist-release/macos/<arch>/RustDB.app inside-out (no --deep).
 #
-#   scripts/macos/sign.sh arm64                        # ad-hoc: unsigned developer preview
+#   scripts/macos/sign.sh arm64 --ad-hoc              # developer preview
 #   MACOS_SIGNING_IDENTITY="Developer ID Application: Name (TEAMID)" \
 #     scripts/macos/sign.sh arm64 --require-developer-id
 #
@@ -19,15 +19,16 @@ source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 resolve_arch "${1:-}"
 REQUIRE_DEVELOPER_ID=false
-if [[ "${2:-}" == "--require-developer-id" ]]; then
-  REQUIRE_DEVELOPER_ID=true
-elif [[ -n "${2:-}" ]]; then
-  die "unknown option '${2}'"
-fi
+IDENTITY="${MACOS_SIGNING_IDENTITY:-}"
+case "${2:-}" in
+  --require-developer-id) REQUIRE_DEVELOPER_ID=true ;;
+  --ad-hoc) IDENTITY="" ;;
+  "") ;;
+  *) die "unknown option '${2}'" ;;
+esac
 
 [[ -d "$APP_PATH" ]] || die "app not found at $APP_PATH; run scripts/macos/build-app.sh $ARCH first"
 
-IDENTITY="${MACOS_SIGNING_IDENTITY:-}"
 KEYCHAIN_ARGS=()
 if [[ -n "${MACOS_KEYCHAIN:-}" ]]; then
   KEYCHAIN_ARGS=(--keychain "$MACOS_KEYCHAIN")

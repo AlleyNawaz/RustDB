@@ -23,11 +23,14 @@ if [[ "$SIGNING" == "developer-id" ]]; then
   SIGNING_TEXT="Signed with a Developer ID Application certificate. Notarization status is
 recorded in the release notes; a notarized DMG has its ticket stapled."
 else
-  SIGNING_TEXT="UNSIGNED DEVELOPER PREVIEW. The app has only an ad-hoc signature and is not
-notarized by Apple, so Gatekeeper will block it when downloaded from the internet.
-Prefer a signed, notarized release when one is published. If you built this preview
-yourself or otherwise trust it, try to open it once, then use System Settings >
-Privacy & Security > Open Anyway. Do not disable Gatekeeper."
+  SIGNING_TEXT="DEVELOPER PREVIEW. RustDB.app is ad-hoc signed and has not been notarized by
+Apple. macOS may warn about or block this download. Obtain it from the RustDB
+GitHub release and compare its SHA-256 against SHA256SUMS before opening it.
+If you trust the verified download and macOS shows an unidentified-developer
+warning, try opening the installed app once, then use the per-app Open Anyway
+button under System Settings > Privacy & Security if offered. Leave Gatekeeper
+enabled and stop if macOS reports damage or malware.
+Apple's installation guidance: https://support.apple.com/en-us/102445"
 fi
 
 STAGE="$ARCH_DIR/dmg-stage"

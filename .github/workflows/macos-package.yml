@@ -1,9 +1,8 @@
-name: macOS package (unsigned preview)
+name: macOS developer preview
 
 # Builds, ad-hoc signs, packages and verifies RustDB.app DMGs on native arm64 and
-# x86_64 runners. Artifacts are UNSIGNED developer previews (not Developer ID
-# signed, not notarized). No secrets are used here; signed releases are built by
-# release.yml.
+# x86_64 runners. A manual run on main can publish a GitHub prerelease without
+# Apple credentials. The Developer ID and notarization path is in release.yml.
 
 on:
   pull_request:
@@ -31,17 +30,21 @@ on:
       - "Cargo.lock"
       - ".github/workflows/macos-package.yml"
   workflow_dispatch:
+    inputs:
+      preview_revision:
+        description: "Positive preview revision to publish from main (e.g. 1). Leave blank for CI artifacts only."
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
   group: macos-package-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   package:
-    name: Package ${{ matrix.arch }} (unsigned preview)
+    name: Package ${{ matrix.arch }} developer preview
     strategy:
       fail-fast: false
       matrix:
@@ -80,8 +83,8 @@ jobs:
       - name: Build RustDB.app
         run: scripts/macos/build-app.sh ${{ matrix.arch }}
 
-      - name: Ad-hoc sign (unsigned developer preview)
-        run: scripts/macos/sign.sh ${{ matrix.arch }}
+      - name: Ad-hoc sign preview app
+        run: scripts/macos/sign.sh ${{ matrix.arch }} --ad-hoc
 
       - name: Build DMG
         run: scripts/macos/build-dmg.sh ${{ matrix.arch }}
@@ -89,18 +92,17 @@ jobs:
       - name: Verify DMG and smoke-test bundled server and CLI
         run: scripts/macos/verify.sh ${{ matrix.arch }}
 
-      - name: Check release manifest validator
-        run: |
-          printf '{"schema_version":1,"releases":[]}\n' > "$RUNNER_TEMP/empty-manifest.json"
-          node scripts/release/release-manifest.mjs validate "$RUNNER_TEMP/empty-manifest.json"
+      - name: Install from DMG and test app launch, SQL and persistence
+        run: scripts/macos/install-test.sh ${{ matrix.arch }}
 
-      - name: Upload unsigned preview DMG
+      - name: Upload verified preview DMG
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: RustDB-macos-${{ matrix.arch }}-UNSIGNED-developer-preview
+          name: preview-dmg-${{ matrix.arch }}
           path: |
-            dist-release/macos/*-unsigned.dmg
-            dist-release/macos/*-unsigned.dmg.verification.json
+            dist-release/macos/RustDB-*-macos-${{ matrix.arch }}-unsigned.dmg
+            dist-release/macos/RustDB-*-macos-${{ matrix.arch }}-unsigned.dmg.verification.json
+            dist-release/macos/${{ matrix.arch }}/install-test.txt
           if-no-files-found: error
           retention-days: 14
 
@@ -113,5 +115,78 @@ jobs:
             dist-release/macos/${{ matrix.arch }}/verification.json
             dist-release/macos/${{ matrix.arch }}/verification/
             dist-release/macos/${{ matrix.arch }}/build-info.json
+            dist-release/macos/${{ matrix.arch }}/install-test.txt
           if-no-files-found: ignore
           retention-days: 14
+
+  publish:
+    name: Publish macOS developer preview
+    if: >-
+      github.repository == 'AlleyNawaz/RustDB' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' && inputs.preview_revision != ''
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout build commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download verified preview packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: preview-dmg-*
+          path: packages
+
+      - name: Generate checksums, validate evidence and publish prerelease
+        env:
+          REVISION: ${{ inputs.preview_revision }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$REVISION" =~ ^[1-9][0-9]*$ ]] || { echo '::error::Preview revision must be a positive integer'; exit 1; }
+          VERSION="$(awk '/^\[workspace\.package\]/{p=1;next} /^\[/{p=0} p&&/^version[[:space:]]*=/{split($0,v,"\"");print v[2];exit}' Cargo.toml)"
+          TAG="macos-preview-v$VERSION-$REVISION"
+          mkdir release
+          for ARCH in arm64 x86_64; do
+            DMG="RustDB-$VERSION-macos-$ARCH-unsigned.dmg"
+            PACKAGE="packages/preview-dmg-$ARCH"
+            cp "$PACKAGE/$DMG" "$PACKAGE/$DMG.verification.json" release/
+            REPORT="$PACKAGE/$ARCH/install-test.txt"
+            grep -Fx "DMG: $DMG" "$REPORT"
+            grep -Fx "SHA-256: $(sha256sum "release/$DMG" | cut -d ' ' -f 1)" "$REPORT"
+            test "$(tail -n 1 "$REPORT")" = 'Install test failures: 0'
+            cp "$REPORT" "release/$DMG.install-test.txt"
+          done
+          cd release
+          sha256sum RustDB-*.dmg > SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
+          node ../scripts/release/release-manifest.mjs generate \
+            --version "$VERSION" --channel unsigned-preview --source-commit "$GITHUB_SHA" \
+            --release-url "https://github.com/$GH_REPO/releases/tag/$TAG" \
+            --notes 'Ad-hoc signed developer preview. Native Apple Silicon and Intel builds passed installation, launch, SQL and disk persistence tests.' \
+            --out release-manifest.json RustDB-*.dmg
+
+          if gh release view "$TAG" >/dev/null 2>&1 || gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::Release or tag $TAG already exists. Use a new preview revision."
+            exit 1
+          fi
+          cat > notes.md <<'EOF'
+          This developer preview bundles RustDB Studio, the native Rust server and the CLI. Choose `arm64` for Apple Silicon or `x86_64` for Intel. Both packages passed native install, application launch, SQL and database persistence tests. See the verification and install-test files attached to this release.
+
+          RustDB.app is ad-hoc signed and has not been notarized by Apple. macOS may show a security warning or block first launch.
+
+          1. Download the matching DMG from this release. Run `shasum -a 256 <filename.dmg>` and compare the result to `SHA256SUMS` before opening it.
+          2. Open the DMG, drag RustDB.app to Applications, eject the disk image, and open the installed app.
+          3. If macOS warns that it cannot verify the developer and you trust the verified download, follow [Apple's per-app Open Anyway instructions](https://support.apple.com/en-us/102445) if that button is offered. Leave Gatekeeper enabled. Stop if macOS reports the app is damaged or contains malware.
+
+          RustDB creates `~/Library/Application Support/RustDB/studio.rdb` on first launch. The minimum build target is macOS 12.0. The attached reports identify the versions used for testing.
+          EOF
+          gh release create "$TAG" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "RustDB $VERSION macOS Developer Preview $REVISION" --notes-file notes.md \
+            RustDB-*.dmg RustDB-*.dmg.verification.json RustDB-*.dmg.install-test.txt \
+            SHA256SUMS release-manifest.json
