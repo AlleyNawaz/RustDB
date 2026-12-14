@@ -2,6 +2,8 @@
 
 RustDB is a lightweight relational database management system written from scratch in pure Rust. It implements its own SQL lexer, recursive-descent parser, Abstract Syntax Tree (AST), schema validator, query executor, original binary file storage format (`RUSTDB01` v1), interactive CLI/REPL, loopback workbench server, and optional WebAssembly browser playground using the exact same Rust engine.
 
+**Live site:** [rustdb.vercel.app](https://rustdb.vercel.app) · [Documentation](https://rustdb.vercel.app/docs/) · [Browser Playground](https://rustdb.vercel.app/playground/) · [Benchmarks](https://rustdb.vercel.app/benchmarks/) · [Roadmap](https://rustdb.vercel.app/roadmap/) · [Downloads](https://rustdb.vercel.app/downloads/)
+
 RustDB does **not** use SQLite, MySQL, PostgreSQL, or any external embedded database or storage library underneath. An independent MySQL reference schema (`mysql/`) is provided alongside RustDB for educational comparison of SQL DDL, DML, foreign keys, `JOIN` queries, and DCL (`GRANT` / `REVOKE`).
 
 ## Features
@@ -125,7 +127,7 @@ See [docs/sql-subset.md](docs/sql-subset.md) for the complete grammar, operator 
 | SQL & Query Engine | Pure-Rust `rustdb-engine` compiled natively | Exact same pure-Rust `rustdb-engine` compiled to `wasm32-unknown-unknown` |
 | Binary Format | Original `RUSTDB01` v1 snapshot format | Identical `RUSTDB01` v1 snapshot bytes (`.rdb` import/export compatible) |
 | Persistence | Local OS filesystem (`NativeFileStore`, temp file + `sync_all` + atomic `rename` + OS file lock) | Browser-local IndexedDB (persists across reloads in the same browser profile/origin; isolated per user) |
-| Primary Use | Primary DBMS project deliverable and viva demonstration | Optional zero-install browser demonstration |
+| Primary Use | Primary local single-file SQL database CLI, embedded crate, and Studio | Zero-install browser evaluation and `.rdb` inspection |
 
 Build and serve the static WebAssembly playground locally:
 ```bash

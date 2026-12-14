@@ -74,23 +74,23 @@ Versioned result schema with provenance, raw per-operation samples, rotated repe
 - **Completion criteria:** 49 validator and summary tests pass; Clean-tree release baseline recorded and validated; Website charts and accessible tables built strictly from validated summaries
 - **Evidence:** [Commit 7db7272 (result schema v1 harness)](https://github.com/AlleyNawaz/RustDB/commit/7db7272), [Commit 3977c4e (benchmark validator and tests)](https://github.com/AlleyNawaz/RustDB/commit/3977c4e), [Commit 707584b (clean-tree baseline run)](https://github.com/AlleyNawaz/RustDB/commit/707584b)
 
-### macOS launcher app and DMG installer [`In progress` (Unsigned preview built (44/44 checks))]
+### macOS launcher app and DMG installer [`In progress` (Merged on main, unsigned preview (44/44 checks))]
 
 Native Swift/AppKit RustDB.app launcher with Data Foundry AppIcon supervising the bundled rustdb-server and opening Studio, with bundled rustdb-cli. CI builds unsigned developer-preview DMGs for Apple Silicon and Intel.
 
 - **ID:** `macos-app` | **Category:** Distribution | **Last reviewed:** 2026-12-13
 - **Dependencies:** `studio-playground`, `cli-tooling`
 - **Completion criteria:** Local arm64 install, launch, persistence, quit, port-conflict, and lock-conflict checks pass; GitHub Actions builds and verifies unsigned DMGs on both arm64 and x86_64 runners; Merged to main
-- **Evidence:** [Commit 5b0111f (RustDB.app launcher bundle)](https://github.com/AlleyNawaz/RustDB/commit/5b0111f), [Commit a356241 (DMG build, verify, install tests)](https://github.com/AlleyNawaz/RustDB/commit/a356241), [CI run 49107616929 (arm64 and x86_64 success)](https://github.com/AlleyNawaz/RustDB/actions/runs/49107616929)
+- **Evidence:** [Commit 5b0111f (RustDB.app launcher bundle)](https://github.com/AlleyNawaz/RustDB/commit/5b0111f), [Commit 4fad506 (Data Foundry AppIcon.icns and 44 checks)](https://github.com/AlleyNawaz/RustDB/commit/4fad506), [CI run 49153345628 (main arm64 and x86_64 success)](https://github.com/AlleyNawaz/RustDB/actions/runs/49153345628)
 
-### Data Foundry product site, roadmap, and docs [`In progress` (Active on feature branch)]
+### Data Foundry product site, roadmap, and docs [`In progress` (Merged on main, live on Vercel)]
 
 Data Foundry dark/light design system, precision-machined interactive 3D Data Core, live WebAssembly homepage SQL lab, self-hosted IBM Plex typography, 31-page CLI-verified docs, evidence-linked roadmap, benchmark explorer, and manifest-driven downloads.
 
 - **ID:** `site-overhaul` | **Category:** Website | **Last reviewed:** 2026-12-13
 - **Dependencies:** `bench-v1`, `macos-app`
 - **Completion criteria:** All routes verified in desktop and mobile browsers across light and dark themes; Documented CLI examples pass automated drift checks; Merged to main and deployed on Vercel
-- **Evidence:** [Commit 6a22bdb (machined 3D Data Core)](https://github.com/AlleyNawaz/RustDB/commit/6a22bdb), [Commit 5aa1bd5 (Data Foundry homepage and live WASM SQL lab)](https://github.com/AlleyNawaz/RustDB/commit/5aa1bd5), [Commit eaa5f6e (docs, benchmarks, roadmap, downloads, Studio)](https://github.com/AlleyNawaz/RustDB/commit/eaa5f6e)
+- **Evidence:** [Commit 4e86755 (Data Foundry V4 merged to main)](https://github.com/AlleyNawaz/RustDB/commit/4e86755), [Commit 6a22bdb (machined 3D Data Core)](https://github.com/AlleyNawaz/RustDB/commit/6a22bdb), [Live production site (rustdb.vercel.app)](https://rustdb.vercel.app/)
 
 ### Signed and notarized macOS GitHub release [`Blocked` (Blocked on Apple credentials)]
 
