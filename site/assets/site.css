@@ -3812,7 +3812,6 @@ details.disclosure[open] > summary::before {
 .donate-network-btn[aria-checked="true"] {
   border-color: var(--accent);
   background: var(--accent-wash);
-  box-shadow: inset 3px 0 0 var(--accent);
 }
 .donate-network-meta {
   display: flex;
@@ -3854,8 +3853,11 @@ details.disclosure[open] > summary::before {
 /* Optional Suggested Amounts */
 .donate-amount-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--s-2);
+}
+.donate-amount-btn[data-amount-preset="custom"] {
+  grid-column: span 2;
 }
 .donate-amount-btn {
   display: inline-flex;
@@ -3977,7 +3979,7 @@ details.disclosure[open] > summary::before {
 }
 .donate-transfer-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 232px;
+  grid-template-columns: minmax(0, 1fr) 208px;
   gap: var(--s-5);
   align-items: start;
 }
@@ -4008,7 +4010,7 @@ details.disclosure[open] > summary::before {
   background: transparent;
   color: var(--ink);
   font-family: var(--font-mono);
-  font-size: 0.96875rem;
+  font-size: var(--fs-code);
   font-weight: 500;
   line-height: 1.55;
   overflow-wrap: anywhere;
@@ -4045,7 +4047,7 @@ details.disclosure[open] > summary::before {
   border-radius: var(--r-md);
   background: #ffffff;
   width: 100%;
-  max-width: 232px;
+  max-width: 208px;
   aspect-ratio: 1 / 1;
   display: grid;
   place-items: center;
@@ -4105,6 +4107,9 @@ details.disclosure[open] > summary::before {
   gap: clamp(24px, 3vw, 44px);
   align-items: start;
 }
+.support-alloc-table {
+  min-width: 520px;
+}
 .donate-total-row th,
 .donate-total-row td {
   background: var(--surface-2);
@@ -4159,7 +4164,7 @@ details.disclosure[open] > summary::before {
   align-items: center;
   padding: var(--s-5) var(--s-6);
   border: 1px solid var(--line);
-  border-left: 3px solid var(--accent);
+  border-top: 2px solid var(--accent);
   border-radius: var(--r-lg);
   background: var(--surface);
 }
@@ -4225,6 +4230,12 @@ details.disclosure[open] > summary::before {
   .support-macos-box,
   .support-callout {
     padding: var(--s-4);
+  }
+  .donate-amount-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .donate-amount-btn[data-amount-preset="custom"] {
+    grid-column: 1 / -1;
   }
   .donate-action-row .btn {
     flex: 1 1 160px;

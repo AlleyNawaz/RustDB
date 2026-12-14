@@ -3,6 +3,8 @@
 // Usage: node scripts/browser-qa/interactions.mjs [--base http://127.0.0.1:4173]
 // Prints PASS/FAIL per check and exits non-zero on any failure.
 
+import jsQR from "jsqr";
+import { PNG } from "pngjs";
 import { launchBrowser } from "./cdp.mjs";
 
 const args = process.argv.slice(2);
@@ -249,6 +251,114 @@ async function main() {
 
     await page.goto(`${BASE}/changelog/#v0-2-0-dev`);
     check("historic changelog anchor links to source evidence", await page.eval(`Boolean(document.querySelector(":target")?.querySelector("a[href*='/commit/']"))`));
+
+    // --- Support page (/support/): all 5 USDT networks, QR PNG decode, clipboard, security ---
+    const expectedSupportNetworks = [
+      { id: "bsc-bep20", name: "BNB Smart Chain (BEP20)", address: "0x37F7d3140bEBE816A18E9674A0692F92db803672", filename: "rustdb-usdt-bsc-bep20-qr.png" },
+      { id: "plasma-xpl", name: "Plasma (XPL)", address: "0x37F7d3140bEBE816A18E9674A0692F92db803672", filename: "rustdb-usdt-plasma-xpl-qr.png" },
+      { id: "tron-trc20", name: "TRON (TRC20)", address: "TF593m1GPAZb9WJW7EjMegvFJeHfZqm6Lh", filename: "rustdb-usdt-tron-trc20-qr.png" },
+      { id: "solana-spl", name: "Solana (SPL)", address: "CY6DhQjmLe7EPwvXuT2fzHvQPzM22dWvrHyaAKCtyNNa", filename: "rustdb-usdt-solana-spl-qr.png" },
+      { id: "optimism-op", name: "Optimism (OP)", address: "0x37F7d3140bEBE816A18E9674A0692F92db803672", filename: "rustdb-usdt-optimism-op-qr.png" },
+    ];
+    await page.viewport(1440, 900);
+    await page.goto(`${BASE}/support/?address=0x000000000000000000000000000000000000dEaD&network=solana-spl&to=bad#0x1111111111111111111111111111111111111111`);
+    check("support page declares exact title Support RustDB", (await page.eval(`document.title`)) === "Support RustDB");
+    check(
+      "URL query parameters and hash cannot override support receiving address or default network",
+      (await page.eval(`document.querySelector("[data-detail-address]").textContent.trim()`)) === expectedSupportNetworks[0].address &&
+        (await page.eval(`document.querySelector("[data-detail-network-name]").textContent.trim()`)) === expectedSupportNetworks[0].name
+    );
+
+    // Intercept <a download> click solely in this test harness to capture and independently decode exported QR PNGs
+    await page.eval(`(() => {
+      window.__qaLastDownload = null;
+      const origClick = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () {
+        if (this.download && this.href && this.href.startsWith("data:image/png;base64,")) {
+          window.__qaLastDownload = { download: this.download, href: this.href };
+          return;
+        }
+        return origClick.call(this);
+      };
+    })()`);
+
+    for (const net of expectedSupportNetworks) {
+      await page.click(`[data-network-option="${net.id}"]`);
+      const displayedName = await page.eval(`document.querySelector("[data-detail-network-name]").textContent.trim()`);
+      const displayedAddr = await page.eval(`document.querySelector("[data-detail-address]").textContent.trim()`);
+      const warningTitle = await page.eval(`document.querySelector("[data-detail-warning-title]").textContent.trim()`);
+      const checked = await page.eval(`document.querySelector('[data-network-option="${net.id}"]').getAttribute("aria-checked")`);
+      check(
+        `support network ${net.id} displays exact address, network name, and warning`,
+        checked === "true" && displayedName === net.name && displayedAddr === net.address && warningTitle.includes(net.name),
+        displayedAddr
+      );
+
+      await page.click("[data-copy-address]");
+      await sleep(120);
+      const copyState = await page.eval(`document.querySelector("[data-action-status]").dataset.state || ""`);
+      const clipText = copyState === "copied" ? await page.eval(`navigator.clipboard.readText()`).catch(() => "") : "";
+      check(
+        `support Copy address copies exact ${net.id} address`,
+        copyState === "copied" && clipText === net.address,
+        copyState === "copied" ? clipText.slice(0, 12) + "..." : copyState
+      );
+
+      await page.eval(`window.__qaLastDownload = null`);
+      await page.click("[data-save-qr]");
+      await sleep(120);
+      const dl = await page.eval(`window.__qaLastDownload`);
+      let decodedQr = null;
+      if (dl?.href?.startsWith("data:image/png;base64,")) {
+        const buf = Buffer.from(dl.href.slice("data:image/png;base64,".length), "base64");
+        const parsedPng = PNG.sync.read(buf);
+        decodedQr = jsQR(new Uint8ClampedArray(parsedPng.data), parsedPng.width, parsedPng.height)?.data || null;
+      }
+      check(
+        `support Save QR exports PNG that independently decodes to ${net.id} address`,
+        dl?.download === net.filename && decodedQr === net.address,
+        `${dl?.download || "none"} -> ${decodedQr ? decodedQr.slice(0, 12) + "..." : "decode-failed"}`
+      );
+    }
+
+    // Keyboard arrow navigation in Step 2 radiogroup + suggested amounts do not alter network selection
+    await page.click('[data-network-option="tron-trc20"]');
+    await page.key("ArrowDown");
+    check("ArrowDown moves network selection from TRON to Solana", (await page.eval(`document.querySelector('[data-network-option="solana-spl"]').getAttribute("aria-checked")`)) === "true");
+    await page.click('[data-amount-preset="99"]');
+    check(
+      "selecting 99 USDT preset updates reference without altering chosen network",
+      /99 USDT/.test(await page.eval(`document.querySelector("[data-amount-summary]").textContent`)) &&
+        (await page.eval(`document.querySelector('[data-network-option="solana-spl"]').getAttribute("aria-checked")`)) === "true"
+    );
+    await page.click('[data-amount-preset="custom"]');
+    await page.type("-5");
+    check("invalid custom amount shows validation error", !(await page.eval(`document.querySelector("[data-custom-amount-error]").hidden`)));
+    await page.eval(`(() => { const i = document.querySelector("[data-custom-amount-input]"); i.value = "42.5"; i.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    check(
+      "valid custom amount updates reference and clears validation error",
+      (await page.eval(`document.querySelector("[data-custom-amount-error]").hidden`)) &&
+        /42\.5 USDT/.test(await page.eval(`document.querySelector("[data-amount-summary]").textContent`))
+    );
+    await page.click("[data-amount-clear]");
+    check("Clear selection restores empty amount state", /No suggested amount selected/.test(await page.eval(`document.querySelector("[data-amount-summary]").textContent`)));
+
+    // Hero motion pause button & mobile responsive check on /support/
+    await page.click("[data-support-hero-pause]");
+    check("support hero motion pauses cleanly", (await page.eval(`document.querySelector("[data-support-stage]").classList.contains("is-paused")`)) && (await page.eval(`document.querySelector("[data-support-hero-pause]").getAttribute("aria-pressed")`)) === "true");
+    await page.click("[data-support-hero-pause]");
+    check("support hero motion resumes cleanly", !(await page.eval(`document.querySelector("[data-support-stage]").classList.contains("is-paused")`)) && (await page.eval(`document.querySelector("[data-support-hero-pause]").getAttribute("aria-pressed")`)) === "false");
+    await page.viewport(390, 844, { mobile: true });
+    const supportOverflow390 = await page.eval(`document.documentElement.scrollWidth - document.documentElement.clientWidth`);
+    check("support page has no horizontal overflow at 390px", supportOverflow390 <= 1, `${supportOverflow390}px`);
+    await page.viewport(1440, 900);
+
+    // Support links integrated across main nav, home, downloads, roadmap, docs footer, and main footer
+    for (const route of ["/", "/downloads/", "/roadmap/", "/docs/", "/docs/quickstart/"]) {
+      await page.goto(`${BASE}${route}`);
+      const hasSupportLink = await page.eval(`Boolean(document.querySelector('main a[href="/support/"]')) && Boolean(document.querySelector('header a[href="/support/"]')) && Boolean(document.querySelector('footer.site-footer a[href="/support/"]'))`);
+      check(`route ${route} integrates Support links in nav, main content/docs footer, and site footer`, hasSupportLink);
+    }
 
     await page.goto(`${BASE}/playground/`);
     check("playground loads the WASM engine", await until(page, `document.querySelector("#mode-indicator").textContent.includes("Browser WASM")`));

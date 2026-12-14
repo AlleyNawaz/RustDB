@@ -238,7 +238,7 @@ export function renderSupport({ site, includeClientScript = true }) {
       <div class="support-stage-controls">
         <p class="core-caption">
           <span class="core-caption-tag">PLANNED ALLOCATION</span>
-          <span>Target breakdown only. No automated on-chain progress or synthetic supporter counts.</span>
+          <span>Target breakdown only. No automated progress or fake counts.</span>
         </p>
         <button type="button" class="core-pause" data-support-hero-pause aria-pressed="false">Pause motion</button>
       </div>
@@ -391,7 +391,7 @@ export function renderSupport({ site, includeClientScript = true }) {
 
     <div class="support-allocation-grid">
       <div class="table-scroll" role="region" aria-label="Planned allocation of the 150 USDT target" tabindex="0">
-        <table class="data">
+        <table class="data support-alloc-table">
           <thead>
             <tr>
               <th scope="col">Planned allocation</th>
