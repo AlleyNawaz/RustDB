@@ -502,7 +502,10 @@ fn run_matrix_on<S: StorageBackend, F: Fn() -> Engine<S>>(make_engine: F) {
                 "INSERT INTO records VALUES (4, 'Delta', TRUE, 10); DELETE FROM records WHERE id = 1;",
                 ErrorKind::ParseError,
             ),
-            ("SELECT * FROM records garbage;", ErrorKind::ParseError),
+            (
+                "SELECT * FROM records r extra_garbage;",
+                ErrorKind::ParseError,
+            ),
             ("SELECT name FROM;", ErrorKind::ParseError),
             (
                 "SELECT * FROM records UNION SELECT * FROM records;",

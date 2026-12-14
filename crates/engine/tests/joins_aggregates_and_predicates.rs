@@ -261,3 +261,40 @@ fn like_in_and_between_predicates_follow_sql_three_valued_logic() {
     );
     assert_eq!(not_between, vec![vec![Value::Integer(3)]]);
 }
+
+#[test]
+fn bare_table_aliases_work_in_join_and_group_by() {
+    let mut eng = Engine::open(MemoryStore::new_empty()).unwrap();
+    eng.execute("CREATE TABLE parents (pid INTEGER PRIMARY KEY, tag TEXT NOT NULL);")
+        .unwrap();
+    eng.execute(
+        "CREATE TABLE entries (id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL, score INTEGER NOT NULL);",
+    )
+    .unwrap();
+    eng.execute("INSERT INTO parents VALUES (1, 'sec'), (2, 'perf');")
+        .unwrap();
+    eng.execute("INSERT INTO entries VALUES (1, 1, 100), (2, 2, 50);")
+        .unwrap();
+
+    let (_, rows) = select_rows(
+        &mut eng,
+        "SELECT p.tag, COUNT(*) AS n, SUM(e.score) AS total \
+         FROM parents p INNER JOIN entries e ON p.pid = e.parent_id \
+         GROUP BY p.tag HAVING SUM(e.score) >= 50 ORDER BY total DESC;",
+    );
+    assert_eq!(
+        rows,
+        vec![
+            vec![
+                Value::Text("sec".into()),
+                Value::Integer(1),
+                Value::Integer(100),
+            ],
+            vec![
+                Value::Text("perf".into()),
+                Value::Integer(1),
+                Value::Integer(50),
+            ],
+        ]
+    );
+}

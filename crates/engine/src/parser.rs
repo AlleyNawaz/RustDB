@@ -918,6 +918,32 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn parse_optional_table_alias(&mut self) -> Result<Option<String>, DbError> {
+        if self.eat_ident_eq("as") {
+            return Ok(Some(self.parse_ident("table alias")?));
+        }
+        if let TokenKind::Identifier(word) = &self.peek().kind
+            && !matches!(
+                word.as_str(),
+                "left"
+                    | "right"
+                    | "full"
+                    | "cross"
+                    | "natural"
+                    | "outer"
+                    | "group"
+                    | "having"
+                    | "union"
+                    | "intersect"
+                    | "except"
+                    | "window"
+            )
+        {
+            return Ok(Some(self.parse_ident("table alias")?));
+        }
+        Ok(None)
+    }
+
     fn parse_select(&mut self) -> Result<Statement, DbError> {
         self.expect(TokenKind::Select)?;
         let distinct = self.eat_ident_eq("distinct");
@@ -968,7 +994,7 @@ impl<'a> Parser<'a> {
 
         self.expect(TokenKind::From)?;
         let table_name = self.parse_ident("table name")?;
-        let table_alias = self.parse_optional_alias()?;
+        let table_alias = self.parse_optional_table_alias()?;
 
         let mut joins = Vec::new();
         loop {
@@ -988,11 +1014,14 @@ impl<'a> Parser<'a> {
                 || self.peek_ident_eq("cross")
             {
                 let tok = self.peek();
+                let label = match &tok.kind {
+                    TokenKind::Identifier(w) => w.to_ascii_uppercase(),
+                    other => other.description(),
+                };
                 return Err(DbError::with_span(
                     ErrorKind::UnsupportedSyntax,
                     format!(
-                        "{} JOIN is not supported yet; supported joins are INNER JOIN and LEFT [OUTER] JOIN",
-                        tok.kind.description()
+                        "{label} JOIN is not supported yet; supported joins are INNER JOIN and LEFT [OUTER] JOIN"
                     ),
                     tok.span,
                 ));
@@ -1001,7 +1030,7 @@ impl<'a> Parser<'a> {
             };
 
             let join_table = self.parse_ident("joined table name")?;
-            let join_alias = self.parse_optional_alias()?;
+            let join_alias = self.parse_optional_table_alias()?;
             self.expect(TokenKind::On)?;
             let on = self.parse_predicate()?;
             joins.push(JoinClause {
@@ -1661,7 +1690,7 @@ mod tests {
             ErrorKind::ParseError
         );
         assert_eq!(
-            parse_sql("SELECT * FROM records garbage;")
+            parse_sql("SELECT * FROM records r extra_garbage;")
                 .unwrap_err()
                 .kind,
             ErrorKind::ParseError
