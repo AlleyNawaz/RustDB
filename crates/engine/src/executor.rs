@@ -1,12 +1,12 @@
-use crate::ast::{AlterTableAction, OnDeleteAction, SelectStmt, Statement};
-use crate::catalog::{Database, Row, Table, TableSchema};
+use crate::ast::{AlterTableAction, KvCommand, OnDeleteAction, SelectStmt, Statement};
+use crate::catalog::{Database, IndexDef, Row, Table, TableSchema};
 use crate::codec::{SnapshotInspection, inspect_snapshot_bytes};
 use crate::error::{DbError, ErrorKind};
 use crate::lexer::{Token, split_sql_statements, tokenize};
 use crate::parser::{parse_predicate_sql, parse_tokens};
 use crate::query::{execute_select_query, explain_select_plan};
 use crate::storage::StorageBackend;
-use crate::types::{DataType, Value, WireValue};
+use crate::types::{DataType, MAX_SAVEPOINTS, Value, WireValue};
 use crate::validate::{
     column_from_def, eval_predicate, validate_and_build_insert_rows, validate_create_table,
     validate_predicate, validate_update,
@@ -135,26 +135,79 @@ pub struct QueryTrace {
     pub persisted_write: bool,
 }
 
+#[derive(Debug, Clone)]
+struct TransactionState {
+    base_db: Database,
+    savepoints: Vec<(String, Database)>,
+}
+
 /// Core relational database engine coordinating lexer, parser, validator, executor, and storage.
 ///
-/// All mutating commands run against a cloned candidate `Database`, validate all invariants across
-/// the final candidate, persist through `StorageBackend`, and only update in-memory state after
-/// persistence succeeds. Read-only `SELECT` commands never rewrite storage.
+/// Outside an explicit transaction, every mutating command runs against a cloned candidate `Database`,
+/// validates all invariants, persists atomically through `StorageBackend`, and only updates in-memory
+/// state after persistence succeeds. Inside `BEGIN ... COMMIT`, mutations stage in memory with zero
+/// storage writes until `COMMIT` persists the entire transaction atomically (or `ROLLBACK` discards it).
 #[derive(Debug)]
 pub struct Engine<S: StorageBackend> {
     db: Database,
     store: S,
+    active_tx: Option<TransactionState>,
+    clock_override_ms: Option<i64>,
     last_trace: Option<QueryTrace>,
 }
 
 impl<S: StorageBackend> Engine<S> {
     pub fn open(store: S) -> Result<Self, DbError> {
-        let db = store.load()?;
+        let mut db = store.load()?;
+        db.rebuild_all_secondary_indexes()?;
         Ok(Self {
             db,
             store,
+            active_tx: None,
+            clock_override_ms: None,
             last_trace: None,
         })
+    }
+
+    pub fn in_transaction(&self) -> bool {
+        self.active_tx.is_some()
+    }
+
+    pub fn savepoint_depth(&self) -> usize {
+        self.active_tx.as_ref().map_or(0, |tx| tx.savepoints.len())
+    }
+
+    /// Sets an explicit millisecond epoch clock (used by browser Wasm `Date.now()` and deterministic TTL tests).
+    pub fn set_clock_ms(&mut self, now_ms: i64) {
+        self.clock_override_ms = Some(now_ms);
+    }
+
+    fn current_time_ms(&self) -> i64 {
+        if let Some(ms) = self.clock_override_ms {
+            return ms;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            0
+        }
+    }
+
+    fn commit_candidate(&mut self, candidate: Database) -> Result<bool, DbError> {
+        if self.active_tx.is_some() {
+            self.db = candidate;
+            Ok(false)
+        } else {
+            self.store.save(&candidate)?;
+            self.db = candidate;
+            Ok(true)
+        }
     }
 
     pub fn database(&self) -> &Database {
@@ -256,17 +309,233 @@ impl<S: StorageBackend> Engine<S> {
                 ));
                 candidate.add_table(Table::new(schema))?;
                 candidate.validate_foreign_keys()?;
-                self.store.save(&candidate)?;
-                self.db = candidate;
-                steps.push("Persisted binary snapshot and committed in-memory state".to_string());
+                let persisted = self.commit_candidate(candidate)?;
+                steps.push(if persisted {
+                    "Persisted binary snapshot and committed in-memory state".to_string()
+                } else {
+                    "Staged CREATE TABLE inside active transaction (uncommitted)".to_string()
+                });
 
-                self.record_trace(sql, tokens, stmt, steps, 0, true);
+                self.record_trace(sql, tokens, stmt, steps, 0, persisted);
                 Ok(QueryResult::Command {
                     command: "CREATE TABLE".to_string(),
                     table: table_name.clone(),
                     affected_rows: 0,
                     message: format!("Created table '{table_name}' with {col_count} column(s)"),
                 })
+            }
+            Statement::CreateIndex(idx_stmt) => {
+                let idx_name = idx_stmt.index_name.clone();
+                let tbl_name = idx_stmt.table_name.clone();
+                let col_name = idx_stmt.column_name.clone();
+                if idx_stmt.if_not_exists && self.db.get_index(&idx_name).is_some() {
+                    steps.push(format!(
+                        "Index '{idx_name}' already exists; IF NOT EXISTS skipped creation"
+                    ));
+                    self.record_trace(sql, tokens, stmt, steps, 0, false);
+                    return Ok(QueryResult::Command {
+                        command: "CREATE INDEX".to_string(),
+                        table: tbl_name,
+                        affected_rows: 0,
+                        message: format!("Index '{idx_name}' already exists (IF NOT EXISTS)"),
+                    });
+                }
+                let mut candidate = self.db.clone();
+                candidate.add_index(IndexDef {
+                    name: idx_name.clone(),
+                    table_name: tbl_name.clone(),
+                    column_name: col_name.clone(),
+                    unique: idx_stmt.unique,
+                })?;
+                let persisted = self.commit_candidate(candidate)?;
+                steps.push(format!(
+                    "Built {} B-Tree index '{idx_name}' on '{tbl_name}.{col_name}'",
+                    if idx_stmt.unique { "UNIQUE" } else { "ordered" }
+                ));
+                self.record_trace(sql, tokens, stmt, steps, 0, persisted);
+                Ok(QueryResult::Command {
+                    command: "CREATE INDEX".to_string(),
+                    table: tbl_name,
+                    affected_rows: 0,
+                    message: format!("Created index '{idx_name}' on column '{col_name}'"),
+                })
+            }
+            Statement::DropIndex(drop_idx) => {
+                let idx_name = drop_idx.index_name.clone();
+                if self.db.get_index(&idx_name).is_none() {
+                    if drop_idx.if_exists {
+                        steps.push(format!(
+                            "Index '{idx_name}' does not exist; DROP INDEX IF EXISTS skipped"
+                        ));
+                        self.record_trace(sql, tokens, stmt, steps, 0, false);
+                        return Ok(QueryResult::Command {
+                            command: "DROP INDEX".to_string(),
+                            table: idx_name.clone(),
+                            affected_rows: 0,
+                            message: format!("Index '{idx_name}' does not exist (IF EXISTS)"),
+                        });
+                    }
+                    return Err(DbError::new(
+                        ErrorKind::IndexNotFound,
+                        format!("Index '{idx_name}' does not exist"),
+                    ));
+                }
+                let mut candidate = self.db.clone();
+                let removed = candidate.remove_index(&idx_name).unwrap();
+                let persisted = self.commit_candidate(candidate)?;
+                steps.push(format!(
+                    "Dropped index '{idx_name}' from table '{}'",
+                    removed.table_name
+                ));
+                self.record_trace(sql, tokens, stmt, steps, 0, persisted);
+                Ok(QueryResult::Command {
+                    command: "DROP INDEX".to_string(),
+                    table: removed.table_name,
+                    affected_rows: 0,
+                    message: format!("Dropped index '{idx_name}'"),
+                })
+            }
+            Statement::Begin => {
+                if self.active_tx.is_some() {
+                    return Err(DbError::new(
+                        ErrorKind::TransactionError,
+                        "A transaction is already active; use SAVEPOINT for nested rollback points",
+                    ));
+                }
+                self.active_tx = Some(TransactionState {
+                    base_db: self.db.clone(),
+                    savepoints: Vec::new(),
+                });
+                steps.push(
+                    "Started explicit session transaction (writes buffered until COMMIT)"
+                        .to_string(),
+                );
+                self.record_trace(sql, tokens, stmt, steps, 0, false);
+                Ok(QueryResult::Command {
+                    command: "BEGIN".to_string(),
+                    table: "transaction".to_string(),
+                    affected_rows: 0,
+                    message: "Transaction started".to_string(),
+                })
+            }
+            Statement::Commit => {
+                if self.active_tx.is_none() {
+                    return Err(DbError::new(
+                        ErrorKind::TransactionError,
+                        "No active transaction to COMMIT",
+                    ));
+                }
+                self.db.validate_all()?;
+                self.store.save(&self.db)?;
+                self.active_tx = None;
+                steps.push(
+                    "Validated final transaction state and persisted atomic snapshot".to_string(),
+                );
+                self.record_trace(sql, tokens, stmt, steps, 0, true);
+                Ok(QueryResult::Command {
+                    command: "COMMIT".to_string(),
+                    table: "transaction".to_string(),
+                    affected_rows: 0,
+                    message: "Transaction committed".to_string(),
+                })
+            }
+            Statement::Rollback => {
+                let Some(tx) = self.active_tx.take() else {
+                    return Err(DbError::new(
+                        ErrorKind::TransactionError,
+                        "No active transaction to ROLLBACK",
+                    ));
+                };
+                self.db = tx.base_db;
+                steps.push(
+                    "Rolled back transaction and restored pre-BEGIN database snapshot".to_string(),
+                );
+                self.record_trace(sql, tokens, stmt, steps, 0, false);
+                Ok(QueryResult::Command {
+                    command: "ROLLBACK".to_string(),
+                    table: "transaction".to_string(),
+                    affected_rows: 0,
+                    message: "Transaction rolled back".to_string(),
+                })
+            }
+            Statement::Savepoint(sp_name) => {
+                let name = sp_name.clone();
+                let Some(tx) = self.active_tx.as_mut() else {
+                    return Err(DbError::new(
+                        ErrorKind::TransactionError,
+                        "SAVEPOINT requires an active transaction (run BEGIN first)",
+                    ));
+                };
+                if tx.savepoints.len() >= MAX_SAVEPOINTS {
+                    return Err(DbError::new(
+                        ErrorKind::LimitExceeded,
+                        format!("Transaction cannot exceed {MAX_SAVEPOINTS} active savepoints"),
+                    ));
+                }
+                tx.savepoints.push((name.clone(), self.db.clone()));
+                steps.push(format!("Created savepoint '{name}'"));
+                self.record_trace(sql, tokens, stmt, steps, 0, false);
+                Ok(QueryResult::Command {
+                    command: "SAVEPOINT".to_string(),
+                    table: "transaction".to_string(),
+                    affected_rows: 0,
+                    message: format!("Savepoint '{name}' created"),
+                })
+            }
+            Statement::RollbackTo(sp_name) => {
+                let name = sp_name.clone();
+                let Some(tx) = self.active_tx.as_mut() else {
+                    return Err(DbError::new(
+                        ErrorKind::TransactionError,
+                        "ROLLBACK TO SAVEPOINT requires an active transaction",
+                    ));
+                };
+                let Some(pos) = tx.savepoints.iter().rposition(|(n, _)| n == &name) else {
+                    return Err(DbError::new(
+                        ErrorKind::TransactionError,
+                        format!("Savepoint '{name}' does not exist in active transaction"),
+                    ));
+                };
+                self.db = tx.savepoints[pos].1.clone();
+                tx.savepoints.truncate(pos + 1);
+                steps.push(format!("Restored transaction state to savepoint '{name}'"));
+                self.record_trace(sql, tokens, stmt, steps, 0, false);
+                Ok(QueryResult::Command {
+                    command: "ROLLBACK TO".to_string(),
+                    table: "transaction".to_string(),
+                    affected_rows: 0,
+                    message: format!("Rolled back to savepoint '{name}'"),
+                })
+            }
+            Statement::ReleaseSavepoint(sp_name) => {
+                let name = sp_name.clone();
+                let Some(tx) = self.active_tx.as_mut() else {
+                    return Err(DbError::new(
+                        ErrorKind::TransactionError,
+                        "RELEASE SAVEPOINT requires an active transaction",
+                    ));
+                };
+                let Some(pos) = tx.savepoints.iter().rposition(|(n, _)| n == &name) else {
+                    return Err(DbError::new(
+                        ErrorKind::TransactionError,
+                        format!("Savepoint '{name}' does not exist in active transaction"),
+                    ));
+                };
+                tx.savepoints.truncate(pos);
+                steps.push(format!("Released savepoint '{name}'"));
+                self.record_trace(sql, tokens, stmt, steps, 0, false);
+                Ok(QueryResult::Command {
+                    command: "RELEASE SAVEPOINT".to_string(),
+                    table: "transaction".to_string(),
+                    affected_rows: 0,
+                    message: format!("Released savepoint '{name}'"),
+                })
+            }
+            Statement::Kv(kv_cmd) => {
+                let kv_cloned = kv_cmd.clone();
+                let (result, persisted) = self.execute_kv(&kv_cloned, &mut steps)?;
+                self.record_trace(sql, tokens, stmt, steps, 0, persisted);
+                Ok(result)
             }
             Statement::DropTable(drop_stmt) => {
                 let table_name = drop_stmt.table_name.clone();
@@ -312,13 +581,17 @@ impl<S: StorageBackend> Engine<S> {
                 let mut candidate = self.db.clone();
                 let removed = candidate.remove_table(&table_name).unwrap();
                 let dropped_rows = removed.rows.len();
-                self.store.save(&candidate)?;
-                self.db = candidate;
+                let persisted = self.commit_candidate(candidate)?;
                 steps.push(format!(
-                    "Dropped table '{table_name}' ({dropped_rows} row(s)) and persisted snapshot"
+                    "Dropped table '{table_name}' ({dropped_rows} row(s)){}",
+                    if persisted {
+                        " and persisted snapshot"
+                    } else {
+                        " (staged in transaction)"
+                    }
                 ));
 
-                self.record_trace(sql, tokens, stmt, steps, dropped_rows, true);
+                self.record_trace(sql, tokens, stmt, steps, dropped_rows, persisted);
                 Ok(QueryResult::Command {
                     command: "DROP TABLE".to_string(),
                     table: table_name.clone(),
@@ -411,6 +684,7 @@ impl<S: StorageBackend> Engine<S> {
                                 }
                             }
                         }
+                        candidate.rename_column_in_indexes(&table_name, old_name, new_name);
                         format!("Renamed column '{table_name}.{old_name}' to '{new_name}'")
                     }
                     AlterTableAction::DropColumn { column_name } => {
@@ -470,18 +744,24 @@ impl<S: StorageBackend> Engine<S> {
                             row.values.remove(col_idx);
                         }
                         tbl.rebuild_pk_index();
+                        candidate.drop_indexes_for_column(&table_name, column_name);
                         format!("Dropped column '{column_name}' from table '{table_name}'")
                     }
                 };
 
+                candidate.rebuild_all_secondary_indexes()?;
                 candidate.validate_all()?;
-                self.store.save(&candidate)?;
-                self.db = candidate;
+                let persisted = self.commit_candidate(candidate)?;
                 steps.push(format!(
-                    "{summary_msg}; validated full database and persisted snapshot"
+                    "{summary_msg}; validated full database{}",
+                    if persisted {
+                        " and persisted snapshot"
+                    } else {
+                        " (staged in transaction)"
+                    }
                 ));
 
-                self.record_trace(sql, tokens, stmt, steps, 0, true);
+                self.record_trace(sql, tokens, stmt, steps, 0, persisted);
                 Ok(QueryResult::Command {
                     command: "ALTER TABLE".to_string(),
                     table: table_name,
@@ -504,16 +784,20 @@ impl<S: StorageBackend> Engine<S> {
                 for row in rows {
                     table.push_validated_row(row);
                 }
+                candidate.rebuild_table_secondary_indexes(&table_name)?;
                 candidate.validate_foreign_keys()?;
                 steps.push(format!(
-                    "Validated {inserted_count} row(s) (types, NOT NULL, UNIQUE, CHECK, FK, PK index) on table '{table_name}'"
+                    "Validated {inserted_count} row(s) (types, NOT NULL, UNIQUE, CHECK, FK, indexes) on table '{table_name}'"
                 ));
 
-                self.store.save(&candidate)?;
-                self.db = candidate;
-                steps.push("Persisted binary snapshot and committed in-memory state".to_string());
+                let persisted = self.commit_candidate(candidate)?;
+                steps.push(if persisted {
+                    "Persisted binary snapshot and committed in-memory state".to_string()
+                } else {
+                    "Staged INSERT inside active transaction (uncommitted)".to_string()
+                });
 
-                self.record_trace(sql, tokens, stmt, steps, inserted_count, true);
+                self.record_trace(sql, tokens, stmt, steps, inserted_count, persisted);
                 Ok(QueryResult::Command {
                     command: "INSERT".to_string(),
                     table: table_name.clone(),
@@ -552,18 +836,20 @@ impl<S: StorageBackend> Engine<S> {
                 // across the final candidate database before persisting anything.
                 table.validate_all_rows()?;
                 table.rebuild_pk_index();
+                candidate.rebuild_table_secondary_indexes(&table_name)?;
                 candidate.validate_foreign_keys()?;
                 steps.push(format!(
-                    "Scanned {rows_scanned} row(s), matched {matched}, validated final constraints and foreign keys"
+                    "Scanned {rows_scanned} row(s), matched {matched}, validated final constraints, indexes, and foreign keys"
                 ));
 
                 let persisted = if matched > 0 {
-                    self.store.save(&candidate)?;
-                    self.db = candidate;
-                    steps.push(
-                        "Persisted binary snapshot and committed in-memory state".to_string(),
-                    );
-                    true
+                    let did_persist = self.commit_candidate(candidate)?;
+                    steps.push(if did_persist {
+                        "Persisted binary snapshot and committed in-memory state".to_string()
+                    } else {
+                        "Staged UPDATE inside active transaction (uncommitted)".to_string()
+                    });
+                    did_persist
                 } else {
                     steps.push(
                         "Zero rows matched; skipped unnecessary snapshot rewrite".to_string(),
@@ -605,6 +891,7 @@ impl<S: StorageBackend> Engine<S> {
                 if deleted > 0 {
                     table.rebuild_pk_index();
                     apply_on_delete_cascades(&mut candidate, &table_name, &removed_rows)?;
+                    candidate.rebuild_all_secondary_indexes()?;
                     candidate.validate_foreign_keys()?;
                 }
                 steps.push(format!(
@@ -612,12 +899,13 @@ impl<S: StorageBackend> Engine<S> {
                 ));
 
                 let persisted = if deleted > 0 {
-                    self.store.save(&candidate)?;
-                    self.db = candidate;
-                    steps.push(
-                        "Persisted binary snapshot and committed in-memory state".to_string(),
-                    );
-                    true
+                    let did_persist = self.commit_candidate(candidate)?;
+                    steps.push(if did_persist {
+                        "Persisted binary snapshot and committed in-memory state".to_string()
+                    } else {
+                        "Staged DELETE inside active transaction (uncommitted)".to_string()
+                    });
+                    did_persist
                 } else {
                     steps.push(
                         "Zero rows matched; skipped unnecessary snapshot rewrite".to_string(),
@@ -797,6 +1085,43 @@ impl<S: StorageBackend> Engine<S> {
                 );
                 at.table_name.clone()
             }
+            Statement::CreateIndex(ci) => {
+                push_step(
+                    "BuildSecondaryBTreeIndex",
+                    format!(
+                        "index='{}', table='{}', column='{}', unique={}",
+                        ci.index_name, ci.table_name, ci.column_name, ci.unique
+                    ),
+                );
+                push_step(
+                    "AtomicSnapshotPersist",
+                    "persist RUSTDB01 v2 catalog with CRC32 checksum".to_string(),
+                );
+                ci.table_name.clone()
+            }
+            Statement::DropIndex(di) => {
+                push_step(
+                    "DropSecondaryIndex",
+                    format!("index='{}', if_exists={}", di.index_name, di.if_exists),
+                );
+                di.index_name.clone()
+            }
+            Statement::Begin
+            | Statement::Commit
+            | Statement::Rollback
+            | Statement::Savepoint(_)
+            | Statement::RollbackTo(_)
+            | Statement::ReleaseSavepoint(_) => {
+                push_step(
+                    "TransactionControl",
+                    format!("command={}", inner.kind_name()),
+                );
+                "transaction".to_string()
+            }
+            Statement::Kv(cmd) => {
+                push_step("KvOperation", format!("command={}", cmd.kind_name()));
+                "kv".to_string()
+            }
             Statement::Explain(_) => {
                 return Err(DbError::new(
                     ErrorKind::ParseError,
@@ -830,6 +1155,178 @@ impl<S: StorageBackend> Engine<S> {
         steps: &mut Vec<String>,
     ) -> Result<QueryResult, DbError> {
         execute_select_query(&self.db, stmt, steps)
+    }
+
+    fn execute_kv(
+        &mut self,
+        cmd: &KvCommand,
+        steps: &mut Vec<String>,
+    ) -> Result<(QueryResult, bool), DbError> {
+        let now_ms = self.current_time_ms();
+        match cmd {
+            KvCommand::Set {
+                key,
+                value,
+                ex_seconds,
+            } => {
+                let mut candidate = self.db.clone();
+                candidate.kv_purge_expired(now_ms);
+                let expires_at_ms = match ex_seconds {
+                    Some(secs) => now_ms.saturating_add(secs.saturating_mul(1000)),
+                    None => 0,
+                };
+                candidate.kv_set(key.clone(), value.clone(), expires_at_ms)?;
+                let persisted = self.commit_candidate(candidate)?;
+                steps.push(format!(
+                    "KV SET '{}' (ttl={})",
+                    key,
+                    ex_seconds
+                        .map(|s| format!("{s}s"))
+                        .unwrap_or_else(|| "none".to_string())
+                ));
+                Ok((
+                    QueryResult::Command {
+                        command: "KV SET".to_string(),
+                        table: "kv".to_string(),
+                        affected_rows: 1,
+                        message: format!("Stored KV key '{key}'"),
+                    },
+                    persisted,
+                ))
+            }
+            KvCommand::Get { key } => {
+                let rows = match self.db.kv_get(key, now_ms) {
+                    Some(entry) => {
+                        let ttl = if entry.expires_at_ms <= 0 {
+                            -1
+                        } else {
+                            (entry.expires_at_ms - now_ms + 999) / 1000
+                        };
+                        vec![vec![
+                            Value::Text(key.clone()),
+                            Value::Text(entry.value.clone()),
+                            Value::Integer(ttl),
+                        ]]
+                    }
+                    None => vec![vec![
+                        Value::Text(key.clone()),
+                        Value::Null,
+                        Value::Integer(-2),
+                    ]],
+                };
+                steps.push(format!("KV GET '{key}' (read-only)"));
+                Ok((
+                    QueryResult::Select {
+                        table: "kv".to_string(),
+                        columns: vec![
+                            "key".to_string(),
+                            "value".to_string(),
+                            "ttl_seconds".to_string(),
+                        ],
+                        column_types: vec![DataType::Text, DataType::Text, DataType::Integer],
+                        rows,
+                        rows_scanned: 1,
+                    },
+                    false,
+                ))
+            }
+            KvCommand::Del { key } => {
+                let mut candidate = self.db.clone();
+                candidate.kv_purge_expired(now_ms);
+                let removed = candidate.kv_del(key);
+                let persisted = if removed {
+                    self.commit_candidate(candidate)?
+                } else {
+                    false
+                };
+                steps.push(format!("KV DEL '{key}' (removed={removed})"));
+                Ok((
+                    QueryResult::Command {
+                        command: "KV DEL".to_string(),
+                        table: "kv".to_string(),
+                        affected_rows: usize::from(removed),
+                        message: if removed {
+                            format!("Deleted KV key '{key}'")
+                        } else {
+                            format!("KV key '{key}' did not exist")
+                        },
+                    },
+                    persisted,
+                ))
+            }
+            KvCommand::Exists { key } => {
+                let exists = self.db.kv_get(key, now_ms).is_some();
+                steps.push(format!("KV EXISTS '{key}' -> {exists}"));
+                Ok((
+                    QueryResult::Select {
+                        table: "kv".to_string(),
+                        columns: vec!["key".to_string(), "exists".to_string()],
+                        column_types: vec![DataType::Text, DataType::Boolean],
+                        rows: vec![vec![Value::Text(key.clone()), Value::Boolean(exists)]],
+                        rows_scanned: 1,
+                    },
+                    false,
+                ))
+            }
+            KvCommand::Ttl { key } => {
+                let ttl = match self.db.kv_get(key, now_ms) {
+                    None => -2,
+                    Some(entry) if entry.expires_at_ms <= 0 => -1,
+                    Some(entry) => (entry.expires_at_ms - now_ms + 999) / 1000,
+                };
+                steps.push(format!("KV TTL '{key}' -> {ttl}s"));
+                Ok((
+                    QueryResult::Select {
+                        table: "kv".to_string(),
+                        columns: vec!["key".to_string(), "ttl_seconds".to_string()],
+                        column_types: vec![DataType::Text, DataType::Integer],
+                        rows: vec![vec![Value::Text(key.clone()), Value::Integer(ttl)]],
+                        rows_scanned: 1,
+                    },
+                    false,
+                ))
+            }
+            KvCommand::Keys { prefix } => {
+                let mut rows = Vec::new();
+                let mut scanned = 0usize;
+                for (k, entry) in self.db.kv_entries() {
+                    scanned += 1;
+                    if entry.expires_at_ms > 0 && now_ms >= entry.expires_at_ms {
+                        continue;
+                    }
+                    if let Some(p) = prefix
+                        && !k.starts_with(p.as_str())
+                    {
+                        continue;
+                    }
+                    let ttl = if entry.expires_at_ms <= 0 {
+                        -1
+                    } else {
+                        (entry.expires_at_ms - now_ms + 999) / 1000
+                    };
+                    rows.push(vec![
+                        Value::Text(k.clone()),
+                        Value::Text(entry.value.clone()),
+                        Value::Integer(ttl),
+                    ]);
+                }
+                steps.push(format!("KV KEYS matched {} live key(s)", rows.len()));
+                Ok((
+                    QueryResult::Select {
+                        table: "kv".to_string(),
+                        columns: vec![
+                            "key".to_string(),
+                            "value".to_string(),
+                            "ttl_seconds".to_string(),
+                        ],
+                        column_types: vec![DataType::Text, DataType::Text, DataType::Integer],
+                        rows,
+                        rows_scanned: scanned,
+                    },
+                    false,
+                ))
+            }
+        }
     }
 
     fn record_trace(

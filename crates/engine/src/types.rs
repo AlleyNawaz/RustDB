@@ -6,6 +6,9 @@ use std::fmt;
 pub const MAX_SQL_BYTES: usize = 64 * 1024;
 pub const MAX_IDENTIFIER_BYTES: usize = 64;
 pub const MAX_TABLES: usize = 128;
+pub const MAX_INDEXES: usize = 128;
+pub const MAX_KV_ENTRIES: usize = 10_000;
+pub const MAX_SAVEPOINTS: usize = 32;
 pub const MAX_COLUMNS_PER_TABLE: usize = 64;
 pub const MAX_ROWS_PER_TABLE: usize = 10_000;
 pub const MAX_TEXT_BYTES: usize = 64 * 1024;
@@ -35,6 +38,40 @@ impl DataType {
 impl fmt::Display for DataType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_sql())
+    }
+}
+
+/// Total-ordered wrapper over `Value` for deterministic `BTreeMap` secondary indexes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrdValue(pub Value);
+
+impl Ord for OrdValue {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use std::cmp::Ordering;
+        match (&self.0, &other.0) {
+            (Value::Null, Value::Null) => Ordering::Equal,
+            (Value::Null, _) => Ordering::Greater,
+            (_, Value::Null) => Ordering::Less,
+            (Value::Integer(a), Value::Integer(b)) => a.cmp(b),
+            (Value::Text(a), Value::Text(b)) => a.cmp(b),
+            (Value::Boolean(a), Value::Boolean(b)) => a.cmp(b),
+            (a, b) => value_type_rank(a).cmp(&value_type_rank(b)),
+        }
+    }
+}
+
+impl PartialOrd for OrdValue {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+const fn value_type_rank(v: &Value) -> u8 {
+    match v {
+        Value::Integer(_) => 1,
+        Value::Text(_) => 2,
+        Value::Boolean(_) => 3,
+        Value::Null => 4,
     }
 }
 

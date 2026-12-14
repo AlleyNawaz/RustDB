@@ -13,11 +13,11 @@ pub mod validate;
 
 pub use ast::{
     AggregateFunc, AlterTableAction, AlterTableStmt, Assignment, ColumnDef, ColumnRef, CompareOp,
-    CreateTableStmt, DeleteStmt, DropTableStmt, ExplainStmt, ForeignKeySpec, HavingExpr,
-    HavingPredicate, InsertStmt, JoinClause, JoinType, Literal, OnDeleteAction, OrderByItem,
-    Predicate, SelectExpr, SelectStmt, Statement, UpdateStmt,
+    CreateIndexStmt, CreateTableStmt, DeleteStmt, DropIndexStmt, DropTableStmt, ExplainStmt,
+    ForeignKeySpec, HavingExpr, HavingPredicate, InsertStmt, JoinClause, JoinType, KvCommand,
+    Literal, OnDeleteAction, OrderByItem, Predicate, SelectExpr, SelectStmt, Statement, UpdateStmt,
 };
-pub use catalog::{Column, Database, Row, Table, TableSchema};
+pub use catalog::{Column, Database, IndexDef, KvEntry, Row, Table, TableSchema};
 pub use codec::{
     SNAPSHOT_FLAG_CRC32, SNAPSHOT_FLAGS_NONE, SNAPSHOT_HEADER_LEN, SNAPSHOT_MAGIC,
     SNAPSHOT_VERSION, SNAPSHOT_VERSION_V2, SnapshotInspection, TableBinarySummary, decode_snapshot,

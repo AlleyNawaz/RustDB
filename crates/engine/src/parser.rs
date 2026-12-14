@@ -1,8 +1,8 @@
 use crate::ast::{
     AggregateFunc, AlterTableAction, AlterTableStmt, Assignment, ColumnDef, ColumnRef, CompareOp,
-    CreateTableStmt, DeleteStmt, DropTableStmt, ExplainStmt, ForeignKeySpec, HavingExpr,
-    HavingPredicate, InsertStmt, JoinClause, JoinType, Literal, OnDeleteAction, OrderByItem,
-    Predicate, SelectExpr, SelectStmt, Statement, UpdateStmt,
+    CreateIndexStmt, CreateTableStmt, DeleteStmt, DropIndexStmt, DropTableStmt, ExplainStmt,
+    ForeignKeySpec, HavingExpr, HavingPredicate, InsertStmt, JoinClause, JoinType, KvCommand,
+    Literal, OnDeleteAction, OrderByItem, Predicate, SelectExpr, SelectStmt, Statement, UpdateStmt,
 };
 use crate::error::{DbError, ErrorKind};
 use crate::lexer::{Token, TokenKind, tokenize};
@@ -186,9 +186,42 @@ impl<'a> Parser<'a> {
 
     fn parse_executable_statement(&mut self) -> Result<Statement, DbError> {
         match &self.peek().kind {
-            TokenKind::Create => self.parse_create_table(),
-            TokenKind::Drop => self.parse_drop_table(),
+            TokenKind::Create => self.parse_create(),
+            TokenKind::Drop => self.parse_drop(),
             TokenKind::Identifier(word) if word == "alter" => self.parse_alter_table(),
+            TokenKind::Identifier(word) if word == "begin" => {
+                self.advance();
+                let _ = self.eat_ident_eq("transaction");
+                Ok(Statement::Begin)
+            }
+            TokenKind::Identifier(word) if word == "commit" => {
+                self.advance();
+                let _ = self.eat_ident_eq("transaction");
+                Ok(Statement::Commit)
+            }
+            TokenKind::Identifier(word) if word == "rollback" => {
+                self.advance();
+                let _ = self.eat_ident_eq("transaction");
+                if self.eat_ident_eq("to") {
+                    let _ = self.eat_ident_eq("savepoint");
+                    let name = self.parse_ident("savepoint name")?;
+                    Ok(Statement::RollbackTo(name))
+                } else {
+                    Ok(Statement::Rollback)
+                }
+            }
+            TokenKind::Identifier(word) if word == "savepoint" => {
+                self.advance();
+                let name = self.parse_ident("savepoint name")?;
+                Ok(Statement::Savepoint(name))
+            }
+            TokenKind::Identifier(word) if word == "release" => {
+                self.advance();
+                let _ = self.eat_ident_eq("savepoint");
+                let name = self.parse_ident("savepoint name")?;
+                Ok(Statement::ReleaseSavepoint(name))
+            }
+            TokenKind::Identifier(word) if word == "kv" => self.parse_kv_command(),
             TokenKind::Insert => self.parse_insert(),
             TokenKind::Select => self.parse_select(),
             TokenKind::Update => self.parse_update(),
@@ -198,7 +231,7 @@ impl<'a> Parser<'a> {
                 Err(DbError::with_span(
                     ErrorKind::UnsupportedSyntax,
                     format!(
-                        "Unsupported SQL statement starting with '{word}'; supported statements are CREATE TABLE, DROP TABLE, ALTER TABLE, INSERT, SELECT, UPDATE, DELETE, and EXPLAIN"
+                        "Unsupported SQL statement starting with '{word}'; supported statements are CREATE TABLE/INDEX, DROP TABLE/INDEX, ALTER TABLE, BEGIN/COMMIT/ROLLBACK/SAVEPOINT, INSERT, SELECT, UPDATE, DELETE, EXPLAIN, and KV"
                     ),
                     tok.span,
                 ))
@@ -211,6 +244,177 @@ impl<'a> Parser<'a> {
                     tok.span,
                 ))
             }
+        }
+    }
+
+    fn parse_create(&mut self) -> Result<Statement, DbError> {
+        self.expect(TokenKind::Create)?;
+        if self.eat_ident_eq("unique") {
+            self.expect_ident_eq("index")?;
+            return self.parse_create_index_body(true);
+        }
+        if self.eat_ident_eq("index") {
+            return self.parse_create_index_body(false);
+        }
+        self.parse_create_table_body()
+    }
+
+    fn parse_create_index_body(&mut self, unique: bool) -> Result<Statement, DbError> {
+        let if_not_exists = if self.eat_ident_eq("if") {
+            self.expect(TokenKind::Not)?;
+            self.expect_ident_eq("exists")?;
+            true
+        } else {
+            false
+        };
+        let index_name = self.parse_ident("index name")?;
+        self.expect(TokenKind::On)?;
+        let table_name = self.parse_ident("table name")?;
+        self.expect(TokenKind::LParen)?;
+        let column_name = self.parse_ident("indexed column name")?;
+        self.expect(TokenKind::RParen)?;
+        Ok(Statement::CreateIndex(CreateIndexStmt {
+            index_name,
+            table_name,
+            column_name,
+            unique,
+            if_not_exists,
+        }))
+    }
+
+    fn parse_drop(&mut self) -> Result<Statement, DbError> {
+        self.expect(TokenKind::Drop)?;
+        if self.eat_ident_eq("index") {
+            let if_exists = if self.eat_ident_eq("if") {
+                self.expect_ident_eq("exists")?;
+                true
+            } else {
+                false
+            };
+            let index_name = self.parse_ident("index name")?;
+            return Ok(Statement::DropIndex(DropIndexStmt {
+                index_name,
+                if_exists,
+            }));
+        }
+        self.parse_drop_table_body()
+    }
+
+    fn parse_kv_command(&mut self) -> Result<Statement, DbError> {
+        self.expect_ident_eq("kv")?;
+        let tok = self.peek().clone();
+        let op = match &tok.kind {
+            TokenKind::Set => {
+                self.advance();
+                "set"
+            }
+            TokenKind::Identifier(w) => {
+                let s = w.as_str();
+                if matches!(s, "get" | "del" | "exists" | "ttl" | "keys") {
+                    self.advance();
+                    s
+                } else {
+                    return Err(DbError::with_span(
+                        ErrorKind::ParseError,
+                        format!(
+                            "Unknown KV subcommand '{w}'; supported subcommands are SET, GET, DEL, EXISTS, TTL, and KEYS"
+                        ),
+                        tok.span,
+                    ));
+                }
+            }
+            other => {
+                return Err(DbError::with_span(
+                    ErrorKind::ParseError,
+                    format!(
+                        "Expected KV subcommand (SET, GET, DEL, EXISTS, TTL, KEYS), found {}",
+                        other.description()
+                    ),
+                    tok.span,
+                ));
+            }
+        };
+
+        let cmd = match op {
+            "set" => {
+                let key = self.parse_string_lit("KV key")?;
+                let value = self.parse_string_lit("KV value")?;
+                let ex_seconds = if self.eat_ident_eq("ex") {
+                    let secs = match self.peek().clone().kind {
+                        TokenKind::IntegerLiteral(n) if n > 0 => {
+                            self.advance();
+                            n
+                        }
+                        TokenKind::IntegerLiteral(n) => {
+                            let sp = self.peek().span;
+                            return Err(DbError::with_span(
+                                ErrorKind::ParseError,
+                                format!("KV EX seconds must be a positive integer, got {n}"),
+                                sp,
+                            ));
+                        }
+                        other => {
+                            let sp = self.peek().span;
+                            return Err(DbError::with_span(
+                                ErrorKind::ParseError,
+                                format!(
+                                    "Expected positive integer after EX, found {}",
+                                    other.description()
+                                ),
+                                sp,
+                            ));
+                        }
+                    };
+                    Some(secs)
+                } else {
+                    None
+                };
+                KvCommand::Set {
+                    key,
+                    value,
+                    ex_seconds,
+                }
+            }
+            "get" => KvCommand::Get {
+                key: self.parse_string_lit("KV key")?,
+            },
+            "del" => KvCommand::Del {
+                key: self.parse_string_lit("KV key")?,
+            },
+            "exists" => KvCommand::Exists {
+                key: self.parse_string_lit("KV key")?,
+            },
+            "ttl" => KvCommand::Ttl {
+                key: self.parse_string_lit("KV key")?,
+            },
+            "keys" => {
+                let prefix = if matches!(self.peek().kind, TokenKind::StringLiteral(_)) {
+                    Some(self.parse_string_lit("KV key prefix")?)
+                } else {
+                    None
+                };
+                KvCommand::Keys { prefix }
+            }
+            _ => unreachable!(),
+        };
+        Ok(Statement::Kv(cmd))
+    }
+
+    fn parse_string_lit(&mut self, context: &str) -> Result<String, DbError> {
+        let tok = self.peek().clone();
+        match tok.kind {
+            TokenKind::StringLiteral(s) => {
+                self.advance();
+                Ok(s)
+            }
+            other => Err(DbError::with_span(
+                ErrorKind::ParseError,
+                format!(
+                    "Expected single-quoted string for {context}, found {}",
+                    other.description()
+                ),
+                tok.span,
+            )),
         }
     }
 
@@ -237,8 +441,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_create_table(&mut self) -> Result<Statement, DbError> {
-        self.expect(TokenKind::Create)?;
+    fn parse_create_table_body(&mut self) -> Result<Statement, DbError> {
         self.expect(TokenKind::Table)?;
         let if_not_exists = if self.eat_ident_eq("if") {
             self.expect(TokenKind::Not)?;
@@ -315,8 +518,7 @@ impl<'a> Parser<'a> {
         }))
     }
 
-    fn parse_drop_table(&mut self) -> Result<Statement, DbError> {
-        self.expect(TokenKind::Drop)?;
+    fn parse_drop_table_body(&mut self) -> Result<Statement, DbError> {
         self.expect(TokenKind::Table)?;
         let if_exists = if self.eat_ident_eq("if") {
             self.expect_ident_eq("exists")?;

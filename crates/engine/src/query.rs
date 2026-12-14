@@ -5,12 +5,13 @@ use crate::ast::{
 use crate::catalog::{Database, Row};
 use crate::error::{DbError, ErrorKind};
 use crate::executor::QueryResult;
-use crate::types::{DataType, MAX_RESULT_ROWS, Value};
+use crate::types::{DataType, MAX_RESULT_ROWS, OrdValue, Value};
 use crate::validate::{
     BoundPredicate, ScopedSchema, TriBool, compare_values_tri, eval_predicate,
     extract_pk_point_lookup, validate_predicate_scoped,
 };
 use std::collections::{HashMap, HashSet};
+use std::ops::Bound;
 
 #[derive(Debug, Clone)]
 enum BoundSelectItem {
@@ -72,12 +73,31 @@ struct BoundJoin {
     equi_pair: Option<(usize, usize)>, // (left_scope_idx, right_local_idx)
 }
 
+#[derive(Debug, Clone)]
+enum SecondaryIndexPlan {
+    Point {
+        index_name: String,
+        column_name: String,
+        key: Value,
+        has_residual: bool,
+    },
+    Range {
+        index_name: String,
+        column_name: String,
+        lower: Bound<OrdValue>,
+        upper: Bound<OrdValue>,
+        desc: String,
+        has_residual: bool,
+    },
+}
+
 struct SelectPlan {
     base_table: String,
     scope: ScopedSchema,
     joins: Vec<BoundJoin>,
     where_pred: Option<BoundPredicate>,
     pk_lookup: Option<(Value, bool)>,
+    secondary_lookup: Option<SecondaryIndexPlan>,
     items: Vec<BoundSelectItem>,
     is_aggregate: bool,
     group_by: Vec<usize>,
@@ -86,6 +106,115 @@ struct SelectPlan {
     order_by: Vec<(BoundOrderTarget, bool)>,
     limit: Option<usize>,
     offset: Option<usize>,
+}
+
+fn extract_secondary_index_plan(
+    db: &Database,
+    table_name: &str,
+    pred: &BoundPredicate,
+) -> Option<SecondaryIndexPlan> {
+    let table = db.get_table(table_name)?;
+    match pred {
+        BoundPredicate::Compare { col_idx, op, value } if !value.is_null() => {
+            let col_name = &table.schema.columns[*col_idx].name;
+            let idx = db.find_index_on(table_name, col_name)?;
+            match op {
+                CompareOp::Eq => Some(SecondaryIndexPlan::Point {
+                    index_name: idx.name.clone(),
+                    column_name: col_name.clone(),
+                    key: value.clone(),
+                    has_residual: false,
+                }),
+                CompareOp::Gt => Some(SecondaryIndexPlan::Range {
+                    index_name: idx.name.clone(),
+                    column_name: col_name.clone(),
+                    lower: Bound::Excluded(OrdValue(value.clone())),
+                    upper: Bound::Unbounded,
+                    desc: format!("> {value}"),
+                    has_residual: false,
+                }),
+                CompareOp::GtEq => Some(SecondaryIndexPlan::Range {
+                    index_name: idx.name.clone(),
+                    column_name: col_name.clone(),
+                    lower: Bound::Included(OrdValue(value.clone())),
+                    upper: Bound::Unbounded,
+                    desc: format!(">= {value}"),
+                    has_residual: false,
+                }),
+                CompareOp::Lt => Some(SecondaryIndexPlan::Range {
+                    index_name: idx.name.clone(),
+                    column_name: col_name.clone(),
+                    lower: Bound::Unbounded,
+                    upper: Bound::Excluded(OrdValue(value.clone())),
+                    desc: format!("< {value}"),
+                    has_residual: false,
+                }),
+                CompareOp::LtEq => Some(SecondaryIndexPlan::Range {
+                    index_name: idx.name.clone(),
+                    column_name: col_name.clone(),
+                    lower: Bound::Unbounded,
+                    upper: Bound::Included(OrdValue(value.clone())),
+                    desc: format!("<= {value}"),
+                    has_residual: false,
+                }),
+                CompareOp::NotEq => None,
+            }
+        }
+        BoundPredicate::Between {
+            col_idx,
+            low,
+            high,
+            negated: false,
+        } if !low.is_null() && !high.is_null() => {
+            let col_name = &table.schema.columns[*col_idx].name;
+            let idx = db.find_index_on(table_name, col_name)?;
+            if OrdValue(low.clone()) > OrdValue(high.clone()) {
+                return None;
+            }
+            Some(SecondaryIndexPlan::Range {
+                index_name: idx.name.clone(),
+                column_name: col_name.clone(),
+                lower: Bound::Included(OrdValue(low.clone())),
+                upper: Bound::Included(OrdValue(high.clone())),
+                desc: format!("BETWEEN {low} AND {high}"),
+                has_residual: false,
+            })
+        }
+        BoundPredicate::And(left, right) => {
+            let mark_residual = |p: SecondaryIndexPlan| match p {
+                SecondaryIndexPlan::Point {
+                    index_name,
+                    column_name,
+                    key,
+                    ..
+                } => SecondaryIndexPlan::Point {
+                    index_name,
+                    column_name,
+                    key,
+                    has_residual: true,
+                },
+                SecondaryIndexPlan::Range {
+                    index_name,
+                    column_name,
+                    lower,
+                    upper,
+                    desc,
+                    ..
+                } => SecondaryIndexPlan::Range {
+                    index_name,
+                    column_name,
+                    lower,
+                    upper,
+                    desc,
+                    has_residual: true,
+                },
+            };
+            extract_secondary_index_plan(db, table_name, left)
+                .or_else(|| extract_secondary_index_plan(db, table_name, right))
+                .map(mark_residual)
+        }
+        _ => None,
+    }
 }
 
 fn extract_equi_join_pair(pred: &BoundPredicate, left_width: usize) -> Option<(usize, usize)> {
@@ -329,12 +458,21 @@ fn plan_select(db: &Database, stmt: &SelectStmt) -> Result<SelectPlan, DbError> 
         None => None,
     };
 
-    // O(1) primary-key hash probe applies to single-table queries without joins.
+    // O(1) primary-key hash probe or O(log N + K) secondary B-Tree index probe on single-table queries.
     let pk_lookup = if bound_joins.is_empty()
         && let Some(pred) = &where_pred
         && base_table.has_primary_key_index()
     {
         extract_pk_point_lookup(&base_table.schema, pred)
+    } else {
+        None
+    };
+
+    let secondary_lookup = if bound_joins.is_empty()
+        && pk_lookup.is_none()
+        && let Some(pred) = &where_pred
+    {
+        extract_secondary_index_plan(db, &stmt.table_name, pred)
     } else {
         None
     };
@@ -480,6 +618,7 @@ fn plan_select(db: &Database, stmt: &SelectStmt) -> Result<SelectPlan, DbError> 
         joins: bound_joins,
         where_pred,
         pk_lookup,
+        secondary_lookup,
         items,
         is_aggregate,
         group_by,
@@ -682,8 +821,8 @@ pub fn execute_select_query(
     let plan = plan_select(db, stmt)?;
     let base_table = db.get_table(&plan.base_table).unwrap();
 
-    // 1. Base scan (with O(1) PK index fast path when applicable) + joins + WHERE.
-    let (joined_rows, rows_scanned, used_pk_index): (Vec<Row>, usize, bool) = if plan
+    // 1. Base scan (with O(1) PK index or O(log N) secondary B-Tree index fast path) + joins + WHERE.
+    let (joined_rows, rows_scanned, scan_label): (Vec<Row>, usize, String) = if plan
         .joins
         .is_empty()
     {
@@ -692,12 +831,58 @@ pub fn execute_select_query(
                 let matched =
                     !*has_residual || eval_predicate(row, plan.where_pred.as_ref().unwrap());
                 if matched {
-                    (vec![row.clone()], 1, true)
+                    (vec![row.clone()], 1, "PrimaryKeyIndexScan".to_string())
                 } else {
-                    (Vec::new(), 1, true)
+                    (Vec::new(), 1, "PrimaryKeyIndexScan".to_string())
                 }
             } else {
-                (Vec::new(), 0, true)
+                (Vec::new(), 0, "PrimaryKeyIndexScan".to_string())
+            }
+        } else if let Some(sec) = &plan.secondary_lookup {
+            match sec {
+                SecondaryIndexPlan::Point {
+                    index_name,
+                    key,
+                    has_residual,
+                    ..
+                } => {
+                    let candidates = base_table
+                        .lookup_by_secondary_index(index_name, key)
+                        .unwrap_or_default();
+                    let scanned = candidates.len();
+                    let found: Vec<Row> = candidates
+                        .into_iter()
+                        .filter(|r| {
+                            !*has_residual || eval_predicate(r, plan.where_pred.as_ref().unwrap())
+                        })
+                        .cloned()
+                        .collect();
+                    (found, scanned, format!("SecondaryIndexScan({index_name})"))
+                }
+                SecondaryIndexPlan::Range {
+                    index_name,
+                    lower,
+                    upper,
+                    has_residual,
+                    ..
+                } => {
+                    let candidates = base_table
+                        .range_by_secondary_index(index_name, lower.clone(), upper.clone())
+                        .unwrap_or_default();
+                    let scanned = candidates.len();
+                    let found: Vec<Row> = candidates
+                        .into_iter()
+                        .filter(|r| {
+                            !*has_residual || eval_predicate(r, plan.where_pred.as_ref().unwrap())
+                        })
+                        .cloned()
+                        .collect();
+                    (
+                        found,
+                        scanned,
+                        format!("SecondaryIndexRangeScan({index_name})"),
+                    )
+                }
             }
         } else {
             let scanned = base_table.rows.len();
@@ -711,7 +896,7 @@ pub fn execute_select_query(
                     found.push(row.clone());
                 }
             }
-            (found, scanned, false)
+            (found, scanned, "SeqScan".to_string())
         }
     } else {
         let mut rows: Vec<Row> = base_table.rows.clone();
@@ -806,7 +991,7 @@ pub fn execute_select_query(
         if let Some(pred) = &plan.where_pred {
             rows.retain(|r| eval_predicate(r, pred));
         }
-        (rows, total_scanned, false)
+        (rows, total_scanned, "Join".to_string())
     };
 
     let columns: Vec<String> = plan
@@ -961,9 +1146,16 @@ pub fn execute_select_query(
         ));
     }
 
-    if used_pk_index {
+    if scan_label == "PrimaryKeyIndexScan" {
         steps.push(format!(
             "PrimaryKeyIndexScan on '{}' probed {rows_scanned} row(s) in O(1) (total {} row(s)) and projected {} row(s) (read-only; no disk write)",
+            plan.base_table,
+            base_table.rows.len(),
+            out_rows.len()
+        ));
+    } else if scan_label.starts_with("SecondaryIndex") {
+        steps.push(format!(
+            "{scan_label} on '{}' probed {rows_scanned} row(s) via B-Tree index (total {} row(s)) and projected {} row(s) (read-only; no disk write)",
             plan.base_table,
             base_table.rows.len(),
             out_rows.len()
@@ -1021,6 +1213,50 @@ pub fn explain_select_plan(
                 "evaluate remaining compound WHERE predicate on matched row".to_string(),
             );
         }
+    } else if let Some(sec) = &plan.secondary_lookup {
+        match sec {
+            SecondaryIndexPlan::Point {
+                index_name,
+                column_name,
+                key,
+                has_residual,
+            } => {
+                push_step(
+                    "SecondaryIndexScan",
+                    format!(
+                        "table='{}', index='{index_name}' ({column_name}), key={key}",
+                        plan.base_table
+                    ),
+                );
+                if *has_residual {
+                    push_step(
+                        "ResidualFilter",
+                        "evaluate remaining compound WHERE predicate on index matches".to_string(),
+                    );
+                }
+            }
+            SecondaryIndexPlan::Range {
+                index_name,
+                column_name,
+                desc,
+                has_residual,
+                ..
+            } => {
+                push_step(
+                    "SecondaryIndexRangeScan",
+                    format!(
+                        "table='{}', index='{index_name}' ({column_name}), range=({desc})",
+                        plan.base_table
+                    ),
+                );
+                if *has_residual {
+                    push_step(
+                        "ResidualFilter",
+                        "evaluate remaining compound WHERE predicate on index range".to_string(),
+                    );
+                }
+            }
+        }
     } else {
         push_step(
             "SeqScan",
@@ -1060,7 +1296,7 @@ pub fn explain_select_plan(
         );
     }
 
-    if plan.where_pred.is_some() && plan.pk_lookup.is_none() {
+    if plan.where_pred.is_some() && plan.pk_lookup.is_none() && plan.secondary_lookup.is_none() {
         push_step(
             "Filter",
             "evaluate bound WHERE predicate with SQL three-valued NULL logic".to_string(),

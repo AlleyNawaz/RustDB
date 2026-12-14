@@ -1,9 +1,10 @@
 use crate::ast::{ForeignKeySpec, Literal, OnDeleteAction};
-use crate::catalog::{Column, Database, Row, Table, TableSchema};
+use crate::catalog::{Column, Database, IndexDef, Row, Table, TableSchema};
 use crate::error::{DbError, ErrorKind};
 use crate::types::{
-    DataType, MAX_COLUMNS_PER_TABLE, MAX_IDENTIFIER_BYTES, MAX_ROWS_PER_TABLE, MAX_SNAPSHOT_BYTES,
-    MAX_SQL_BYTES, MAX_TABLES, MAX_TEXT_BYTES, Value, canonicalize_identifier,
+    DataType, MAX_COLUMNS_PER_TABLE, MAX_IDENTIFIER_BYTES, MAX_INDEXES, MAX_KV_ENTRIES,
+    MAX_ROWS_PER_TABLE, MAX_SNAPSHOT_BYTES, MAX_SQL_BYTES, MAX_TABLES, MAX_TEXT_BYTES, Value,
+    canonicalize_identifier,
 };
 use serde::{Deserialize, Serialize};
 
@@ -184,9 +185,25 @@ pub fn encode_snapshot(db: &Database) -> Result<Vec<u8>, DbError> {
     }
 
     if is_v2 {
-        // Reserve deterministic v2 extension counts (secondary indexes + KV entries).
-        payload.extend_from_slice(&0u32.to_le_bytes()); // index_count
-        payload.extend_from_slice(&0u32.to_le_bytes()); // kv_count
+        let index_count = u32::try_from(db.index_count()).map_err(|_| {
+            DbError::new(ErrorKind::LimitExceeded, "Index count exceeds u32 encoding")
+        })?;
+        payload.extend_from_slice(&index_count.to_le_bytes());
+        for idx in db.indexes() {
+            write_str(&mut payload, &idx.name)?;
+            write_str(&mut payload, &idx.table_name)?;
+            write_str(&mut payload, &idx.column_name)?;
+            payload.push(u8::from(idx.unique));
+        }
+
+        let kv_count = u32::try_from(db.kv_len())
+            .map_err(|_| DbError::new(ErrorKind::LimitExceeded, "KV count exceeds u32 encoding"))?;
+        payload.extend_from_slice(&kv_count.to_le_bytes());
+        for (k, entry) in db.kv_entries() {
+            write_str(&mut payload, k)?;
+            write_str(&mut payload, &entry.value)?;
+            payload.extend_from_slice(&entry.expires_at_ms.to_le_bytes());
+        }
     }
 
     let crc_len = if is_v2 { 4usize } else { 0usize };
@@ -543,19 +560,59 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Database, DbError> {
     }
 
     if is_v2 {
-        let index_count = body.read_u32("v2 index count")?;
-        if index_count != 0 {
+        let index_count = body.read_u32("v2 index count")? as usize;
+        if index_count > MAX_INDEXES {
             return Err(DbError::new(
                 ErrorKind::StorageCorrupt,
-                format!("Unexpected v2 index count {index_count}"),
+                format!("Index count ({index_count}) exceeds limit of {MAX_INDEXES}"),
             ));
         }
-        let kv_count = body.read_u32("v2 kv count")?;
-        if kv_count != 0 {
+        for _ in 0..index_count {
+            let name = body.read_string(MAX_IDENTIFIER_BYTES, "index name")?;
+            let table_name = body.read_string(MAX_IDENTIFIER_BYTES, "index table")?;
+            let column_name = body.read_string(MAX_IDENTIFIER_BYTES, "index column")?;
+            let unique_byte = body.read_u8("index unique flag")?;
+            let unique = match unique_byte {
+                0 => false,
+                1 => true,
+                other => {
+                    return Err(DbError::new(
+                        ErrorKind::StorageCorrupt,
+                        format!("Invalid index unique flag {other} for index '{name}'"),
+                    ));
+                }
+            };
+            db.add_index(IndexDef {
+                name,
+                table_name,
+                column_name,
+                unique,
+            })
+            .map_err(|err| {
+                DbError::new(
+                    ErrorKind::StorageCorrupt,
+                    format!("Invalid secondary index in snapshot: {}", err.message),
+                )
+            })?;
+        }
+
+        let kv_count = body.read_u32("v2 kv count")? as usize;
+        if kv_count > MAX_KV_ENTRIES {
             return Err(DbError::new(
                 ErrorKind::StorageCorrupt,
-                format!("Unexpected v2 kv count {kv_count}"),
+                format!("KV count ({kv_count}) exceeds limit of {MAX_KV_ENTRIES}"),
             ));
+        }
+        for _ in 0..kv_count {
+            let key = body.read_string(MAX_TEXT_BYTES, "kv key")?;
+            let value = body.read_string(MAX_TEXT_BYTES, "kv value")?;
+            let expires_at_ms = body.read_i64("kv expires_at_ms")?;
+            db.kv_set(key, value, expires_at_ms).map_err(|err| {
+                DbError::new(
+                    ErrorKind::StorageCorrupt,
+                    format!("Invalid KV entry in snapshot: {}", err.message),
+                )
+            })?;
         }
     }
 

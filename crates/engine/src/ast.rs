@@ -8,6 +8,15 @@ pub enum Statement {
     CreateTable(CreateTableStmt),
     DropTable(DropTableStmt),
     AlterTable(AlterTableStmt),
+    CreateIndex(CreateIndexStmt),
+    DropIndex(DropIndexStmt),
+    Begin,
+    Commit,
+    Rollback,
+    Savepoint(String),
+    RollbackTo(String),
+    ReleaseSavepoint(String),
+    Kv(KvCommand),
     Insert(InsertStmt),
     Select(SelectStmt),
     Update(UpdateStmt),
@@ -22,7 +31,17 @@ pub struct ExplainStmt {
 
 impl Statement {
     pub fn is_mutating(&self) -> bool {
-        !matches!(self, Self::Select(_) | Self::Explain(_))
+        match self {
+            Self::Select(_)
+            | Self::Explain(_)
+            | Self::Begin
+            | Self::Rollback
+            | Self::Savepoint(_)
+            | Self::RollbackTo(_)
+            | Self::ReleaseSavepoint(_) => false,
+            Self::Kv(cmd) => matches!(cmd, KvCommand::Set { .. } | KvCommand::Del { .. }),
+            _ => true,
+        }
     }
 
     pub fn kind_name(&self) -> &'static str {
@@ -30,11 +49,78 @@ impl Statement {
             Self::CreateTable(_) => "CREATE TABLE",
             Self::DropTable(_) => "DROP TABLE",
             Self::AlterTable(_) => "ALTER TABLE",
+            Self::CreateIndex(_) => "CREATE INDEX",
+            Self::DropIndex(_) => "DROP INDEX",
+            Self::Begin => "BEGIN",
+            Self::Commit => "COMMIT",
+            Self::Rollback => "ROLLBACK",
+            Self::Savepoint(_) => "SAVEPOINT",
+            Self::RollbackTo(_) => "ROLLBACK TO",
+            Self::ReleaseSavepoint(_) => "RELEASE SAVEPOINT",
+            Self::Kv(cmd) => cmd.kind_name(),
             Self::Insert(_) => "INSERT",
             Self::Select(_) => "SELECT",
             Self::Update(_) => "UPDATE",
             Self::Delete(_) => "DELETE",
             Self::Explain(_) => "EXPLAIN",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateIndexStmt {
+    pub index_name: String,
+    pub table_name: String,
+    pub column_name: String,
+    #[serde(default)]
+    pub unique: bool,
+    #[serde(default)]
+    pub if_not_exists: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DropIndexStmt {
+    pub index_name: String,
+    #[serde(default)]
+    pub if_exists: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum KvCommand {
+    Set {
+        key: String,
+        value: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ex_seconds: Option<i64>,
+    },
+    Get {
+        key: String,
+    },
+    Del {
+        key: String,
+    },
+    Exists {
+        key: String,
+    },
+    Ttl {
+        key: String,
+    },
+    Keys {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prefix: Option<String>,
+    },
+}
+
+impl KvCommand {
+    pub fn kind_name(&self) -> &'static str {
+        match self {
+            Self::Set { .. } => "KV SET",
+            Self::Get { .. } => "KV GET",
+            Self::Del { .. } => "KV DEL",
+            Self::Exists { .. } => "KV EXISTS",
+            Self::Ttl { .. } => "KV TTL",
+            Self::Keys { .. } => "KV KEYS",
         }
     }
 }
