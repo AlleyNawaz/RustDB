@@ -4,7 +4,7 @@
 
 Status follows verifiable evidence. Released requires a published GitHub release tag and implementation or test links. Merged-but-unreleased work stays In progress. No delivery dates are committed and priorities may change.
 
-Last reviewed: `2026-12-14`. Web view with filters and evidence details: [https://rustdb.vercel.app/roadmap/](https://rustdb.vercel.app/roadmap/).
+Last reviewed: `2026-12-15`. Web view with filters and evidence details: [https://rustdb.vercel.app/roadmap/](https://rustdb.vercel.app/roadmap/).
 
 ## Status definitions
 
@@ -98,13 +98,13 @@ Issue a Developer ID signed and Apple-notarized release once Apple credentials a
 
 First tagged release publishing Developer ID signed, Apple-notarized, and stapled DMGs for Apple Silicon and Intel with SHA-256 checksums, build provenance attestations, and a verified release manifest.
 
-- **ID:** `signed-release` | **Category:** Distribution | **Last reviewed:** 2026-12-14
+- **ID:** `signed-release` | **Category:** Distribution | **Last reviewed:** 2026-12-15
 - **Dependencies:** `macos-app`
 - **Blocker:** No Apple Developer ID Application certificate or App Store Connect API notarization credentials are provisioned on this host or in the repository release environment.
 - **Affected:** Developer ID signed and Apple-notarized builds in the official channel.
 - **Next action:** When credentials are available, configure the seven secrets in the protected release environment, enable the official workflow and run it on the version tag.
 - **Completion criteria:** Developer ID Application signing verified with strict codesign checks; xcrun notarytool returns Accepted and stapler validates each DMG; Browser-downloaded quarantined DMG launches cleanly on macOS; Release manifest updated from final published bytes
-- **Evidence:** [Commit 75666f6 (protected release workflow and notarization script)](https://github.com/AlleyNawaz/RustDB/commit/75666f6), [Commit 20ca9e5 (validated release manifest generator)](https://github.com/AlleyNawaz/RustDB/commit/20ca9e5)
+- **Evidence:** [Commit 75666f6 (protected release workflow and notarization script)](https://github.com/AlleyNawaz/RustDB/commit/75666f6), [Commit 20ca9e5 (validated release manifest generator)](https://github.com/AlleyNawaz/RustDB/commit/20ca9e5), [Support RustDB (150 USDT goal for Apple Developer Program membership and domain)](https://rustdb.vercel.app/support/)
 
 ## Stage 3: Incremental storage and core relational constraints
 

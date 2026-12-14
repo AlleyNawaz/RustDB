@@ -77,7 +77,7 @@ export function renderDownloads({ site, releases, wasmSizeKb = "396 KB" }) {
       </ol>
 
       <h2 id="official">Official Notarized Release</h2>
-      ${official.length ? official.map(renderRelease).join("\n") : `<p>The official channel awaits Apple Developer ID signing and notarization credentials.</p>`}
+      ${official.length ? official.map(renderRelease).join("\n") : `<p>The official channel awaits Apple Developer ID signing and notarization credentials. Optional contributions toward the $99 Apple Developer Program fee are accepted on the <a href="/support/">Support RustDB</a> page.</p>`}
       <p class="meta"><a href="/release-manifest.json">Release manifest (JSON)</a> · <a href="${REPO_URL}/releases">GitHub Releases</a> · <a href="${REPO_URL}/actions/workflows/macos-package.yml">CI preview builds</a> · <a href="${REPO_URL}/blob/${escapeHtml(
         site.commit
       )}/docs/internal/product-overhaul/RELEASE.md">Packaging &amp; signing workflow</a></p>
@@ -121,6 +121,19 @@ cargo build --release --workspace --locked
       </section>
     </div>
   </div>
+
+  <section class="section" aria-labelledby="support-notarization">
+    <div class="support-callout">
+      <div>
+        <span class="kicker">Independent Funding · 150 USDT Initial Target</span>
+        <h2 id="support-notarization">Why the official Apple-notarized macOS release needs funding</h2>
+        <p>The macOS signing and notarization scripts are already written, but publishing Developer ID signed and Apple-notarized disk images requires an annual $99 Apple Developer Program membership. Contributions toward our 150 USDT goal ($99 membership plus up to $51 for a dedicated domain and project expenses) help remove this release blocker. RustDB source builds, Developer Preview DMGs, documentation, and the Browser Playground remain free and unrestricted.</p>
+      </div>
+      <div class="support-callout-actions">
+        <a class="btn btn-primary btn-sm" href="/support/">Support RustDB</a>
+      </div>
+    </div>
+  </section>
 </div>`;
 
   return renderLayout({

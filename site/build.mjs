@@ -296,6 +296,7 @@ function main() {
       <a href="/downloads/">Downloads</a>
       <a href="/roadmap/">Roadmap</a>
       <a href="/studio/">Local Studio</a>
+      <a href="/support/">Support</a>
     </div>
     <div class="portal-sandbox-note">
       <strong>Browser sandbox (${wasmSizeKb} pure-Rust WASM):</strong> data stays locally in this browser's IndexedDB. Export <code>.rdb</code> anytime.

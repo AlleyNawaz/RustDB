@@ -11,6 +11,7 @@ const NAV = [
   { id: "playground", label: "Playground", href: "/playground/" },
   { id: "benchmarks", label: "Benchmarks", href: "/benchmarks/" },
   { id: "roadmap", label: "Roadmap", href: "/roadmap/" },
+  { id: "support", label: "Support", href: "/support/" },
 ];
 
 const ICONS = {
@@ -177,6 +178,7 @@ ${content}
               <li><a href="/benchmarks/">Performance lab</a></li>
               <li><a href="/roadmap/">Roadmap</a></li>
               <li><a href="/changelog/">Changelog</a></li>
+              <li><a href="/support/">Support RustDB</a></li>
               <li><a href="${REPO_URL}/blob/main/SECURITY.md">Security policy</a></li>
               <li><a href="${REPO_URL}">GitHub repository</a></li>
             </ul>

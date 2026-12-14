@@ -40,6 +40,17 @@ function docsToggle() {
   return `<button type="button" class="btn btn-secondary btn-sm docs-nav-toggle" data-docs-nav-toggle aria-expanded="false" aria-controls="docs-sidebar">Documentation menu</button>`;
 }
 
+function docsFooter() {
+  return `<footer class="docs-footer" aria-label="Documentation footer">
+  <p>RustDB and its documentation are free and open source under the MIT license. Optional contributions help fund Apple-notarized macOS installers.</p>
+  <div class="docs-footer-links">
+    <a href="/support/">Support RustDB</a>
+    <a href="${REPO_URL}">GitHub repository</a>
+    <a href="${REPO_URL}/issues">Report an issue</a>
+  </div>
+</footer>`;
+}
+
 export function renderDocPage({ page, body, prev, next, groups, pageMap, site }) {
   const { html, outline } = addHeadingAnchors(body);
   const outlineItems = outline
@@ -73,6 +84,7 @@ export function renderDocPage({ page, body, prev, next, groups, pageMap, site })
       ${tocMobile}
       <div class="prose">${html}</div>
       ${pager}
+      ${docsFooter()}
     </article>
     ${tocDesktop}
   </div>
@@ -127,6 +139,7 @@ export function renderDocsIndex({ groups, pageMap, site, intro }) {
       </div>
       ${intro}
       <div class="docs-group-grid">${sections}</div>
+      ${docsFooter()}
     </article>
   </div>
 </div>`;

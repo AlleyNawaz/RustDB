@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "reviewed": "2026-12-14",
+  "reviewed": "2026-12-15",
   "policy": "Status follows verifiable evidence. Released requires a published GitHub release tag and implementation or test links. Merged-but-unreleased work stays In progress. No delivery dates are committed and priorities may change.",
   "milestones": [
     {
@@ -320,10 +320,14 @@
         {
           "label": "Commit 20ca9e5 (validated release manifest generator)",
           "url": "https://github.com/AlleyNawaz/RustDB/commit/20ca9e5"
+        },
+        {
+          "label": "Support RustDB (150 USDT goal for Apple Developer Program membership and domain)",
+          "url": "/support/"
         }
       ],
       "dependencies": ["macos-app"],
-      "last_reviewed": "2026-12-14",
+      "last_reviewed": "2026-12-15",
       "target_version": null,
       "release_url": null
     },

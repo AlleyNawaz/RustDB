@@ -746,7 +746,23 @@ ${renderRoadmapStrip(roadmap)}
   </div>
 </section>
 
-<!-- SECTION 08: CLOSING FOUNDRY BAND -->
+<!-- SECTION 08: INDEPENDENT FUNDING FOR NOTARIZED MACOS RELEASES -->
+<section class="band" id="support-rustdb" aria-labelledby="heading-support-home">
+  <div class="container">
+    <div class="support-callout">
+      <div>
+        <span class="kicker">Open-Source Funding · 150 USDT Goal</span>
+        <h2 id="heading-support-home">Help fund official Apple-notarized macOS releases</h2>
+        <p>RustDB is free, MIT-licensed, and built from scratch in Rust. Today's macOS Developer Previews carry ad-hoc signatures; funding the $99 Apple Developer Program membership (part of our 150 USDT initial goal with up to $51 for a dedicated domain and project expenses) will help RustDB ship signed and notarized macOS installers after completing release checks.</p>
+      </div>
+      <div class="support-callout-actions">
+        <a class="btn btn-secondary" href="/support/">Support RustDB</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SECTION 09: CLOSING FOUNDRY BAND -->
 <section class="closing-band" aria-labelledby="heading-closing">
   <div class="container">
     <div class="closing-shell">

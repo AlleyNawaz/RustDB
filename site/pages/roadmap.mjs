@@ -198,6 +198,19 @@ export function renderRoadmap({ roadmap, site }) {
     ${stagesHtml}
   </div>
 
+  <section class="section" aria-labelledby="roadmap-support">
+    <div class="support-callout">
+      <div>
+        <span class="kicker">Unblock Signed Distribution · 150 USDT Goal</span>
+        <h2 id="roadmap-support">Help fund the Official Notarized Release milestone</h2>
+        <p>The <a href="#item-signed-release">Official Notarized Release</a> item is currently blocked on Apple Developer Program credentials ($99/year). Optional direct USDT contributions toward RustDB's 150 USDT initial target help fund Apple Developer membership and a dedicated domain while keeping RustDB free and open source.</p>
+      </div>
+      <div class="support-callout-actions">
+        <a class="btn btn-secondary btn-sm" href="/support/">Support RustDB</a>
+      </div>
+    </div>
+  </section>
+
   <section class="section" aria-labelledby="status-definitions">
     <div class="section-head">
       <h2 id="status-definitions">How statuses are assigned</h2>
