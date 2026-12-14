@@ -2,7 +2,7 @@
 
 RustDB is a lightweight relational database management system written from scratch in pure Rust. It implements its own SQL lexer, recursive-descent parser, Abstract Syntax Tree (AST), schema validator, query executor, original binary file storage format (`RUSTDB01` v1), interactive CLI/REPL, loopback workbench server, and optional WebAssembly browser playground using the exact same Rust engine.
 
-**Live site:** [rustdb.vercel.app](https://rustdb.vercel.app) · [Documentation](https://rustdb.vercel.app/docs/) · [Browser Playground](https://rustdb.vercel.app/playground/) · [Benchmarks](https://rustdb.vercel.app/benchmarks/) · [Roadmap](https://rustdb.vercel.app/roadmap/) · [Downloads](https://rustdb.vercel.app/downloads/)
+**Live site:** [rustdb.vercel.app](https://rustdb.vercel.app) · [Documentation](https://rustdb.vercel.app/docs/) · [Browser Playground](https://rustdb.vercel.app/playground/) · [Benchmarks](https://rustdb.vercel.app/benchmarks/) · [Roadmap](https://rustdb.vercel.app/roadmap/) · [Downloads](https://rustdb.vercel.app/downloads/) · [Support](https://rustdb.vercel.app/support/)
 
 RustDB does **not** use SQLite, MySQL, PostgreSQL, or any external embedded database or storage library underneath. An independent MySQL reference schema (`mysql/`) is provided alongside RustDB for educational comparison of SQL DDL, DML, foreign keys, `JOIN` queries, and DCL (`GRANT` / `REVOKE`).
 
@@ -22,7 +22,7 @@ RustDB does **not** use SQLite, MySQL, PostgreSQL, or any external embedded data
 ## Download for macOS
 
 - **Developer Preview.** Choose the Apple Silicon (`arm64`) or Intel (`x86_64`) DMG on [Downloads](https://rustdb.vercel.app/downloads/#developer-preview). Compare its SHA-256 to `SHA256SUMS`, open the DMG, drag `RustDB.app` into Applications, eject the DMG, and launch the installed app. The preview uses ad-hoc signing and has not been notarized by Apple. If macOS cannot verify the developer and you trust the verified download, follow [Apple’s per-app Open Anyway instructions](https://support.apple.com/en-us/102445) if offered. Keep Gatekeeper enabled and stop if macOS reports damage or malware.
-- **Official Notarized Release.** This channel awaits Apple Developer ID and notarization credentials. The [maintainer release guide](docs/internal/product-overhaul/RELEASE.md) covers both workflows and the seven required GitHub secrets.
+- **Official Notarized Release.** This channel awaits Apple Developer ID and notarization credentials. The [maintainer release guide](docs/internal/product-overhaul/RELEASE.md) covers both workflows and the seven required GitHub secrets. Optional contributions toward the $99 Apple Developer Program fee are accepted on [Support RustDB](https://rustdb.vercel.app/support/).
 
 First launch creates `~/Library/Application Support/RustDB/studio.rdb`. The [installation guide](https://rustdb.vercel.app/docs/getting-started/install/#macos-dmg) covers architecture, checksums, and local builds.
 
@@ -150,7 +150,16 @@ The [RustDB site](https://rustdb.vercel.app) deploys from `main` using `vercel.j
 
 The `mysql/` directory contains standalone MySQL scripts implementing the same university domain for side-by-side comparison (`01_schema.sql` through `07_cleanup.sql`), including engine-enforced `FOREIGN KEY ... ON DELETE RESTRICT ON UPDATE RESTRICT`, `UNIQUE`, `CHECK`, multi-table `INNER JOIN`, and real DCL (`GRANT SELECT` / `REVOKE SELECT`). RustDB never connects to MySQL at runtime. See [mysql/README.md](mysql/README.md) and [docs/mysql-comparison.md](docs/mysql-comparison.md).
 
+## Support RustDB
+
+RustDB is free and MIT-licensed. If you want to support independent development, visit [rustdb.vercel.app/support/](https://rustdb.vercel.app/support/) to contribute directly in **USDT** across five supported networks (BNB Smart Chain BEP20, Plasma XPL, TRON TRC20, Solana SPL, and Optimism OP).
+
+- **Initial fundraising goal:** 150 USDT ($99 for Apple Developer Program membership to help publish signed and notarized macOS installers after release checks, plus up to $51 for a dedicated domain and other project expenses).
+- **Policy and verification:** See [docs/fundraising.md](docs/fundraising.md) and [`site/data/donations.json`](site/data/donations.json). Donations are optional and never gate access to RustDB, its downloads, or documentation.
+
 ## Documentation Index
+
+- [Fundraising & Transparency](docs/fundraising.md)
 
 - [Architecture Overview](docs/architecture.md)
 - [Supported SQL Subset](docs/sql-subset.md)

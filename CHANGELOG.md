@@ -2,8 +2,10 @@
 
 RustDB is a developer preview. Dates below identify development milestones. See [GitHub Releases](https://github.com/AlleyNawaz/RustDB/releases) for published releases.
 
-## [unreleased] - 2026-12-13 (Data Foundry product experience)
+## [unreleased] - 2026-12-15 (Multi-network USDT support & Data Foundry)
 
+- Add the multi-network USDT donation page (`/support/`) with a single frozen configuration (`site/data/donations.json`) covering BNB Smart Chain (BEP20), Plasma (XPL), TRON (TRC20), Solana (SPL), and Optimism (OP), local SVG/PNG QR generation, clipboard copy, network-specific warnings, and independent `jsQR` verification tests. [8e4a5db](https://github.com/AlleyNawaz/RustDB/commit/8e4a5db) [055950f](https://github.com/AlleyNawaz/RustDB/commit/055950f) [56f5984](https://github.com/AlleyNawaz/RustDB/commit/56f5984) [ecc85be](https://github.com/AlleyNawaz/RustDB/commit/ecc85be)
+- Integrate Support links and voluntary Apple-notarized macOS funding context across main navigation, homepage, Downloads, Roadmap, documentation footers, and the main site footer. [513ed87](https://github.com/AlleyNawaz/RustDB/commit/513ed87)
 - Replace the stacked-box 3D illustration with a machined five-layer Three.js Data Core (`Overview`, `Query`, `Storage`, `Integrity` modes, raycast picking, pause control, theme lighting, and reduced-motion SVG poster). [6a22bdb](https://github.com/AlleyNawaz/RustDB/commit/6a22bdb)
 - Rebuild the Data Foundry dark/light design system (`68/68` WCAG AA contrast checks) and synchronize theme persistence across the site, Studio, and browser playground. [b85f04b](https://github.com/AlleyNawaz/RustDB/commit/b85f04b)
 - Rebuild the homepage with an eight-section architecture, live WebAssembly SQL lab executing against `rustdb-engine`, real 20-byte `RUSTDB01` hex cutaway, and refreshed dark/light Studio captures. [5aa1bd5](https://github.com/AlleyNawaz/RustDB/commit/5aa1bd5)
