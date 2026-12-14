@@ -232,7 +232,7 @@
       "title": "macOS launcher app and DMG installer",
       "category": "Distribution",
       "status": "in-progress",
-      "stage_note": "Unsigned preview built (44/44 checks)",
+      "stage_note": "Merged on main, unsigned preview (44/44 checks)",
       "description": "Native Swift/AppKit RustDB.app launcher with Data Foundry AppIcon supervising the bundled rustdb-server and opening Studio, with bundled rustdb-cli. CI builds unsigned developer-preview DMGs for Apple Silicon and Intel.",
       "acceptance": [
         "Local arm64 install, launch, persistence, quit, port-conflict, and lock-conflict checks pass",
@@ -245,12 +245,12 @@
           "url": "https://github.com/AlleyNawaz/RustDB/commit/5b0111f"
         },
         {
-          "label": "Commit a356241 (DMG build, verify, install tests)",
-          "url": "https://github.com/AlleyNawaz/RustDB/commit/a356241"
+          "label": "Commit 4fad506 (Data Foundry AppIcon.icns and 44 checks)",
+          "url": "https://github.com/AlleyNawaz/RustDB/commit/4fad506"
         },
         {
-          "label": "CI run 49107616929 (arm64 and x86_64 success)",
-          "url": "https://github.com/AlleyNawaz/RustDB/actions/runs/49107616929"
+          "label": "CI run 49153345628 (main arm64 and x86_64 success)",
+          "url": "https://github.com/AlleyNawaz/RustDB/actions/runs/49153345628"
         }
       ],
       "dependencies": ["studio-playground", "cli-tooling"],
@@ -263,7 +263,7 @@
       "title": "Data Foundry product site, roadmap, and docs",
       "category": "Website",
       "status": "in-progress",
-      "stage_note": "Active on feature branch",
+      "stage_note": "Merged on main, live on Vercel",
       "description": "Data Foundry dark/light design system, precision-machined interactive 3D Data Core, live WebAssembly homepage SQL lab, self-hosted IBM Plex typography, 31-page CLI-verified docs, evidence-linked roadmap, benchmark explorer, and manifest-driven downloads.",
       "acceptance": [
         "All routes verified in desktop and mobile browsers across light and dark themes",
@@ -272,16 +272,16 @@
       ],
       "evidence": [
         {
+          "label": "Commit 4e86755 (Data Foundry V4 merged to main)",
+          "url": "https://github.com/AlleyNawaz/RustDB/commit/4e86755"
+        },
+        {
           "label": "Commit 6a22bdb (machined 3D Data Core)",
           "url": "https://github.com/AlleyNawaz/RustDB/commit/6a22bdb"
         },
         {
-          "label": "Commit 5aa1bd5 (Data Foundry homepage and live WASM SQL lab)",
-          "url": "https://github.com/AlleyNawaz/RustDB/commit/5aa1bd5"
-        },
-        {
-          "label": "Commit eaa5f6e (docs, benchmarks, roadmap, downloads, Studio)",
-          "url": "https://github.com/AlleyNawaz/RustDB/commit/eaa5f6e"
+          "label": "Live production site (rustdb.vercel.app)",
+          "url": "https://rustdb.vercel.app/"
         }
       ],
       "dependencies": ["bench-v1", "macos-app"],

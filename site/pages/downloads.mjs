@@ -39,7 +39,7 @@ function renderRelease(release) {
   </section>`;
 }
 
-export function renderDownloads({ site, releases, wasmSizeKb = "354 KB" }) {
+export function renderDownloads({ site, releases, wasmSizeKb = "396 KB" }) {
   const hasSignedRelease = releases.some((release) => release.channel !== "unsigned-preview");
 
   const content = `<section class="page-head">
@@ -110,7 +110,7 @@ scripts/macos/verify.sh arm64`,
         </div>
       </details>`
       }
-      <p class="meta"><a href="/release-manifest.json">Release manifest (JSON)</a> · <a href="${REPO_URL}/releases">GitHub Releases</a> · <a href="${REPO_URL}/blob/${escapeHtml(
+      <p class="meta"><a href="/release-manifest.json">Release manifest (JSON)</a> · <a href="${REPO_URL}/releases">GitHub Releases</a> · <a href="${REPO_URL}/actions/workflows/macos-package.yml">CI preview builds</a> · <a href="${REPO_URL}/blob/${escapeHtml(
         site.commit
       )}/docs/internal/product-overhaul/RELEASE.md">Packaging &amp; signing workflow</a></p>
     </section>
