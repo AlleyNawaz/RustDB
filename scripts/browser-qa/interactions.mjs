@@ -99,7 +99,11 @@ async function main() {
     check("copy button reports an outcome", state === "copied" || state === "failed", state);
     if (state === "copied") {
       const clip = await page.eval(`navigator.clipboard.readText()`).catch(() => "");
-      check("copied text has no prompt or trailing newline", clip.startsWith("mkdir") && !clip.endsWith("\n"), JSON.stringify(clip.slice(0, 20)));
+      check(
+        "copied text has no prompt or trailing newline",
+        (clip.startsWith("CREATE TABLE") || clip.startsWith("mkdir")) && !clip.startsWith("$") && !clip.endsWith("\n"),
+        JSON.stringify(clip.slice(0, 20)),
+      );
     }
 
     // --- Redirects, canonical URLs and response headers ---

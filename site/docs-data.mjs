@@ -512,16 +512,18 @@ ${tableScroll(
     title: "SQL Subset Overview",
     description: "Exact statements accepted by the parser, identifier and string rules, and hard limits.",
     body: `
-<p>RustDB implements a small, strict SQL subset. Familiar keywords from PostgreSQL or MySQL are never assumed: anything unimplemented is rejected explicitly with <code>[unsupported_syntax]</code> or <code>[parse_error]</code>.</p>
+<p>RustDB implements a strict, deterministic SQL subset. Familiar keywords from PostgreSQL or MySQL are never silently coerced or ignored: anything unimplemented is rejected explicitly with <code>[unsupported_syntax]</code> or <code>[parse_error]</code>.</p>
 
 <h2 id="statements">Accepted statements</h2>
 <ul>
-  <li><code>CREATE TABLE name (col TYPE [PRIMARY KEY] [NOT NULL], ...);</code></li>
-  <li><code>INSERT INTO name [(c1, c2)] VALUES (lit1, lit2);</code> (single row per statement)</li>
-  <li><code>SELECT * | c1, c2 FROM name [WHERE expr] [ORDER BY col [ASC|DESC], ...] [LIMIT n] [OFFSET m];</code></li>
-  <li><code>UPDATE name SET c1 = lit1, ... WHERE expr;</code> (<code>WHERE</code> required)</li>
-  <li><code>DELETE FROM name WHERE expr;</code> (<code>WHERE</code> required)</li>
-  <li><code>EXPLAIN &lt;statement&gt;;</code></li>
+  <li><code>CREATE TABLE [IF NOT EXISTS] name (col TYPE [PRIMARY KEY] [NOT NULL] [UNIQUE] [DEFAULT lit] [CHECK (expr)] [REFERENCES parent(col) [ON DELETE RESTRICT|CASCADE]], ...);</code></li>
+  <li><code>DROP TABLE [IF EXISTS] name;</code> and <code>ALTER TABLE name RENAME TO ... | ADD COLUMN ... | RENAME COLUMN ... | DROP COLUMN ...;</code></li>
+  <li><code>CREATE [UNIQUE] INDEX [IF NOT EXISTS] idx ON name (col);</code> and <code>DROP INDEX [IF EXISTS] idx;</code></li>
+  <li><code>INSERT INTO name [(c1, c2)] VALUES (lit1, lit2), (...);</code> (single or atomic multi-row)</li>
+  <li><code>SELECT [DISTINCT] * | expr [AS alias], ... FROM name [alias] [INNER|LEFT JOIN ...] [WHERE expr] [GROUP BY ...] [HAVING ...] [ORDER BY ...] [LIMIT n] [OFFSET m];</code></li>
+  <li><code>UPDATE name SET c1 = lit1, ... WHERE expr;</code> and <code>DELETE FROM name WHERE expr;</code> (<code>WHERE</code> required)</li>
+  <li><code>BEGIN [TRANSACTION];</code>, <code>COMMIT;</code>, <code>ROLLBACK;</code>, <code>SAVEPOINT sp;</code>, <code>ROLLBACK TO sp;</code>, <code>RELEASE SAVEPOINT sp;</code></li>
+  <li><code>EXPLAIN &lt;statement&gt;;</code> and bounded key-value commands <code>KV SET / GET / DEL / EXISTS / TTL / KEYS</code></li>
 </ul>
 
 <h2 id="lexical">Identifiers, strings, comments, and limits</h2>
@@ -583,12 +585,14 @@ ${stepWithOutput("first-session", "schema")}
 
 <h2 id="rules">Rules and limits</h2>
 <ul>
-  <li>1 to 64 columns per table; up to 128 tables per database.</li>
+  <li>1 to 64 columns per table; up to 128 tables per database; up to 64 secondary indexes per database.</li>
   <li>At most one single-column <code>PRIMARY KEY</code> per table. A <code>PRIMARY KEY</code> column is implicitly <code>NOT NULL</code> and indexed by the in-memory hash map.</li>
+  <li>Supported constraints: <code>NOT NULL</code>, <code>PRIMARY KEY</code>, <code>UNIQUE</code> (NULLs distinct), <code>DEFAULT &lt;literal&gt;</code>, <code>CHECK (&lt;predicate&gt;)</code>, and <code>REFERENCES parent(col) [ON DELETE RESTRICT | CASCADE]</code> (foreign keys enforced by default).</li>
+  <li>Supported DDL evolution: <code>DROP TABLE [IF EXISTS]</code>, <code>ALTER TABLE RENAME TO</code>, <code>ADD COLUMN</code>, <code>RENAME COLUMN</code>, <code>DROP COLUMN</code>, and <code>CREATE [UNIQUE] INDEX</code> / <code>DROP INDEX</code>.</li>
   <li>Column names are unique after ASCII lowercase folding (<code>id</code> and <code>ID</code> collide with <code>[duplicate_column]</code>).</li>
-  <li>Unsupported constraints (<code>FOREIGN KEY</code>, <code>REFERENCES</code>, <code>UNIQUE</code>, <code>CHECK</code>, <code>DEFAULT</code>) and DDL statements (<code>ALTER TABLE</code>, <code>DROP TABLE</code>) are rejected with <code>[unsupported_syntax]</code>:</li>
+  <li>Unsupported column types (such as <code>FLOAT</code> or <code>DECIMAL</code>) are rejected explicitly with <code>[unsupported_syntax]</code>:</li>
 </ul>
-${stepWithOutput("sql-errors", "drop")}
+${stepWithOutput("sql-errors", "unsupported-type")}
 ${recordingNote()}
 `,
   },
@@ -604,11 +608,11 @@ ${recordingNote()}
 ${stepWithOutput("first-session", "insert-1")}
 ${stepWithOutput("first-session", "insert-3")}
 
-<h2 id="errors">Validation errors and limits</h2>
-<p>Every insert is validated before saving. Multi-row <code>VALUES (...), (...)</code> is not supported yet and returns <code>[parse_error]</code>:</p>
+<h2 id="errors">Multi-row inserts and validation errors</h2>
+<p>Every insert (including multi-row <code>VALUES (...), (...)</code>) is validated atomically before persisting. If any row violates a type or constraint check, zero rows are inserted:</p>
+${stepWithOutput("sql-errors", "multi-values")}
 ${stepWithOutput("sql-errors", "not-null")}
 ${stepWithOutput("first-session", "duplicate")}
-${stepWithOutput("sql-errors", "multi-values")}
 ${recordingNote()}
 `,
   },
@@ -630,7 +634,8 @@ ${stepWithOutput("sql-select", "limit-offset")}
   <li>Without <code>ORDER BY</code>, rows return in insertion order.</li>
   <li><code>ORDER BY</code> accepts multiple columns with <code>ASC</code> (default) or <code>DESC</code>, stable tie-breaking, and <code>NULLS LAST</code>.</li>
   <li><code>LIMIT</code> and <code>OFFSET</code> require non-negative integers.</li>
-  <li>Single-table queries only: <code>JOIN</code>, <code>GROUP BY</code>, subqueries, and aggregates return errors:</li>
+  <li>Supports <code>INNER JOIN</code>, <code>LEFT [OUTER] JOIN</code>, table aliases, <code>DISTINCT</code>, <code>GROUP BY</code>, <code>HAVING</code>, and aggregates (<code>COUNT</code>, <code>SUM</code>, <code>AVG</code>, <code>MIN</code>, <code>MAX</code>).</li>
+  <li>Unsupported join types (<code>RIGHT JOIN</code>, <code>FULL JOIN</code>, <code>CROSS JOIN</code>), subqueries, CTEs (<code>WITH</code>), and set operations (<code>UNION</code>) return explicit errors:</li>
 </ul>
 ${stepWithOutput("sql-errors", "join")}
 ${recordingNote()}
@@ -650,13 +655,14 @@ ${stepWithOutput("sql-select", "where-not-or-null")}
 
 <h2 id="operators">Supported vs. unsupported operators</h2>
 <ul>
-  <li><strong>Supported:</strong> <code>=</code>, <code>!=</code>, <code>&lt;&gt;</code>; ordered <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code> (<code>INTEGER</code> and <code>TEXT</code> only); <code>IS NULL</code>, <code>IS NOT NULL</code>; <code>AND</code>, <code>OR</code>, <code>NOT</code>, parentheses.</li>
-  <li><strong>Unsupported:</strong> <code>LIKE</code>, <code>IN</code>, <code>BETWEEN</code>, arithmetic expressions, column-to-column comparisons.</li>
+  <li><strong>Supported:</strong> <code>=</code>, <code>!=</code>, <code>&lt;&gt;</code>; ordered <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code> (<code>INTEGER</code> and <code>TEXT</code>); <code>LIKE</code> / <code>NOT LIKE</code> (<code>%</code>, <code>_</code>, <code>ESCAPE</code>); <code>IN</code> / <code>NOT IN</code>; <code>BETWEEN</code> / <code>NOT BETWEEN</code>; <code>IS NULL</code>, <code>IS NOT NULL</code>; <code>AND</code>, <code>OR</code>, <code>NOT</code>, parentheses.</li>
+  <li><strong>Unsupported:</strong> Arithmetic expressions (such as <code>id = 1 + 1</code>), regex operators, and subqueries in <code>WHERE</code>.</li>
 </ul>
 ${stepWithOutput("sql-errors", "like")}
+${stepWithOutput("sql-errors", "arithmetic")}
 
-<h2 id="index">When PrimaryKeyIndexScan activates</h2>
-<p>Top-level <code>pk = literal</code> or <code>pk = literal AND &lt;residual&gt;</code> probes the in-memory PK hash index directly. Predicates inside <code>OR</code> or <code>NOT</code> fall back to <code>SeqScan</code>.</p>
+<h2 id="index">When index scans activate</h2>
+<p>Top-level <code>pk = literal</code> probes the primary-key hash index (<code>PrimaryKeyIndexScan</code>). Equality, range (<code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>), and <code>BETWEEN</code> predicates on a secondary-indexed column use the ordered B-Tree index (<code>SecondaryIndexScan</code> / <code>SecondaryIndexRangeScan</code>). Predicates inside <code>OR</code> or <code>NOT</code> fall back to <code>SeqScan</code>.</p>
 ${recordingNote()}
 `,
   },
@@ -722,7 +728,7 @@ ${tableScroll(
       <tr><th scope="row"><code>empty_statement</code></th><td class="num">3</td><td>Empty or comment-only SQL input</td></tr>
       <tr><th scope="row"><code>lex_error</code></th><td class="num">3</td><td>Unterminated string, NUL byte, invalid token, <code>i64</code> overflow</td></tr>
       <tr><th scope="row"><code>parse_error</code></th><td class="num">3</td><td>Grammar mismatch, stacked statements, multi-row VALUES, negative LIMIT</td></tr>
-      <tr><th scope="row"><code>unsupported_syntax</code></th><td class="num">3</td><td>Unimplemented clause (<code>JOIN</code>, <code>DROP</code>, <code>FOREIGN KEY</code>, unfiltered <code>UPDATE</code>/<code>DELETE</code>)</td></tr>
+      <tr><th scope="row"><code>unsupported_syntax</code></th><td class="num">3</td><td>Unimplemented clause (<code>RIGHT JOIN</code>, <code>UNION</code>, <code>FLOAT</code>, arithmetic expressions, unfiltered <code>UPDATE</code>/<code>DELETE</code>)</td></tr>
       <tr><th scope="row"><code>table_not_found</code> / <code>table_already_exists</code></th><td class="num">3</td><td>Unknown or duplicate table name</td></tr>
       <tr><th scope="row"><code>column_not_found</code> / <code>duplicate_column</code></th><td class="num">3</td><td>Unknown or repeated column name</td></tr>
       <tr><th scope="row"><code>type_mismatch</code></th><td class="num">3</td><td>Strict type error in INSERT, UPDATE, or WHERE</td></tr>
@@ -1003,7 +1009,7 @@ ${stepWithOutput("sql-errors", "doctor-missing")}
 <h2 id="unsupported-sql">Unsupported SQL or strict type error (exit code 3)</h2>
 ${stepWithOutput("sql-errors", "join")}
 ${stepWithOutput("sql-errors", "where-type")}
-<p><strong>Cause:</strong> The statement uses a clause outside RustDB's documented SQL subset (<code>JOIN</code>, <code>DROP</code>, <code>COUNT</code>, <code>LIKE</code>, unfiltered <code>UPDATE</code>/<code>DELETE</code>) or compares mismatched types without matching literal types.</p>
+<p><strong>Cause:</strong> The statement uses a clause outside RustDB's documented SQL subset (such as <code>RIGHT JOIN</code>, <code>UNION</code>, subqueries, CTEs, arithmetic expressions, or unfiltered <code>UPDATE</code>/<code>DELETE</code>) or compares mismatched types without matching literal types.</p>
 <p><strong>Fix:</strong> Check <a href="/docs/compatibility/">Supported SQL &amp; Compatibility</a> and match column types explicitly (for example, <code>WHERE id = 1</code> instead of <code>WHERE id = '1'</code>).</p>
 
 <h2 id="macos-signing-arch">macOS architecture mismatch, minimum OS, and signing status</h2>

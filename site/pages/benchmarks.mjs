@@ -555,8 +555,8 @@ BENCH_SMOKE=1 ./benchmarks/run.sh`,
           </tr>
           <tr>
             <th scope="row">Redis</th>
-            <td>${statusLabel("unavailable", "Not applicable today")}</td>
-            <td>Redis is a key-value store; RustDB currently exposes only relational SQL. A valid comparison waits for an explicit key-value command mode with matched persistence.</td>
+            <td>${statusLabel("unavailable", "Not executed")}</td>
+            <td>RustDB exposes a bounded in-engine SQL <code>KV</code> command set with TTL, not a networked RESP server. A valid comparison requires matching embedded/loopback boundaries and persistence settings.</td>
           </tr>
         </tbody>
       </table>`
