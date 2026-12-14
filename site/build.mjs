@@ -122,6 +122,14 @@ function main() {
     minify: true,
     legalComments: "eof",
   });
+  buildSync({
+    entryPoints: [path.join(ROOT, "site/scripts/support-client.mjs")],
+    outfile: path.join(DIST, "assets/support.js"),
+    bundle: true,
+    format: "iife",
+    minify: true,
+    legalComments: "eof",
+  });
   copyFileSafe(path.join(ROOT, "node_modules/three/LICENSE"), path.join(DIST, "assets/licenses/LICENSE-Three.js.txt"));
 
   // 2. Copy verified screenshots
@@ -162,7 +170,7 @@ function main() {
   writeOut("downloads/index.html", renderDownloads(ctx));
   writeOut("release-manifest.json", `${JSON.stringify(releaseManifest, null, 2)}\n`);
   writeOut("studio/index.html", renderStudio(ctx));
-  writeOut("support/index.html", renderSupport({ site, includeClientScript: false }));
+  writeOut("support/index.html", renderSupport({ site, includeClientScript: true }));
   writeOut("roadmap/index.html", renderRoadmap(ctx));
   writeOut("changelog/index.html", renderChangelog({ site, changelog: fs.readFileSync(path.join(ROOT, "CHANGELOG.md"), "utf8") }));
   writeOut("404.html", renderNotFound({ site }));
