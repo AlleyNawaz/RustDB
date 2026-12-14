@@ -51,6 +51,7 @@ function navLinks(activeNav) {
  */
 export function renderLayout({
   title,
+  exactTitle = false,
   description,
   path,
   activeNav = "",
@@ -60,7 +61,11 @@ export function renderLayout({
   noindex = false,
   bodyClass = "",
 }) {
-  const fullTitle = title ? `${title} | RustDB` : "RustDB: a single-file SQL database built in Rust";
+  const fullTitle = exactTitle
+    ? title
+    : title
+      ? `${title} | RustDB`
+      : "RustDB: a single-file SQL database built in Rust";
   const canonical = `${ORIGIN}${path}`;
   const mobileLinks = [
     ...NAV,

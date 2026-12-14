@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "last_verified": "2026-12-15",
+  "page_path": "/support/",
+  "page_title": "Support RustDB",
+  "headline": "Support the future of RustDB.",
+  "description": "RustDB is an independent, open-source database engine built from scratch in Rust. Your contributions help make RustDB easier to install, improve its performance and support continued development.",
+  "currency": {
+    "symbol": "USDT",
+    "name": "Tether",
+    "display_name": "USDT (Tether)",
+    "logo": "/assets/logos/tether-usdt.svg",
+    "note": "USDT is the only supported cryptocurrency at this time."
+  },
+  "goal": {
+    "amount": 150,
+    "currency": "USDT",
+    "allocations": [
+      {
+        "id": "apple-developer",
+        "amount_label": "$99",
+        "share_percent": 66,
+        "title": "Apple Developer Program membership",
+        "detail": "Funds an annual Apple Developer Program membership so RustDB can provide signed and notarized macOS installers after completing the necessary release checks."
+      },
+      {
+        "id": "domain-expenses",
+        "amount_label": "Up to $51",
+        "share_percent": 34,
+        "title": "Dedicated domain and project expenses",
+        "detail": "Covers a dedicated domain name for RustDB and other minor project expenses."
+      }
+    ]
+  },
+  "suggested_amounts": [5, 10, 25, 50, 99, 150],
+  "tracking_policy": {
+    "status": "Manual verified updates only",
+    "exchange_deposit_notice": "These receiving addresses are associated with exchange deposits. Public blockchain balances on these addresses do not represent donations received by RustDB.",
+    "attribution_notice": "Personal deposits, unrelated transfers, and exchange wallet movements are never counted as fundraising contributions. Fundraising updates are published manually only after verification."
+  },
+  "networks": [
+    {
+      "id": "bsc-bep20",
+      "name": "BNB Smart Chain",
+      "short_name": "BSC",
+      "standard": "BEP20",
+      "display_name": "BNB Smart Chain (BEP20)",
+      "address": "0x37F7d3140bEBE816A18E9674A0692F92db803672",
+      "address_family": "evm",
+      "logo": "/assets/logos/bnb-smart-chain.svg",
+      "qr_filename": "rustdb-usdt-bsc-bep20-qr.png",
+      "warning": "Send only USDT on the BNB Smart Chain (BEP20) network to this address. Although BNB Smart Chain, Plasma, and Optimism share the same 0x address format here, other EVM networks such as Ethereum (ERC20), Polygon, Arbitrum, or Base are not supported. Sending on an unsupported network or sending a different token can result in permanent loss. Cryptocurrency transactions are generally irreversible."
+    },
+    {
+      "id": "plasma-xpl",
+      "name": "Plasma",
+      "short_name": "XPL",
+      "standard": "XPL",
+      "display_name": "Plasma (XPL)",
+      "address": "0x37F7d3140bEBE816A18E9674A0692F92db803672",
+      "address_family": "evm",
+      "logo": "/assets/logos/plasma-xpl-light.svg",
+      "logo_dark": "/assets/logos/plasma-xpl-light.svg",
+      "logo_light": "/assets/logos/plasma-xpl-dark.svg",
+      "qr_filename": "rustdb-usdt-plasma-xpl-qr.png",
+      "warning": "Send only USDT on the Plasma (XPL) network to this address. Although Plasma, BNB Smart Chain, and Optimism share the same 0x address format here, do not assume other EVM networks are supported. Sending on an unsupported network or sending a different token can result in permanent loss. Cryptocurrency transactions are generally irreversible."
+    },
+    {
+      "id": "tron-trc20",
+      "name": "TRON",
+      "short_name": "TRX",
+      "standard": "TRC20",
+      "display_name": "TRON (TRC20)",
+      "address": "TF593m1GPAZb9WJW7EjMegvFJeHfZqm6Lh",
+      "address_family": "tron",
+      "logo": "/assets/logos/tron-trc20.svg",
+      "qr_filename": "rustdb-usdt-tron-trc20-qr.png",
+      "warning": "Send only USDT on the TRON (TRC20) network to this address. Confirm the address starts with TF59 and ends with qm6Lh before sending. Sending another token or choosing a non-TRON network can result in permanent loss. Cryptocurrency transactions are generally irreversible."
+    },
+    {
+      "id": "solana-spl",
+      "name": "Solana",
+      "short_name": "SOL",
+      "standard": "SPL",
+      "display_name": "Solana (SPL)",
+      "address": "CY6DhQjmLe7EPwvXuT2fzHvQPzM22dWvrHyaAKCtyNNa",
+      "address_family": "solana",
+      "logo": "/assets/logos/solana-spl.svg",
+      "qr_filename": "rustdb-usdt-solana-spl-qr.png",
+      "warning": "Send only USDT (SPL) on the Solana network to this address. Confirm the address starts with CY6D and ends with tyNNa before sending. Sending another token or selecting a non-Solana network can result in permanent loss. Cryptocurrency transactions are generally irreversible."
+    },
+    {
+      "id": "optimism-op",
+      "name": "Optimism",
+      "short_name": "OP",
+      "standard": "OP",
+      "display_name": "Optimism (OP)",
+      "address": "0x37F7d3140bEBE816A18E9674A0692F92db803672",
+      "address_family": "evm",
+      "logo": "/assets/logos/optimism-op.svg",
+      "qr_filename": "rustdb-usdt-optimism-op-qr.png",
+      "warning": "Send only USDT on the Optimism (OP) network to this address. Although Optimism, BNB Smart Chain, and Plasma share the same 0x address format here, other EVM networks such as Ethereum (ERC20), Arbitrum, Polygon, or Base are not supported. Sending on an unsupported network or sending a different token can result in permanent loss. Cryptocurrency transactions are generally irreversible."
+    }
+  ]
+}

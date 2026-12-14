@@ -12,4 +12,5 @@ export const ROUTES = {
   sqlOverview: "/docs/sql/overview/",
   fileFormat: "/docs/reference/file-format/",
   benchmarksMethod: "/benchmarks/#method",
+  support: "/support/",
 };
