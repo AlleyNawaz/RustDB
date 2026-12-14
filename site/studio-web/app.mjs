@@ -62,29 +62,34 @@ const VERIFIED_SAMPLES = [
     sql: "DELETE FROM notes WHERE id = 1;",
   },
   {
-    label: "INNER JOIN (requires joined tables)",
+    label: "INNER JOIN notes with tags",
     cap: "sql.joins",
     sql: "SELECT n.id, n.title, t.priority FROM notes AS n INNER JOIN tags AS t ON n.category = t.label ORDER BY t.priority ASC;",
   },
   {
-    label: "GROUP BY + COUNT aggregate",
+    label: "LEFT JOIN + GROUP BY + COUNT",
     cap: "sql.aggregates",
-    sql: "SELECT category, COUNT(*) AS item_count FROM notes GROUP BY category ORDER BY item_count DESC;",
+    sql: "SELECT category, COUNT(*) AS item_count FROM notes GROUP BY category HAVING COUNT(*) >= 1 ORDER BY item_count DESC;",
   },
   {
-    label: "BEGIN / INSERT / ROLLBACK transaction",
+    label: "LIKE, IN, and BETWEEN filters",
+    cap: "sql.predicates_extended",
+    sql: "SELECT id, title, category FROM notes WHERE title LIKE '%table%' OR id BETWEEN 2 AND 3;",
+  },
+  {
+    label: "BEGIN / SAVEPOINT / ROLLBACK transaction",
     cap: "sql.transactions",
     sql: "BEGIN;\nINSERT INTO notes VALUES (999, 'Rolled back row', 'test', false);\nROLLBACK;",
   },
   {
-    label: "CREATE INDEX on category",
+    label: "CREATE INDEX + EXPLAIN index scan",
     cap: "sql.secondary_indexes",
-    sql: "CREATE INDEX idx_notes_category ON notes (category);",
+    sql: "CREATE INDEX IF NOT EXISTS idx_notes_category ON notes (category);\nEXPLAIN SELECT id, title FROM notes WHERE category = 'quickstart';",
   },
   {
-    label: "KV SET & KV GET",
+    label: "KV SET & KV GET (with TTL)",
     cap: "kv.core",
-    sql: "KV SET session_demo 'hello_rustdb' EX 300;",
+    sql: "KV SET 'session_demo' 'hello_rustdb' EX 300;\nKV GET 'session_demo';",
   },
 ];
 
@@ -307,11 +312,14 @@ function updateChromeFromWorkspace() {
       ? "Storage: Temporary Memory (unsaved on reload)"
       : "Storage: IndexedDB";
   $("status-generation").textContent = `gen ${db.generation} · ${formatBytes(db.sizeBytes)}`;
+  const inTx = Boolean(ws.status?.in_transaction);
   $("status-save-state").textContent = ws.readOnly
     ? "Read-only"
-    : ws.storageMode === "temporary-memory"
-      ? "Memory only"
-      : "Saved";
+    : inTx
+      ? `In transaction (uncommitted${ws.status?.savepoint_depth ? ` · ${ws.status.savepoint_depth} sp` : ""})`
+      : ws.storageMode === "temporary-memory"
+        ? "Memory only"
+        : "Saved";
 
   if (ws.storageMode === "temporary-memory") {
     setStatePill("Temporary", "warn");
@@ -330,6 +338,8 @@ function updateChromeFromWorkspace() {
         { label: "Take Write Control", primary: true, onClick: () => takeWriteControl() },
       ]
     );
+  } else if (inTx) {
+    setStatePill("In Transaction", "warn");
   } else {
     setStatePill("Ready", "ready");
     if (state.client?.helloPayload?.mimeWarning) {
@@ -1522,10 +1532,31 @@ function renderInspectorContent() {
       if (col.primary_key) flags.push("PRIMARY KEY");
       if (!col.nullable && !col.primary_key) flags.push("NOT NULL");
       if (col.unique) flags.push("UNIQUE");
+      if (col.default_value) flags.push(`DEFAULT ${col.default_value.value ?? "NULL"}`);
+      if (col.check_sql) flags.push(`CHECK (${col.check_sql})`);
+      if (col.foreign_key) {
+        flags.push(`FK -> ${col.foreign_key.ref_table}.${col.foreign_key.ref_column}`);
+      }
       dd.textContent = flags.join(" · ");
       dl.append(dt, dd);
     }
     card.appendChild(dl);
+
+    const tableIndexes = (state.workspace?.status?.indexes || []).filter(
+      (i) => i.table_name === target.name
+    );
+    if (tableIndexes.length > 0) {
+      const idxHeading = document.createElement("h3");
+      idxHeading.textContent = `Secondary Indexes (${tableIndexes.length})`;
+      const idxDl = document.createElement("dl");
+      idxDl.className = "insp-kv mono";
+      for (const idx of tableIndexes) {
+        idxDl.appendChild(
+          kvPair(idx.name, `${idx.column_name}${idx.unique ? " · UNIQUE B-Tree" : " · B-Tree"}`)
+        );
+      }
+      card.append(idxHeading, idxDl);
+    }
 
     const ddl = serializeTableToSql(target.schema, []).trim();
     const copyDdl = document.createElement("button");

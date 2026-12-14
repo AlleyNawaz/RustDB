@@ -425,6 +425,9 @@ async function handleExecute({ sql, role = "admin", mode = "single", dbId = null
 
   const prevBytes = activeEngine.export_snapshot_bytes();
   const prevWriteCount = parseBridgeJson(activeEngine.status_json()).write_count || 0;
+  if (typeof activeEngine.set_clock_ms === "function") {
+    activeEngine.set_clock_ms(Date.now());
+  }
 
   const tEngine0 = performance.now();
   let rawOutput;
@@ -467,11 +470,12 @@ async function handleExecute({ sql, role = "admin", mode = "single", dbId = null
 
     const newBytes = activeEngine.export_snapshot_bytes();
     const tables = parseBridgeJson(activeEngine.tables_json()).tables || [];
+    const formatVer = newBytes.length >= 10 ? newBytes[8] | (newBytes[9] << 8) : bridgeInfo.format_version;
     const tStore0 = performance.now();
     try {
       const committed = await store.commitSnapshotCas(activeDbId, activeDbMeta.generation, newBytes, {
         tableCount: tables.length,
-        storageFormat: `${bridgeInfo.format_magic} v${bridgeInfo.format_version}`,
+        storageFormat: formatVer === 2 ? `${bridgeInfo.format_magic} v2 (CRC32)` : `${bridgeInfo.format_magic} v${formatVer}`,
       });
       storageMs = Number((performance.now() - tStore0).toFixed(2));
       activeDbMeta = committed;

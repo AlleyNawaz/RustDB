@@ -41,13 +41,13 @@ const BASE_SQL_KEYWORDS = [
 const CAPABILITY_KEYWORDS = {
   "sql.drop_table": ["DROP", "IF", "EXISTS"],
   "sql.alter_table": ["ALTER", "ADD", "COLUMN", "RENAME", "TO"],
-  "sql.constraints_extended": ["UNIQUE", "DEFAULT", "CHECK", "REFERENCES", "FOREIGN", "ON", "RESTRICT"],
-  "sql.joins": ["INNER", "LEFT", "OUTER", "JOIN", "AS"],
+  "sql.constraints_extended": ["UNIQUE", "DEFAULT", "CHECK", "REFERENCES", "FOREIGN", "ON", "RESTRICT", "CASCADE"],
+  "sql.joins": ["INNER", "LEFT", "OUTER", "JOIN", "AS", "ON"],
   "sql.aggregates": ["COUNT", "SUM", "AVG", "MIN", "MAX", "GROUP", "HAVING", "DISTINCT"],
   "sql.predicates_extended": ["LIKE", "ESCAPE", "IN", "BETWEEN"],
-  "sql.transactions": ["BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE"],
+  "sql.transactions": ["BEGIN", "TRANSACTION", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE", "TO"],
   "sql.secondary_indexes": ["INDEX"],
-  "kv.core": ["KV", "GET", "DEL", "EX", "TTL", "KEYS"],
+  "kv.core": ["KV", "GET", "DEL", "EXISTS", "EX", "TTL", "KEYS"],
 };
 
 const TYPES_SET = new Set(["INTEGER", "TEXT", "BOOLEAN"]);

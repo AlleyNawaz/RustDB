@@ -1,8 +1,9 @@
 use rustdb_engine::{
     CourseRecord, DbError, DemoRole, DepartmentRecord, Engine, EnrollmentRecord, ErrorKind,
-    MAX_COLUMNS_PER_TABLE, MAX_RESULT_ROWS, MAX_ROWS_PER_TABLE, MAX_SNAPSHOT_BYTES, MAX_SQL_BYTES,
-    MAX_TABLES, MemoryStore, SNAPSHOT_VERSION, StorageBackend, StudentRecord, UniversityService,
-    inspect_snapshot_bytes, split_sql_statements, tokenize,
+    MAX_COLUMNS_PER_TABLE, MAX_INDEXES, MAX_KV_ENTRIES, MAX_RESULT_ROWS, MAX_ROWS_PER_TABLE,
+    MAX_SNAPSHOT_BYTES, MAX_SQL_BYTES, MAX_TABLES, MemoryStore, SNAPSHOT_VERSION,
+    SNAPSHOT_VERSION_V2, StorageBackend, StudentRecord, UniversityService, inspect_snapshot_bytes,
+    split_sql_statements, tokenize,
 };
 use serde_json::json;
 use wasm_bindgen::prelude::*;
@@ -31,9 +32,12 @@ pub fn bridge_info_json() -> String {
         "engine_version": env!("CARGO_PKG_VERSION"),
         "format_magic": "RUSTDB01",
         "format_version": SNAPSHOT_VERSION,
+        "format_versions": [SNAPSHOT_VERSION, SNAPSHOT_VERSION_V2],
         "limits": {
             "max_sql_bytes": MAX_SQL_BYTES,
             "max_tables": MAX_TABLES,
+            "max_indexes": MAX_INDEXES,
+            "max_kv_entries": MAX_KV_ENTRIES,
             "max_columns_per_table": MAX_COLUMNS_PER_TABLE,
             "max_rows_per_table": MAX_ROWS_PER_TABLE,
             "max_result_rows": MAX_RESULT_ROWS,
@@ -41,7 +45,11 @@ pub fn bridge_info_json() -> String {
         },
         "capabilities": [
             "sql.create_table",
+            "sql.drop_table",
+            "sql.alter_table",
+            "sql.constraints_extended",
             "sql.insert_single",
+            "sql.insert_multi",
             "sql.select",
             "sql.where_compound",
             "sql.order_by",
@@ -50,8 +58,15 @@ pub fn bridge_info_json() -> String {
             "sql.delete_where",
             "sql.explain",
             "sql.primary_key_hash_index",
+            "sql.joins",
+            "sql.aggregates",
+            "sql.predicates_extended",
+            "sql.transactions",
+            "sql.secondary_indexes",
             "sql.script_atomic",
-            "storage.rustdb01_v1"
+            "kv.core",
+            "storage.rustdb01_v1",
+            "storage.rustdb01_v2_crc32"
         ]
     })
     .to_string()
@@ -130,20 +145,41 @@ impl WasmRustDb {
         self.engine.store().snapshot_bytes().to_vec()
     }
 
+    pub fn set_clock_ms(&mut self, now_ms: f64) {
+        if now_ms.is_finite() && now_ms >= 0.0 {
+            self.engine.set_clock_ms(now_ms as i64);
+        }
+    }
+
     pub fn status_json(&self) -> String {
-        let file_bytes = self.engine.store().snapshot_bytes().len() as u64;
+        let raw = self.engine.store().snapshot_bytes();
+        let file_bytes = raw.len() as u64;
+        let format_ver = if raw.len() >= 10 {
+            u16::from_le_bytes([raw[8], raw[9]])
+        } else {
+            SNAPSHOT_VERSION
+        };
+        let indexes: Vec<_> = self.engine.database().indexes().cloned().collect();
         json!({
             "ok": true,
             "mode": "wasm",
             "engine": "RustDB Pure-Rust Engine (WebAssembly)",
-            "storage_kind": "Browser-local IndexedDB (RUSTDB01 v1 binary snapshot)",
+            "storage_kind": format!("Browser-local IndexedDB (RUSTDB01 v{format_ver} binary snapshot)"),
+            "format_version": format_ver,
             "db_name": "university_browser.rdb",
             "file_bytes": file_bytes,
             "table_count": self.engine.list_tables().len(),
+            "index_count": indexes.len(),
+            "indexes": indexes,
+            "kv_count": self.engine.database().kv_len(),
+            "in_transaction": self.engine.in_transaction(),
+            "savepoint_depth": self.engine.savepoint_depth(),
             "write_count": self.engine.store().write_count(),
             "limits": {
                 "max_sql_bytes": MAX_SQL_BYTES,
                 "max_tables": MAX_TABLES,
+                "max_indexes": MAX_INDEXES,
+                "max_kv_entries": MAX_KV_ENTRIES,
                 "max_columns_per_table": MAX_COLUMNS_PER_TABLE,
                 "max_rows_per_table": MAX_ROWS_PER_TABLE,
                 "max_snapshot_bytes": MAX_SNAPSHOT_BYTES
@@ -199,10 +235,13 @@ impl WasmRustDb {
 
     pub fn execute_query_json(&mut self, sql: &str, role: &str) -> String {
         let demo_role = parse_role(role);
+        let before_writes = self.engine.store().write_count();
         match self.engine.execute_with_role(sql, demo_role) {
             Ok(res) => json!({
                 "ok": true,
                 "role": demo_role,
+                "mutated": self.engine.store().write_count() > before_writes,
+                "in_transaction": self.engine.in_transaction(),
                 "result": res.to_wire(),
                 "trace": self.engine.last_trace(),
             })

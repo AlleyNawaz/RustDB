@@ -479,6 +479,48 @@ async function main() {
       await until(page, `document.querySelector("#table-tree").textContent.includes("wizard_items")`)
     );
 
+    // Expanded SQL capabilities inside real browser Wasm worker: JOIN, GROUP BY, Secondary Index, Transactions, KV
+    await page.eval(`(() => { const ta = document.querySelector("#sql-editor"); ta.value = "SELECT n.title, t.priority FROM notes AS n INNER JOIN tags AS t ON n.category = t.label ORDER BY t.priority ASC;"; ta.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await page.click("#btn-run-sql");
+    check(
+      "INNER JOIN executes cleanly in browser Wasm worker",
+      await until(page, `document.querySelector("#rpanel-results").textContent.includes("Create your first table") && document.querySelector("#results-summary").textContent.includes("4 row(s)")`)
+    );
+
+    await page.eval(`(() => { const ta = document.querySelector("#sql-editor"); ta.value = "SELECT category, COUNT(*) AS cnt FROM notes GROUP BY category HAVING COUNT(*) >= 2;"; ta.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await page.click("#btn-run-sql");
+    check(
+      "GROUP BY + COUNT + HAVING executes cleanly in browser Wasm worker",
+      await until(page, `document.querySelector("#rpanel-results").textContent.includes("quickstart") && document.querySelector("#results-summary").textContent.includes("1 row(s)")`)
+    );
+
+    await page.eval(`(() => { const ta = document.querySelector("#sql-editor"); ta.value = "CREATE INDEX idx_notes_cat ON notes (category);"; ta.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await page.click("#btn-run-sql");
+    await until(page, `document.querySelector("#results-summary").textContent.includes("CREATE INDEX")`);
+    await page.eval(`(() => { const ta = document.querySelector("#sql-editor"); ta.value = "SELECT id, title FROM notes WHERE category = 'quickstart';"; ta.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await page.click("#btn-explain-sql");
+    check(
+      "CREATE INDEX enables SecondaryIndexScan in visual EXPLAIN plan",
+      await until(page, `!document.querySelector("#rpanel-plan").hidden && document.querySelector("#rpanel-plan").textContent.includes("SecondaryIndexScan")`)
+    );
+
+    await page.eval(`(() => { const ta = document.querySelector("#sql-editor"); ta.value = "BEGIN;\\nINSERT INTO notes VALUES (999, 'Temp tx row', 'quickstart', false);\\nROLLBACK;"; ta.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await page.click("#btn-run-script");
+    await until(page, `document.querySelector("#results-summary").textContent.includes("3 statement(s)")`);
+    await page.eval(`(() => { const ta = document.querySelector("#sql-editor"); ta.value = "SELECT id FROM notes WHERE id = 999;"; ta.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await page.click("#btn-run-sql");
+    check(
+      "BEGIN / ROLLBACK transaction discards uncommitted writes cleanly",
+      await until(page, `document.querySelector("#results-summary").textContent.includes("0 row(s)")`)
+    );
+
+    await page.eval(`(() => { const ta = document.querySelector("#sql-editor"); ta.value = "KV SET 'browser:check' 'ok' EX 60;\\nKV GET 'browser:check';"; ta.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+    await page.click("#btn-run-script");
+    check(
+      "KV SET + KV GET executes with TTL in browser Wasm worker",
+      await until(page, `document.querySelector("#rpanel-results").textContent.includes("browser:check") && document.querySelector("#rpanel-results").textContent.includes("ok")`)
+    );
+
     // Mobile responsive check at 390px
     await page.viewport(390, 844, { mobile: true });
     const pgOverflow390 = await page.eval(`document.documentElement.scrollWidth - document.documentElement.clientWidth`);

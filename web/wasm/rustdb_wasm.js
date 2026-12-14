@@ -164,6 +164,12 @@ export class WasmRustDb {
         }
     }
     /**
+     * @param {number} now_ms
+     */
+    set_clock_ms(now_ms) {
+        wasm.wasmrustdb_set_clock_ms(this.__wbg_ptr, now_ms);
+    }
+    /**
      * @returns {string}
      */
     status_json() {

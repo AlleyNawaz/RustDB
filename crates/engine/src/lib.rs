@@ -36,7 +36,8 @@ pub use storage::{BackupReport, MemoryStore, RestoreReport, StorageBackend};
 #[cfg(not(target_arch = "wasm32"))]
 pub use storage::{NativeFileStore, WriteFault, resolve_safe_db_path};
 pub use types::{
-    DataType, MAX_COLUMNS_PER_TABLE, MAX_IDENTIFIER_BYTES, MAX_PREDICATE_DEPTH, MAX_RESULT_ROWS,
-    MAX_ROWS_PER_TABLE, MAX_SNAPSHOT_BYTES, MAX_SQL_BYTES, MAX_TABLES, MAX_TEXT_BYTES, Value,
-    WireValue, canonicalize_identifier, is_reserved_keyword, sql_quote_text,
+    DataType, MAX_COLUMNS_PER_TABLE, MAX_IDENTIFIER_BYTES, MAX_INDEXES, MAX_KV_ENTRIES,
+    MAX_PREDICATE_DEPTH, MAX_RESULT_ROWS, MAX_ROWS_PER_TABLE, MAX_SAVEPOINTS, MAX_SNAPSHOT_BYTES,
+    MAX_SQL_BYTES, MAX_TABLES, MAX_TEXT_BYTES, OrdValue, Value, WireValue, canonicalize_identifier,
+    is_reserved_keyword, sql_quote_text,
 };

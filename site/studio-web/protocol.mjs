@@ -306,6 +306,20 @@ export function serializeTableToSql(schema, rows) {
     const parts = [col.name, col.data_type];
     if (col.primary_key) parts.push("PRIMARY KEY");
     else if (!col.nullable) parts.push("NOT NULL");
+    if (col.unique && !col.primary_key) parts.push("UNIQUE");
+    if (col.default_value) {
+      const d = col.default_value;
+      if (d.type === "null") parts.push("DEFAULT NULL");
+      else if (d.type === "integer") parts.push(`DEFAULT ${d.value}`);
+      else if (d.type === "boolean") parts.push(`DEFAULT ${d.value ? "TRUE" : "FALSE"}`);
+      else if (d.type === "text") parts.push(`DEFAULT ${sqlQuoteText(d.value)}`);
+    }
+    if (col.check_sql) parts.push(`CHECK (${col.check_sql})`);
+    if (col.foreign_key) {
+      const fk = col.foreign_key;
+      const act = fk.on_delete === "cascade" ? " ON DELETE CASCADE" : "";
+      parts.push(`REFERENCES ${fk.ref_table}(${fk.ref_column})${act}`);
+    }
     return parts.join(" ");
   });
   const lines = [`CREATE TABLE ${schema.name} (${colDefs.join(", ")});`];
