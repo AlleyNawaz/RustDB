@@ -181,6 +181,11 @@ function main() {
       path.join(DIST, "benchmarks/raw/results.json")
     );
   }
+  const wasmBenchPath = path.join(ROOT, "benchmarks/results/wasm-latest.json");
+  const wasmBench = fs.existsSync(wasmBenchPath) ? readJson("benchmarks/results/wasm-latest.json") : null;
+  if (wasmBench) {
+    copyFileSafe(wasmBenchPath, path.join(DIST, "benchmarks/raw/wasm-latest.json"));
+  }
   for (const file of ["manifest.json", "metrics.json", "correctness.json"]) {
     const legacySrc = path.join(ROOT, "benchmarks/results/latest", file);
     if (fs.existsSync(legacySrc)) {
@@ -190,7 +195,7 @@ function main() {
 
   // 4. Render primary editorial pages
   writeOut("index.html", renderHome(ctx));
-  writeOut("benchmarks/index.html", renderBenchmarks({ bench, site, legacyManifest }));
+  writeOut("benchmarks/index.html", renderBenchmarks({ bench, site, legacyManifest, wasmBench }));
   writeOut("downloads/index.html", renderDownloads(ctx));
   writeOut("release-manifest.json", `${JSON.stringify(releaseManifest, null, 2)}\n`);
   writeOut("studio/index.html", renderStudio(ctx));
