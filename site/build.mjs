@@ -19,6 +19,7 @@ import { renderBenchmarks } from "./pages/benchmarks.mjs";
 import { renderDownloads } from "./pages/downloads.mjs";
 import { renderChangelog } from "./pages/changelog.mjs";
 import { renderStudio } from "./pages/studio.mjs";
+import { renderSupport } from "./pages/support.mjs";
 import { loadBenchmarks } from "./lib/bench.mjs";
 import { loadRoadmap } from "./lib/roadmap.mjs";
 import { renderNotFound } from "./pages/not-found.mjs";
@@ -161,6 +162,7 @@ function main() {
   writeOut("downloads/index.html", renderDownloads(ctx));
   writeOut("release-manifest.json", `${JSON.stringify(releaseManifest, null, 2)}\n`);
   writeOut("studio/index.html", renderStudio(ctx));
+  writeOut("support/index.html", renderSupport({ site, includeClientScript: false }));
   writeOut("roadmap/index.html", renderRoadmap(ctx));
   writeOut("changelog/index.html", renderChangelog({ site, changelog: fs.readFileSync(path.join(ROOT, "CHANGELOG.md"), "utf8") }));
   writeOut("404.html", renderNotFound({ site }));
@@ -244,6 +246,14 @@ function main() {
       body: "WAL write-ahead logging foreign keys transactions JOIN aggregates B+ tree.",
     },
     {
+      title: "Support RustDB",
+      section: "Project",
+      description: "Support independent development of RustDB with direct multi-network USDT contributions.",
+      url: "/support/",
+      headings: ["Three steps to send USDT", "Initial fundraising goal: 150 USDT", "Honest tracking and direct-transfer security"],
+      body: "Support RustDB USDT Tether BNB Smart Chain BEP20 Plasma XPL TRON TRC20 Solana SPL Optimism OP Apple Developer Program macOS notarization QR code.",
+    },
+    {
       title: "Changelog",
       section: "Project",
       description: "Development milestones and changes in RustDB, with source commits.",
@@ -304,6 +314,7 @@ function main() {
     "/benchmarks/",
     "/downloads/",
     "/studio/",
+    "/support/",
     "/roadmap/",
     "/changelog/",
     ...orderedPages.map((p) => `/docs/${p.slug}/`),
