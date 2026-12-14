@@ -1,4 +1,39 @@
 {
   "schema_version": 1,
-  "releases": []
+  "releases": [
+    {
+      "version": "0.1.0",
+      "channel": "unsigned-preview",
+      "date": "2026-12-14",
+      "source_commit": "feb5f3919de6c1fd36b8fadda564761c10fe9938",
+      "release_url": "https://github.com/AlleyNawaz/RustDB/releases/tag/macos-preview-v0.1.0-1",
+      "notes": "Ad-hoc signed developer preview. Native Apple Silicon and Intel builds passed installation, launch, SQL and disk persistence tests.",
+      "assets": [
+        {
+          "filename": "RustDB-0.1.0-macos-arm64-unsigned.dmg",
+          "url": "https://github.com/AlleyNawaz/RustDB/releases/download/macos-preview-v0.1.0-1/RustDB-0.1.0-macos-arm64-unsigned.dmg",
+          "os": "macos",
+          "architecture": "arm64",
+          "min_os": "12.0",
+          "bytes": 2284644,
+          "sha256": "bbdcb7bfea1f5ceffe026105daa611ddc5720b19b2a3ac0e75c5b323fe5e2aea",
+          "signing": "ad-hoc",
+          "notarization": "not-submitted",
+          "verification": "https://github.com/AlleyNawaz/RustDB/releases/download/macos-preview-v0.1.0-1/RustDB-0.1.0-macos-arm64-unsigned.dmg.verification.json"
+        },
+        {
+          "filename": "RustDB-0.1.0-macos-x86_64-unsigned.dmg",
+          "url": "https://github.com/AlleyNawaz/RustDB/releases/download/macos-preview-v0.1.0-1/RustDB-0.1.0-macos-x86_64-unsigned.dmg",
+          "os": "macos",
+          "architecture": "x86_64",
+          "min_os": "12.0",
+          "bytes": 2361506,
+          "sha256": "3204cfaf9850a989e2880db4175bd52ffd156d1934bbef9b94665f7e0f705420",
+          "signing": "ad-hoc",
+          "notarization": "not-submitted",
+          "verification": "https://github.com/AlleyNawaz/RustDB/releases/download/macos-preview-v0.1.0-1/RustDB-0.1.0-macos-x86_64-unsigned.dmg.verification.json"
+        }
+      ]
+    }
+  ]
 }

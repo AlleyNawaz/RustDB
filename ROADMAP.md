@@ -16,8 +16,6 @@ Last reviewed: `2026-12-14`. Web view with filters and evidence details: [https:
 | **Research** | Direction under investigation with an open design question. |
 | **Blocked** | A named dependency or external prerequisite prevents progress. |
 
-> No GitHub release has been published yet, so zero items are currently marked **Released**. Work that is already merged on `main` is listed as **In progress** with commit and test links until the first tagged release ships.
-
 ## Stage 1: First published developer preview
 
 Publish the native RustDB app for Apple Silicon and Intel as a Developer Preview, with the bundled CLI and Studio, SHA-256 checksums, and native install-test reports.
@@ -74,14 +72,14 @@ Versioned result schema with provenance, raw per-operation samples, rotated repe
 - **Completion criteria:** 49 validator and summary tests pass; Clean-tree release baseline recorded and validated; Website charts and accessible tables built strictly from validated summaries
 - **Evidence:** [Commit 7db7272 (result schema v1 harness)](https://github.com/AlleyNawaz/RustDB/commit/7db7272), [Commit 3977c4e (benchmark validator and tests)](https://github.com/AlleyNawaz/RustDB/commit/3977c4e), [Commit 707584b (clean-tree baseline run)](https://github.com/AlleyNawaz/RustDB/commit/707584b)
 
-### macOS Developer Preview [`In progress` (Preview packaging and verification in CI)]
+### macOS Developer Preview [`Released` (Preview 1 published for Apple Silicon and Intel)]
 
 RustDB.app launches the real Rust database server locally, opens Studio, and includes the Rust CLI. The ad-hoc signed developer preview is distributed through GitHub Releases.
 
 - **ID:** `macos-app` | **Category:** Distribution | **Last reviewed:** 2026-12-14
 - **Dependencies:** `studio-playground`, `cli-tooling`
 - **Completion criteria:** Apple Silicon and Intel DMGs pass signature, bundle, installation, launch, SQL, database creation, and disk persistence tests; GitHub prerelease includes the verified DMGs, SHA-256 checksums, and test reports; Downloads page links to the published DMGs with notarization status and installation steps
-- **Evidence:** [Commit 5b0111f (RustDB.app launcher bundle)](https://github.com/AlleyNawaz/RustDB/commit/5b0111f), [Commit 4fad506 (Data Foundry AppIcon.icns and 44 checks)](https://github.com/AlleyNawaz/RustDB/commit/4fad506), [CI run 49153345628 (main arm64 and x86_64 success)](https://github.com/AlleyNawaz/RustDB/actions/runs/49153345628)
+- **Evidence:** [Commit 5b0111f (RustDB.app launcher bundle)](https://github.com/AlleyNawaz/RustDB/commit/5b0111f), [Commit 4fad506 (Data Foundry AppIcon.icns and 44 checks)](https://github.com/AlleyNawaz/RustDB/commit/4fad506), [CI run 49285551712 (native packaging, install, and persistence tests)](https://github.com/AlleyNawaz/RustDB/actions/runs/49285551712)
 
 ### Data Foundry product site, roadmap, and docs [`In progress` (Merged on main, live on Vercel)]
 

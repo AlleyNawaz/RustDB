@@ -238,8 +238,8 @@
       "id": "macos-app",
       "title": "macOS Developer Preview",
       "category": "Distribution",
-      "status": "in-progress",
-      "stage_note": "Preview packaging and verification in CI",
+      "status": "released",
+      "stage_note": "Preview 1 published for Apple Silicon and Intel",
       "description": "RustDB.app launches the real Rust database server locally, opens Studio, and includes the Rust CLI. The ad-hoc signed developer preview is distributed through GitHub Releases.",
       "acceptance": [
         "Apple Silicon and Intel DMGs pass signature, bundle, installation, launch, SQL, database creation, and disk persistence tests",
@@ -256,14 +256,14 @@
           "url": "https://github.com/AlleyNawaz/RustDB/commit/4fad506"
         },
         {
-          "label": "CI run 49153345628 (main arm64 and x86_64 success)",
-          "url": "https://github.com/AlleyNawaz/RustDB/actions/runs/49153345628"
+          "label": "CI run 49285551712 (native packaging, install, and persistence tests)",
+          "url": "https://github.com/AlleyNawaz/RustDB/actions/runs/49285551712"
         }
       ],
       "dependencies": ["studio-playground", "cli-tooling"],
       "last_reviewed": "2026-12-14",
-      "target_version": null,
-      "release_url": null
+      "target_version": "0.1.0 Preview 1",
+      "release_url": "https://github.com/AlleyNawaz/RustDB/releases/tag/macos-preview-v0.1.0-1"
     },
     {
       "id": "site-overhaul",
