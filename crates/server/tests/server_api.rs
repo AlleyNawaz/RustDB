@@ -183,3 +183,176 @@ async fn server_enforces_csrf_origin_role_ast_and_lossless_i64() {
     let bak_bytes = bak_resp.into_body().collect().await.unwrap().to_bytes();
     assert_eq!(&bak_bytes[0..8], b"RUSTDB01");
 }
+
+#[tokio::test]
+async fn server_rejects_spoofed_host_origin_cross_site_and_uses_random_tokens() {
+    let dir = tempdir().unwrap();
+    let db1 = dir.path().join("sec1.rdb");
+    let db2 = dir.path().join("sec2.rdb");
+    let eng1 = Engine::open(NativeFileStore::create(&db1).unwrap()).unwrap();
+    let eng2 = Engine::open(NativeFileStore::create(&db2).unwrap()).unwrap();
+
+    let state1 = AppState::new(eng1, dir.path().to_path_buf());
+    let state2 = AppState::new(eng2, dir.path().to_path_buf());
+    assert_eq!(state1.csrf_token.len(), 32);
+    assert_ne!(
+        state1.csrf_token, state2.csrf_token,
+        "independent server instances must generate distinct random session tokens"
+    );
+
+    let token = state1.csrf_token.clone();
+    let app = build_router(state1);
+
+    // Reject spoofed Host headers (DNS rebinding / userinfo / suffix tricks / missing Host)
+    for bad_host in [
+        "evil.example:3030",
+        "127.0.0.1:80.evil.com",
+        "localhost:80@evil.com",
+        "localhost:0",
+        "localhost:99999",
+        "127.0.0.1:3030/path",
+        "[::1]:bad",
+    ] {
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/status")
+                    .header(header::HOST, bad_host)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::FORBIDDEN,
+            "must reject spoofed Host: {bad_host}"
+        );
+    }
+
+    // Missing Host header on HTTP/1.1 is rejected
+    let no_host = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/status")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(no_host.status(), StatusCode::FORBIDDEN);
+
+    // Reject spoofed Origin headers on both GET and POST (even with valid token)
+    for bad_origin in [
+        "http://localhost:80@evil.com",
+        "http://127.0.0.1:80.evil.com",
+        "https://evil.example",
+        "http://localhost:3030/evil",
+        "null",
+    ] {
+        let get_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/status")
+                    .header(header::HOST, "127.0.0.1:3030")
+                    .header(header::ORIGIN, bad_origin)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            get_resp.status(),
+            StatusCode::FORBIDDEN,
+            "must reject cross-origin GET /api/status from {bad_origin}"
+        );
+
+        let post_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/api/query")
+                    .header(header::HOST, "127.0.0.1:3030")
+                    .header(header::ORIGIN, bad_origin)
+                    .header("x-rustdb-token", &token)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(json!({"sql": "SELECT 1;"}).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            post_resp.status(),
+            StatusCode::FORBIDDEN,
+            "must reject cross-origin POST /api/query from {bad_origin}"
+        );
+    }
+
+    // Reject Sec-Fetch-Site: cross-site on read and download endpoints
+    for uri in ["/api/status", "/api/backup/download"] {
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(uri)
+                    .header(header::HOST, "127.0.0.1:3030")
+                    .header("sec-fetch-site", "cross-site")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::FORBIDDEN,
+            "must reject Sec-Fetch-Site: cross-site on {uri}"
+        );
+    }
+
+    // Valid IPv6 loopback [::1]:3030 Host + Origin succeeds and returns security headers
+    let ipv6_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/status")
+                .header(header::HOST, "[::1]:3030")
+                .header(header::ORIGIN, "http://[::1]:3030")
+                .header("sec-fetch-site", "same-origin")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ipv6_resp.status(), StatusCode::OK);
+    assert_eq!(
+        ipv6_resp
+            .headers()
+            .get(header::X_CONTENT_TYPE_OPTIONS)
+            .unwrap(),
+        "nosniff"
+    );
+    assert_eq!(
+        ipv6_resp.headers().get(header::REFERRER_POLICY).unwrap(),
+        "no-referrer"
+    );
+    assert_eq!(
+        ipv6_resp
+            .headers()
+            .get("cross-origin-resource-policy")
+            .unwrap(),
+        "same-origin"
+    );
+    assert!(
+        ipv6_resp
+            .headers()
+            .get(header::CONTENT_SECURITY_POLICY)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("object-src 'none'")
+    );
+}
