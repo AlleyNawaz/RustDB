@@ -326,7 +326,7 @@
     input.value = prefill;
     input.focus();
     loadIndex()
-      .then(() => render(prefill))
+      .then(() => render(input.value))
       .catch(() => {
         status.textContent = "Search is unavailable right now. Browse the documentation index instead.";
       });
