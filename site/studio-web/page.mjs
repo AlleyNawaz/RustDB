@@ -97,6 +97,15 @@ export function renderWebStudioPage({ manifest, cssUrl, appUrl, workerUrl, manif
               <h2 id="exp-history-heading">History</h2>
               <button type="button" class="ws-btn ws-btn-ghost ws-btn-sm" id="btn-clear-history">Clear</button>
             </div>
+            <div class="history-controls">
+              <label class="sr-only" for="input-history-search">Search execution history</label>
+              <input class="ws-input ws-input-sm" id="input-history-search" type="search" placeholder="Filter history..." autocomplete="off">
+              <div class="history-filter-row" role="group" aria-label="Filter history by status">
+                <button type="button" class="ws-chip is-active" data-history-filter="all" aria-pressed="true">All</button>
+                <button type="button" class="ws-chip" data-history-filter="ok" aria-pressed="false">Success</button>
+                <button type="button" class="ws-chip" data-history-filter="err" aria-pressed="false">Failed</button>
+              </div>
+            </div>
             <div id="history-empty" class="field-hint">No queries executed yet.</div>
             <ul class="sidebar-list" id="history-list"></ul>
           </section>
@@ -131,38 +140,103 @@ export function renderWebStudioPage({ manifest, cssUrl, appUrl, workerUrl, manif
           <section class="editor-pane" id="editor-pane" aria-label="SQL editor">
             <div class="editor-toolbar">
               <div class="toolbar-group">
-                <button type="button" class="ws-btn ws-btn-primary" id="btn-run-sql">Run</button>
-                <button type="button" class="ws-btn" id="btn-run-script" title="Execute all statements in the editor atomically (all-or-nothing)">Run Script</button>
+                <div class="split-run-group" id="split-run-group">
+                  <button type="button" class="ws-btn ws-btn-primary split-run-main" id="btn-run-sql" title="Run selected SQL or current statement (Ctrl/Cmd+Enter)">Run</button>
+                  <button type="button" class="ws-btn ws-btn-primary split-run-caret" id="btn-run-mode-menu" aria-haspopup="menu" aria-expanded="false" aria-controls="run-mode-menu" aria-label="Choose SQL execution mode" title="Execution modes">
+                    <span aria-hidden="true">&#9662;</span>
+                  </button>
+                  <div class="run-mode-menu" id="run-mode-menu" role="menu" aria-label="SQL execution modes" hidden>
+                    <button type="button" class="run-mode-item" role="menuitem" data-exec-mode="current_statement">
+                      <span class="run-mode-label">Run Current Statement</span>
+                      <kbd class="run-mode-kbd" data-kbd-action="run">Ctrl/Cmd+Enter</kbd>
+                    </button>
+                    <button type="button" class="run-mode-item" role="menuitem" data-exec-mode="selection" id="menu-exec-selection">
+                      <span class="run-mode-label">Run Selected SQL</span>
+                      <kbd class="run-mode-kbd">Selection</kbd>
+                    </button>
+                    <button type="button" class="run-mode-item" role="menuitem" data-exec-mode="current_line">
+                      <span class="run-mode-label">Run Current Line</span>
+                      <kbd class="run-mode-kbd" data-kbd-action="runLine">Alt/Option+Enter</kbd>
+                    </button>
+                    <div class="run-mode-sep" role="separator"></div>
+                    <button type="button" class="run-mode-item" role="menuitem" data-exec-mode="script">
+                      <span class="run-mode-label">Run Entire Script</span>
+                      <kbd class="run-mode-kbd" data-kbd-action="runScript">Ctrl/Cmd+Shift+Enter</kbd>
+                    </button>
+                    <button type="button" class="run-mode-item" role="menuitem" data-exec-mode="from_cursor">
+                      <span class="run-mode-label">Run From Cursor</span>
+                      <kbd class="run-mode-kbd">Cursor to end</kbd>
+                    </button>
+                    <button type="button" class="run-mode-item" role="menuitem" data-exec-mode="until_cursor">
+                      <span class="run-mode-label">Run Until Cursor</span>
+                      <kbd class="run-mode-kbd">Start to cursor</kbd>
+                    </button>
+                    <div class="run-mode-sep" role="separator"></div>
+                    <button type="button" class="run-mode-item" role="menuitem" data-exec-mode="run_and_advance">
+                      <span class="run-mode-label">Run and Advance</span>
+                      <kbd class="run-mode-kbd" data-kbd-action="runAndAdvance">Ctrl/Cmd+Alt+Enter</kbd>
+                    </button>
+                  </div>
+                </div>
+                <button type="button" class="ws-btn" id="btn-run-script" title="Execute all statements in the active tab in order (Ctrl/Cmd+Shift+Enter)">Run Script</button>
+                <label class="sr-only" for="select-script-policy">Script error handling</label>
+                <select class="ws-select ws-select-sm hide-mobile" id="select-script-policy" title="Script execution error handling">
+                  <option value="stop_on_error">Stop on error</option>
+                  <option value="continue_on_error">Continue on error</option>
+                  <option value="transactional">In transaction</option>
+                </select>
                 <button type="button" class="ws-btn ws-btn-danger" id="btn-stop-sql" hidden>Stop</button>
-                <button type="button" class="ws-btn" id="btn-explain-sql">Explain</button>
-                <button type="button" class="ws-btn ws-btn-ghost" id="btn-save-query">Save</button>
-                <span class="shortcut-tag hide-mobile">Ctrl/Cmd+Enter</span>
+                <button type="button" class="ws-btn" id="btn-explain-sql" title="Inspect real RustDB execution plan for current statement">Explain</button>
+                <button type="button" class="ws-btn ws-btn-ghost" id="btn-format-sql" title="Format SQL (Ctrl/Cmd+Shift+F)">Format</button>
+                <button type="button" class="ws-btn ws-btn-ghost" id="btn-save-query" title="Save query locally (Ctrl/Cmd+S)">Save</button>
+                <span class="shortcut-tag hide-mobile" id="toolbar-shortcut-hint">Ctrl/Cmd+Enter</span>
               </div>
               <div class="toolbar-group">
                 <label class="sr-only" for="select-sample-sql">Insert verified sample SQL</label>
                 <select class="ws-select ws-select-sm" id="select-sample-sql">
                   <option value="">Insert verified SQL example...</option>
                 </select>
-                <button type="button" class="ws-btn ws-btn-ghost ws-btn-sm hide-mobile" id="btn-autocomplete" title="Show schema and keyword completions (Ctrl+Space)">Complete</button>
+                <button type="button" class="ws-btn ws-btn-ghost ws-btn-sm hide-mobile" id="btn-autocomplete" title="Show context-aware completions (Ctrl/Cmd+Space)">Complete</button>
               </div>
             </div>
 
             <div class="code-editor-shell">
-              <div class="ed-gutter" id="editor-gutter" aria-hidden="true">1</div>
+              <div class="ed-gutter" id="editor-gutter" role="group" aria-label="Line numbers and statement run buttons"></div>
               <div class="ed-stack">
                 <pre class="ed-highlight" id="editor-highlight" aria-hidden="true"></pre>
                 <label class="sr-only" for="sql-editor">SQL editor</label>
-                <textarea class="ed-textarea" id="sql-editor" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="Write RustDB SQL here (press Ctrl/Cmd+Enter to run, Ctrl+Space for autocomplete)..."></textarea>
+                <textarea class="ed-textarea" id="sql-editor" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="Write RustDB SQL here (Ctrl/Cmd+Enter runs current statement or selection, Ctrl/Cmd+Shift+Enter runs script)..."></textarea>
                 <div class="ac-popover" id="editor-autocomplete" hidden></div>
               </div>
             </div>
 
             <div class="sql-diag-bar" id="sql-diag-bar" role="alert" hidden>
-              <div>
-                <div><span class="sql-diag-code" id="sql-diag-code"></span> <span id="sql-diag-msg"></span></div>
-                <div class="sql-diag-hint" id="sql-diag-hint"></div>
+              <div class="sql-diag-main">
+                <div class="sql-diag-head">
+                  <strong class="sql-diag-title" id="sql-diag-title">SQL Error</strong>
+                  <button type="button" class="ws-btn ws-btn-ghost ws-btn-sm mono" id="btn-diag-jump" hidden>Line 1, Col 1</button>
+                </div>
+                <p class="sql-diag-explanation" id="sql-diag-explanation"></p>
+                <div class="sql-diag-suggestion-wrap" id="sql-diag-suggestion-wrap" hidden>
+                  <div class="sql-diag-suggestion-label">Suggested correction (never executed automatically):</div>
+                  <pre class="sql-diag-suggestion mono" id="sql-diag-suggestion"></pre>
+                </div>
+                <div class="sql-diag-actions">
+                  <button type="button" class="ws-btn ws-btn-primary ws-btn-sm" id="btn-diag-apply-fix" hidden>Apply Fix</button>
+                  <button type="button" class="ws-btn ws-btn-sm" id="btn-diag-copy-fix" hidden>Copy Example</button>
+                  <button type="button" class="ws-btn ws-btn-primary ws-btn-sm" id="btn-diag-extra-action" hidden></button>
+                  <a class="ws-btn ws-btn-ghost ws-btn-sm" id="link-diag-docs" href="/docs/sql/overview/" target="_blank" rel="noopener noreferrer">View Documentation</a>
+                  <button type="button" class="ws-btn ws-btn-ghost ws-btn-sm" id="btn-dismiss-diag">Dismiss</button>
+                </div>
+                <details class="diag-tech-details" id="sql-diag-tech">
+                  <summary>Technical Details</summary>
+                  <div class="diag-tech-body">
+                    <span class="sql-diag-code" id="sql-diag-code"></span>
+                    <span id="sql-diag-msg"></span>
+                  </div>
+                  <div class="sql-diag-hint" id="sql-diag-hint"></div>
+                </details>
               </div>
-              <button type="button" class="ws-btn ws-btn-ghost ws-btn-sm" id="btn-dismiss-diag">Dismiss</button>
             </div>
           </section>
 
@@ -173,10 +247,11 @@ export function renderWebStudioPage({ manifest, cssUrl, appUrl, workerUrl, manif
             <div class="results-bar">
               <div class="results-tabs" role="tablist" aria-label="Result views">
                 <button type="button" class="rtab" role="tab" id="rtab-results" data-rtab="results" aria-selected="true" aria-controls="rpanel-results">Results</button>
-                <button type="button" class="rtab" role="tab" id="rtab-messages" data-rtab="messages" aria-selected="false" aria-controls="rpanel-messages">Messages</button>
+                <button type="button" class="rtab" role="tab" id="rtab-messages" data-rtab="messages" aria-selected="false" aria-controls="rpanel-messages">Statements</button>
                 <button type="button" class="rtab" role="tab" id="rtab-plan" data-rtab="plan" aria-selected="false" aria-controls="rpanel-plan">Execution Plan</button>
               </div>
               <div class="results-meta">
+                <span class="exec-badge" id="results-exec-badge" data-status="ready">Ready</span>
                 <span id="results-summary" role="status" aria-live="polite">Ready</span>
                 <button type="button" class="ws-btn ws-btn-ghost ws-btn-sm" id="btn-add-row" hidden>+ Add Row</button>
                 <button type="button" class="ws-btn ws-btn-ghost ws-btn-sm" id="btn-copy-results" hidden>Copy</button>
@@ -184,6 +259,8 @@ export function renderWebStudioPage({ manifest, cssUrl, appUrl, workerUrl, manif
                 <button type="button" class="ws-btn ws-btn-ghost ws-btn-sm" id="btn-export-results-json" hidden>JSON</button>
               </div>
             </div>
+
+            <div class="result-set-tabs" id="result-set-tabs" role="tablist" aria-label="Multiple query result sets" hidden></div>
 
             <div class="results-body" id="rpanel-results" role="tabpanel" aria-labelledby="rtab-results">
               <div class="results-empty">
@@ -397,23 +474,31 @@ export function renderWebStudioPage({ manifest, cssUrl, appUrl, workerUrl, manif
           <button type="button" class="ws-btn ws-btn-sm" id="btn-reset-font">Reset 14px</button>
         </div>
       </div>
+      <div class="field-group">
+        <label for="select-settings-script-policy">Default script error handling</label>
+        <select class="ws-select" id="select-settings-script-policy">
+          <option value="stop_on_error">Stop on first error (default, preserves earlier committed statements)</option>
+          <option value="continue_on_error">Continue on error (independent statements only; pauses inside open transactions)</option>
+          <option value="transactional">Run script in transaction (BEGIN / COMMIT / ROLLBACK all-or-nothing)</option>
+        </select>
+        <p class="field-hint">Continue on error may leave partial database changes from independent statements. Scripts with explicit BEGIN/COMMIT/ROLLBACK are never double-wrapped.</p>
+      </div>
       <label class="check-inline">
         <input type="checkbox" id="chk-enable-history" checked>
-        Save session query history locally in this browser (never sent over the network)
+        Save per-statement execution history locally in this browser (never sent over the network)
       </label>
       <label class="check-inline">
         <input type="checkbox" id="chk-csv-safe" checked>
         Spreadsheet-safe CSV export (prefix leading = + - @ cells to neutralize spreadsheet formulas)
       </label>
       <div class="insp-card">
-        <h3>Keyboard Shortcuts</h3>
-        <dl class="insp-kv mono">
-          <dt>Run selection / statement</dt><dd>Ctrl/Cmd + Enter</dd>
-          <dt>Run full script (atomic)</dt><dd>Shift + Ctrl/Cmd + Enter</dd>
-          <dt>Autocomplete completions</dt><dd>Ctrl + Space</dd>
-          <dt>Command palette</dt><dd>Ctrl/Cmd + K</dd>
-          <dt>Dismiss dialog / menu</dt><dd>Escape</dd>
-        </dl>
+        <div class="panel-head">
+          <h3>Keyboard Shortcuts</h3>
+          <button type="button" class="ws-btn ws-btn-ghost ws-btn-sm" id="btn-reset-shortcuts">Reset Defaults</button>
+        </div>
+        <p class="field-hint">Use Mod for Ctrl on Windows/Linux and Cmd on macOS, plus Shift or Alt (Option). Changes apply immediately.</p>
+        <div class="shortcuts-editor" id="shortcuts-editor"></div>
+        <div class="field-hint" id="shortcuts-feedback" role="status" aria-live="polite"></div>
       </div>
     </div>
   </dialog>

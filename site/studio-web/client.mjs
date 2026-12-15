@@ -67,6 +67,13 @@ export class BrowserEngineClient {
     worker.addEventListener("message", (ev) => {
       if (epoch !== this.sessionEpoch) return;
       const msg = ev.data || {};
+      if (msg.type === "progress") {
+        const entry = this.pending.get(msg.requestId);
+        if (entry && typeof entry.onProgress === "function") {
+          entry.onProgress(msg);
+        }
+        return;
+      }
       const entry = this.pending.get(msg.requestId);
       if (!entry) return;
       this.pending.delete(msg.requestId);
@@ -113,7 +120,7 @@ export class BrowserEngineClient {
     );
   }
 
-  call(op, params = {}, { timeoutMs = 30000, transfer = [] } = {}) {
+  call(op, params = {}, { timeoutMs = 30000, transfer = [], onProgress = null, onRequestId = null } = {}) {
     if (!this.worker) {
       return Promise.reject(
         new StudioError("worker_not_started", "Engine worker is not running.", {
@@ -122,6 +129,7 @@ export class BrowserEngineClient {
       );
     }
     const requestId = `req_${this.sessionEpoch}_${++this.reqSeq}`;
+    if (typeof onRequestId === "function") onRequestId(requestId);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(requestId);
@@ -134,7 +142,7 @@ export class BrowserEngineClient {
         );
       }, timeoutMs);
 
-      this.pending.set(requestId, { resolve, reject, timer, op });
+      this.pending.set(requestId, { resolve, reject, timer, op, onProgress });
       this.worker.postMessage({ requestId, op, params, protocol: PROTOCOL_VERSION }, transfer);
     });
   }
@@ -241,8 +249,65 @@ export class BrowserEngineClient {
     return res;
   }
 
+  async executeBatch({
+    statements,
+    errorPolicy = "stop_on_error",
+    role = "admin",
+    mode = "script",
+    timeoutMs = 30000,
+    onProgress = null,
+  }) {
+    const targetDbId = this.activeDbId;
+    let activeReqId = null;
+    this._activeBatchReqId = null;
+    try {
+      const res = await this.call(
+        "EXECUTE_BATCH",
+        { statements, errorPolicy, role, mode, dbId: targetDbId },
+        {
+          timeoutMs,
+          onProgress,
+          onRequestId: (id) => {
+            activeReqId = id;
+            this._activeBatchReqId = id;
+          },
+        }
+      );
+      if (res.workspace) {
+        this._syncActiveFromWorkspace(res.workspace);
+      }
+      return res;
+    } finally {
+      if (this._activeBatchReqId === activeReqId) {
+        this._activeBatchReqId = null;
+      }
+    }
+  }
+
+  async requestCooperativeCancel() {
+    if (!this.worker || !this._activeBatchReqId) return false;
+    try {
+      await this.call(
+        "CANCEL_BATCH",
+        { targetRequestId: this._activeBatchReqId },
+        { timeoutMs: 300 }
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async splitStatements(sql) {
     return this.call("SPLIT_STATEMENTS", { sql });
+  }
+
+  async splitSqlSpans(sql) {
+    return this.call("SPLIT_SQL_SPANS", { sql });
+  }
+
+  async validateSql(sql) {
+    return this.call("VALIDATE_SQL", { sql });
   }
 
   async getInspect() {

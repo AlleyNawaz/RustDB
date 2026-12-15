@@ -26,7 +26,11 @@ const ALLOWED_OPS = new Set([
   "RELOAD_ACTIVE",
   "RECOVER_PREVIOUS",
   "EXECUTE",
+  "EXECUTE_BATCH",
+  "CANCEL_BATCH",
   "SPLIT_STATEMENTS",
+  "SPLIT_SQL_SPANS",
+  "VALIDATE_SQL",
   "GET_SCHEMA",
   "GET_INSPECT",
   "INSPECT_RDB",
@@ -37,6 +41,24 @@ const ALLOWED_OPS = new Set([
   "REQUEST_PERSIST",
   "SHUTDOWN",
 ]);
+
+const MAX_BATCH_STATEMENTS = 20000;
+const MAX_CACHED_RESULT_SETS = 20;
+let cancelRequestedId = null;
+
+function yieldMacrotask() {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function emitProgress(requestId, phase, detail = {}) {
+  if (!requestId) return;
+  self.postMessage({
+    type: "progress",
+    requestId,
+    phase,
+    ...detail,
+  });
+}
 
 function isSafePlaygroundAssetPath(rawUrl) {
   if (typeof rawUrl !== "string" || !rawUrl.startsWith("/playground/")) return false;
@@ -637,6 +659,496 @@ async function handleExecute({ sql, role = "admin", mode = "single", dbId = null
   };
 }
 
+function formatStorageVersionLabel(bytes) {
+  const formatVer =
+    bytes.length >= 10 ? bytes[8] | (bytes[9] << 8) : bridgeInfo.format_version;
+  return formatVer === 2
+    ? `${bridgeInfo.format_magic} v2 (CRC32)`
+    : `${bridgeInfo.format_magic} v${formatVer}`;
+}
+
+async function persistCommittedSnapshot(prevBytes, requestId, index, totalCount) {
+  if (activeReadOnly) {
+    activeEngine.free();
+    activeEngine = wasmMod.WasmRustDb.from_snapshot_bytes(prevBytes);
+    throw new StudioError(
+      "readonly_locked",
+      "This database is open in Read-Only mode because another tab holds the writer lock. Close the other tab or click Take Control to write.",
+      { category: "readonly_locked" }
+    );
+  }
+  emitProgress(requestId, "saving", { currentIndex: index, totalCount });
+  const newBytes = activeEngine.export_snapshot_bytes();
+  const tables = parseBridgeJson(activeEngine.tables_json()).tables || [];
+  const tStore0 = performance.now();
+  try {
+    const committed = await store.commitSnapshotCas(
+      activeDbId,
+      activeDbMeta.generation,
+      newBytes,
+      {
+        tableCount: tables.length,
+        storageFormat: formatStorageVersionLabel(newBytes),
+      }
+    );
+    activeDbMeta = committed;
+    return Number((performance.now() - tStore0).toFixed(2));
+  } catch (commitErr) {
+    activeEngine.free();
+    activeEngine = wasmMod.WasmRustDb.from_snapshot_bytes(prevBytes);
+    throw commitErr;
+  }
+}
+
+async function handleExecuteBatch(
+  { statements, errorPolicy = "stop_on_error", role = "admin", dbId = null, mode = "script" },
+  requestId
+) {
+  ensureActiveDatabase();
+  if (dbId && dbId !== activeDbId) {
+    throw new StudioError("stale_database_target", "Active database changed before query started.", {
+      category: "generation_conflict",
+    });
+  }
+  if (!Array.isArray(statements) || statements.length === 0) {
+    throw new StudioError("empty_statement", "No executable SQL statements to run.", {
+      category: "sql_error",
+    });
+  }
+  if (statements.length > MAX_BATCH_STATEMENTS) {
+    throw new StudioError(
+      "limit_exceeded",
+      `Batch exceeds maximum limit of ${MAX_BATCH_STATEMENTS} statements.`,
+      { category: "sql_error" }
+    );
+  }
+
+  let totalChars = 0;
+  for (const s of statements) {
+    if (!s || typeof s.sql !== "string" || !s.sql.trim()) {
+      throw new StudioError("empty_statement", "Batch contains an empty SQL statement.", {
+        category: "sql_error",
+      });
+    }
+    totalChars += s.sql.length;
+    if (totalChars > MAX_MESSAGE_SQL_CHARS) {
+      throw new StudioError(
+        "limit_exceeded",
+        `SQL batch exceeds maximum transfer limit of ${MAX_MESSAGE_SQL_CHARS} characters.`,
+        { category: "sql_error" }
+      );
+    }
+  }
+
+  const allowedPolicies = new Set(["stop_on_error", "continue_on_error", "transactional"]);
+  const policy = allowedPolicies.has(errorPolicy) ? errorPolicy : "stop_on_error";
+  const totalCount = statements.length;
+
+  emitProgress(requestId, "validating", { currentIndex: 0, totalCount });
+
+  const initialStatus = parseBridgeJson(activeEngine.status_json());
+  const initiallyInTx = Boolean(initialStatus.in_transaction);
+
+  // Authoritative check via real Rust lexer for explicit transaction commands when transactional mode requested
+  let hasExplicitTxControl = false;
+  for (const s of statements) {
+    if (s.isTxControl) {
+      hasExplicitTxControl = true;
+      break;
+    }
+    if (typeof wasmMod.split_sql_spans_json === "function") {
+      const spanCheck = JSON.parse(wasmMod.split_sql_spans_json(s.sql));
+      if (spanCheck?.ok && Array.isArray(spanCheck.statements)) {
+        if (spanCheck.statements.some((st) => st.is_tx_control)) {
+          hasExplicitTxControl = true;
+          break;
+        }
+      }
+    }
+  }
+
+  if (policy === "transactional") {
+    if (initiallyInTx) {
+      throw new StudioError(
+        "transaction_error",
+        "An explicit transaction is already active. COMMIT or ROLLBACK it before using Run Script in Transaction.",
+        { category: "sql_error" }
+      );
+    }
+    if (hasExplicitTxControl) {
+      throw new StudioError(
+        "transaction_error",
+        "This script already contains explicit transaction commands (BEGIN, COMMIT, ROLLBACK, or SAVEPOINT). RustDB will not silently wrap it in another transaction; use Stop on First Error instead.",
+        { category: "sql_error" }
+      );
+    }
+  }
+
+  const batchRecords = [];
+  let cachedResultSets = 0;
+  let totalEngineMs = 0;
+  let totalStorageMs = 0;
+  let anyMutated = false;
+  let batchStatus = "completed";
+  let rolledBack = false;
+  let stoppedReason = null;
+  let lastTrace = null;
+
+  const markNotExecutedFrom = (startIdx, firstStatus = "not_executed") => {
+    for (let k = startIdx; k < totalCount; k++) {
+      const st = statements[k];
+      batchRecords.push({
+        index: k,
+        statementNumber: k + 1,
+        sql: st.sql,
+        command: st.command || "SQL",
+        startByte: st.startByte ?? 0,
+        endByte: st.endByte ?? st.sql.length,
+        startOffset: st.startOffset ?? null,
+        endOffset: st.endOffset ?? null,
+        startLine: st.startLine ?? 1,
+        endLine: st.endLine ?? st.startLine ?? 1,
+        status: k === startIdx ? firstStatus : "not_executed",
+        durationMs: 0,
+        affectedRows: 0,
+        returnedRows: 0,
+        persistence: "not_saved",
+        result: null,
+        error: null,
+      });
+    }
+  };
+
+  // --- TRANSACTIONAL SCRIPT MODE (uses real RustDB BEGIN / COMMIT / ROLLBACK) ---
+  if (policy === "transactional") {
+    const batchPrevBytes = activeEngine.export_snapshot_bytes();
+    const beginRaw = JSON.parse(activeEngine.execute_query_json("BEGIN;", role));
+    if (!beginRaw || beginRaw.ok === false) {
+      const err = beginRaw?.error || {};
+      throw new StudioError(err.code || "transaction_error", err.message || "Failed to start transaction.", {
+        category: "sql_error",
+      });
+    }
+
+    for (let i = 0; i < totalCount; i++) {
+      if (i > 0) await yieldMacrotask();
+      if (cancelRequestedId === requestId) {
+        cancelRequestedId = null;
+        activeEngine.execute_query_json("ROLLBACK;", role);
+        for (const rec of batchRecords) {
+          rec.persistence = "rolled_back";
+          rec.rolledBack = true;
+        }
+        markNotExecutedFrom(i, "cancelled");
+        batchStatus = "cancelled";
+        rolledBack = true;
+        return {
+          mode,
+          errorPolicy: policy,
+          status: batchStatus,
+          rolledBack,
+          stoppedReason: "cancelled",
+          mutated: false,
+          engineMs: Number(totalEngineMs.toFixed(2)),
+          storageMs: 0,
+          statementCount: totalCount,
+          statements: batchRecords,
+          trace: lastTrace,
+          workspace: buildActiveSnapshotSummary(),
+        };
+      }
+
+      const st = statements[i];
+      emitProgress(requestId, "running", { currentIndex: i, totalCount, command: st.command });
+      if (typeof activeEngine.set_clock_ms === "function") {
+        activeEngine.set_clock_ms(Date.now());
+      }
+      const t0 = performance.now();
+      const parsed = JSON.parse(activeEngine.execute_query_json(st.sql, role));
+      const dur = Number((performance.now() - t0).toFixed(2));
+      totalEngineMs += dur;
+
+      if (!parsed || parsed.ok === false) {
+        activeEngine.execute_query_json("ROLLBACK;", role);
+        for (const rec of batchRecords) {
+          rec.persistence = "rolled_back";
+          rec.rolledBack = true;
+        }
+        const err = parsed?.error || {};
+        batchRecords.push({
+          index: i,
+          statementNumber: i + 1,
+          sql: st.sql,
+          command: st.command || "SQL",
+          startByte: st.startByte ?? 0,
+          endByte: st.endByte ?? st.sql.length,
+          startOffset: st.startOffset ?? null,
+          endOffset: st.endOffset ?? null,
+          startLine: st.startLine ?? 1,
+          endLine: st.endLine ?? st.startLine ?? 1,
+          status: "failed",
+          durationMs: dur,
+          affectedRows: 0,
+          returnedRows: 0,
+          persistence: "not_saved",
+          result: null,
+          error: {
+            code: err.code || "sql_error",
+            message: err.message || "SQL execution failed.",
+            span: err.span || null,
+          },
+        });
+        markNotExecutedFrom(i + 1, "not_executed");
+        batchStatus = "failed";
+        rolledBack = true;
+        stoppedReason = "error_rolled_back";
+        return {
+          mode,
+          errorPolicy: policy,
+          status: batchStatus,
+          rolledBack,
+          stoppedReason,
+          mutated: false,
+          engineMs: Number(totalEngineMs.toFixed(2)),
+          storageMs: 0,
+          statementCount: totalCount,
+          statements: batchRecords,
+          trace: lastTrace,
+          workspace: buildActiveSnapshotSummary(),
+        };
+      }
+
+      lastTrace = parsed.trace || lastTrace;
+      const resObj = parsed.result || null;
+      const isSelect = resObj?.result_type === "select";
+      let keptResult = resObj;
+      let resultTruncated = false;
+      if (isSelect) {
+        if (cachedResultSets >= MAX_CACHED_RESULT_SETS) {
+          keptResult = null;
+          resultTruncated = true;
+        } else {
+          cachedResultSets += 1;
+        }
+      }
+      batchRecords.push({
+        index: i,
+        statementNumber: i + 1,
+        sql: st.sql,
+        command: resObj?.command || st.command || "SQL",
+        startByte: st.startByte ?? 0,
+        endByte: st.endByte ?? st.sql.length,
+        startOffset: st.startOffset ?? null,
+        endOffset: st.endOffset ?? null,
+        startLine: st.startLine ?? 1,
+        endLine: st.endLine ?? st.startLine ?? 1,
+        status: "completed",
+        durationMs: dur,
+        affectedRows: isSelect ? 0 : resObj?.affected_rows ?? 0,
+        returnedRows: isSelect ? resObj?.row_count ?? 0 : 0,
+        persistence: "transaction_pending",
+        result: keptResult,
+        resultTruncated,
+        error: null,
+      });
+    }
+
+    // All statements succeeded inside the real transaction -> COMMIT & persist atomically
+    const beforeCommitWrites = parseBridgeJson(activeEngine.status_json()).write_count || 0;
+    const commitRaw = JSON.parse(activeEngine.execute_query_json("COMMIT;", role));
+    if (!commitRaw || commitRaw.ok === false) {
+      activeEngine.execute_query_json("ROLLBACK;", role);
+      const err = commitRaw?.error || {};
+      throw new StudioError(err.code || "transaction_error", err.message || "Transaction commit failed.", {
+        category: "sql_error",
+      });
+    }
+    const afterCommitWrites = parseBridgeJson(activeEngine.status_json()).write_count || 0;
+    anyMutated = afterCommitWrites > beforeCommitWrites || Boolean(commitRaw.mutated);
+    if (anyMutated) {
+      totalStorageMs += await persistCommittedSnapshot(batchPrevBytes, requestId, totalCount - 1, totalCount);
+    }
+    for (const rec of batchRecords) {
+      rec.persistence = anyMutated
+        ? rec.result?.result_type === "select"
+          ? "read_only"
+          : "saved"
+        : "read_only";
+    }
+    return {
+      mode,
+      errorPolicy: policy,
+      status: "completed",
+      rolledBack: false,
+      stoppedReason: null,
+      mutated: anyMutated,
+      engineMs: Number(totalEngineMs.toFixed(2)),
+      storageMs: Number(totalStorageMs.toFixed(2)),
+      statementCount: totalCount,
+      statements: batchRecords,
+      trace: lastTrace,
+      workspace: buildActiveSnapshotSummary(),
+    };
+  }
+
+  // --- STOP ON FIRST ERROR (default) & CONTINUE ON ERROR ---
+  for (let i = 0; i < totalCount; i++) {
+    if (i > 0) await yieldMacrotask();
+    if (cancelRequestedId === requestId) {
+      cancelRequestedId = null;
+      markNotExecutedFrom(i, "cancelled");
+      batchStatus = "cancelled";
+      stoppedReason = "cancelled";
+      break;
+    }
+
+    const st = statements[i];
+    emitProgress(requestId, "running", { currentIndex: i, totalCount, command: st.command });
+    const stmtPrevBytes = activeEngine.export_snapshot_bytes();
+    const prevWriteCount = parseBridgeJson(activeEngine.status_json()).write_count || 0;
+    if (typeof activeEngine.set_clock_ms === "function") {
+      activeEngine.set_clock_ms(Date.now());
+    }
+
+    const t0 = performance.now();
+    const parsed = JSON.parse(activeEngine.execute_query_json(st.sql, role));
+    const dur = Number((performance.now() - t0).toFixed(2));
+    totalEngineMs += dur;
+
+    if (!parsed || parsed.ok === false) {
+      const err = parsed?.error || {};
+      const nowInTx = Boolean(parseBridgeJson(activeEngine.status_json()).in_transaction);
+      batchRecords.push({
+        index: i,
+        statementNumber: i + 1,
+        sql: st.sql,
+        command: st.command || "SQL",
+        startByte: st.startByte ?? 0,
+        endByte: st.endByte ?? st.sql.length,
+        startOffset: st.startOffset ?? null,
+        endOffset: st.endOffset ?? null,
+        startLine: st.startLine ?? 1,
+        endLine: st.endLine ?? st.startLine ?? 1,
+        status: "failed",
+        durationMs: dur,
+        affectedRows: 0,
+        returnedRows: 0,
+        persistence: "not_saved",
+        result: null,
+        error: {
+          code: err.code || "sql_error",
+          message: err.message || "SQL execution failed.",
+          span: err.span || null,
+        },
+      });
+      batchStatus = "failed";
+
+      // Respect real transaction failure semantics: NEVER continue inside an open transaction!
+      if (policy === "stop_on_error" || nowInTx) {
+        stoppedReason = nowInTx && policy === "continue_on_error" ? "active_transaction" : "error";
+        markNotExecutedFrom(i + 1, "not_executed");
+        break;
+      }
+      continue;
+    }
+
+    lastTrace = parsed.trace || lastTrace;
+    const afterStatus = parseBridgeJson(activeEngine.status_json());
+    const stmtMutated = (afterStatus.write_count || 0) > prevWriteCount || Boolean(parsed.mutated);
+    let persistence = "read_only";
+
+    if (stmtMutated) {
+      try {
+        totalStorageMs += await persistCommittedSnapshot(stmtPrevBytes, requestId, i, totalCount);
+        anyMutated = true;
+        persistence = "saved";
+      } catch (commitErr) {
+        batchRecords.push({
+          index: i,
+          statementNumber: i + 1,
+          sql: st.sql,
+          command: parsed.result?.command || st.command || "SQL",
+          startByte: st.startByte ?? 0,
+          endByte: st.endByte ?? st.sql.length,
+          startOffset: st.startOffset ?? null,
+          endOffset: st.endOffset ?? null,
+          startLine: st.startLine ?? 1,
+          endLine: st.endLine ?? st.startLine ?? 1,
+          status: "failed",
+          durationMs: dur,
+          affectedRows: 0,
+          returnedRows: 0,
+          persistence: "not_saved",
+          result: null,
+          error: {
+            code: commitErr.code || "storage_write_failed",
+            message: commitErr.message || "Failed to save database commit.",
+            category: commitErr.category || "storage_error",
+            span: null,
+          },
+        });
+        batchStatus = "failed";
+        stoppedReason = commitErr.category || "storage_error";
+        markNotExecutedFrom(i + 1, "not_executed");
+        break;
+      }
+    } else if (afterStatus.in_transaction) {
+      persistence = "transaction_pending";
+    } else if ((parsed.result?.command || "").toUpperCase() === "ROLLBACK") {
+      persistence = "rolled_back";
+    }
+
+    const resObj = parsed.result || null;
+    const isSelect = resObj?.result_type === "select";
+    let keptResult = resObj;
+    let resultTruncated = false;
+    if (isSelect) {
+      if (cachedResultSets >= MAX_CACHED_RESULT_SETS) {
+        keptResult = null;
+        resultTruncated = true;
+      } else {
+        cachedResultSets += 1;
+      }
+    }
+
+    batchRecords.push({
+      index: i,
+      statementNumber: i + 1,
+      sql: st.sql,
+      command: resObj?.command || st.command || "SQL",
+      startByte: st.startByte ?? 0,
+      endByte: st.endByte ?? st.sql.length,
+      startOffset: st.startOffset ?? null,
+      endOffset: st.endOffset ?? null,
+      startLine: st.startLine ?? 1,
+      endLine: st.endLine ?? st.startLine ?? 1,
+      status: "completed",
+      durationMs: dur,
+      affectedRows: isSelect ? 0 : resObj?.affected_rows ?? 0,
+      returnedRows: isSelect ? resObj?.row_count ?? 0 : 0,
+      persistence,
+      result: keptResult,
+      resultTruncated,
+      error: null,
+    });
+  }
+
+  return {
+    mode,
+    errorPolicy: policy,
+    status: batchStatus,
+    rolledBack,
+    stoppedReason,
+    mutated: anyMutated,
+    engineMs: Number(totalEngineMs.toFixed(2)),
+    storageMs: Number(totalStorageMs.toFixed(2)),
+    statementCount: totalCount,
+    statements: batchRecords,
+    trace: lastTrace,
+    workspace: buildActiveSnapshotSummary(),
+  };
+}
+
 async function handleInspectRdb({ bytes }) {
   ensureWasmReady();
   const payload = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -776,7 +1288,7 @@ async function handleExportCorruptRaw({ dbId }) {
   };
 }
 
-async function dispatch(op, params = {}) {
+async function dispatch(op, params = {}, requestId = null) {
   switch (op) {
     case "HELLO":
       return handleHello(params);
@@ -820,9 +1332,17 @@ async function dispatch(op, params = {}) {
     }
     case "EXECUTE":
       return handleExecute(params);
+    case "EXECUTE_BATCH":
+      return handleExecuteBatch(params, requestId);
     case "SPLIT_STATEMENTS":
       ensureWasmReady();
       return parseBridgeJson(wasmMod.split_sql_statements_json(params.sql || ""));
+    case "SPLIT_SQL_SPANS":
+      ensureWasmReady();
+      return parseBridgeJson(wasmMod.split_sql_spans_json(params.sql || ""));
+    case "VALIDATE_SQL":
+      ensureWasmReady();
+      return JSON.parse(wasmMod.validate_sql_json(params.sql || ""));
     case "GET_SCHEMA":
       ensureActiveDatabase();
       return buildActiveSnapshotSummary();
@@ -872,8 +1392,15 @@ self.addEventListener("message", (event) => {
   }
   const { requestId, op, params } = validated;
 
+  // Cooperative cancel bypasses workQueue immediately so running batch loops abort cleanly.
+  if (op === "CANCEL_BATCH") {
+    cancelRequestedId = typeof params.targetRequestId === "string" ? params.targetRequestId : null;
+    self.postMessage({ requestId, ok: true, payload: { cancelSignalled: true } });
+    return;
+  }
+
   workQueue = workQueue
-    .then(() => dispatch(op, params))
+    .then(() => dispatch(op, params, requestId))
     .then((payload) => {
       const transfers = [];
       if (payload?.bytes instanceof Uint8Array) {

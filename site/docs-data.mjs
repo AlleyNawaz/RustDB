@@ -335,19 +335,67 @@ ${codeBlock({
   {
     slug: "getting-started/playground",
     section: "Start",
-    title: "Browser Playground",
-    description: "Evaluate the compiled pure-Rust WebAssembly engine directly in your browser tab.",
+    title: "RustDB Web Studio & SQL Execution Modes",
+    description: "Run individual statements, selections, scripts, transactions, and multi-result queries directly in your browser with the pure-Rust WebAssembly engine.",
     body: `
-<p>The <a href="/playground/">Browser Playground</a> compiles <code>crates/engine</code> directly to <code>wasm32-unknown-unknown</code> (<code>{{WASM_SIZE_KB}}</code>). No JavaScript SQL emulator is involved; parsing, validation, planning, and binary encoding run in the same Rust code as the native CLI.</p>
+<p>The <a href="/playground/">RustDB Web Studio</a> compiles <code>crates/engine</code> directly to <code>wasm32-unknown-unknown</code> (<code>{{WASM_SIZE_KB}}</code>) and executes it inside a dedicated Web Worker. No JavaScript SQL emulator, external server, or installation is involved; parsing, validation, planning, transactions, and <code>RUSTDB01</code> v1/v2 binary encoding run in the same Rust engine as the native CLI.</p>
+
+<h2 id="execution-modes">Seven SQL execution modes</h2>
+<p>RustDB Web Studio detects statement boundaries using the same quote-aware, comment-aware lexical rules as RustDB's Rust lexer (semicolons inside single-quoted strings or <code>--</code> comments never split statements). Single statements work with or without a trailing semicolon.</p>
+<ul>
+  <li><strong>Run Current Statement (default when nothing is selected):</strong> Place the cursor anywhere inside a single-line or multi-line statement and click <strong>Run</strong> (or press <code>Ctrl/Cmd + Enter</code>). Only that complete statement runs. Placing the cursor on an empty or comment line highlights the nearest statement without running it unexpectedly.</li>
+  <li><strong>Run Selected SQL:</strong> Highlight one statement, multiple statements, or a single line in a larger script. The primary button switches to <strong>Run Selection</strong> and executes only the highlighted SQL. Incomplete selections report the exact problem without expanding your selection.</li>
+  <li><strong>Run Current Line (<code>Alt/Option + Enter</code>):</strong> Runs the physical line at the cursor when it contains a complete statement. If the line is part of a multi-line statement, Studio explains the fragment and offers a <strong>Run Complete Statement</strong> action.</li>
+  <li><strong>Run Entire Script (<code>Ctrl/Cmd + Shift + Enter</code>):</strong> Executes every complete statement in the active editor tab in original order and records individual status, duration, affected/returned rows, and persistence state for each statement.</li>
+  <li><strong>Run From Cursor:</strong> Executes the statement containing the cursor and every statement after it, skipping earlier statements.</li>
+  <li><strong>Run Until Cursor:</strong> Highlights and executes every statement from the start of the tab through the statement containing the cursor.</li>
+  <li><strong>Run and Advance (<code>Ctrl/Cmd + Alt/Option + Enter</code>):</strong> Runs the current statement and moves the cursor to the start of the next executable statement without running it automatically.</li>
+</ul>
+<p>You can also click the subtle <strong>Run icon</strong> in the editor gutter beside the first line of any executable statement (comments, blank lines, and continuation lines do not display run icons).</p>
+
+<h2 id="script-policies">Script error handling and multiple result sets</h2>
+<ul>
+  <li><strong>Stop on error (default):</strong> Stops at the first failing statement, preserves earlier committed statements, and marks remaining statements as <em>Not executed</em>.</li>
+  <li><strong>Continue on error:</strong> Continues running independent statements after a failure (warning that partial database changes may persist). Never continues inside an open explicit transaction.</li>
+  <li><strong>In transaction:</strong> Wraps the script in RustDB's real <code>BEGIN</code> / <code>COMMIT</code> / <code>ROLLBACK</code> transaction engine so any failure rolls back all earlier changes. Scripts that already contain explicit transaction commands are never double-wrapped.</li>
+  <li><strong>Multiple result sets:</strong> Running a script with several <code>SELECT</code> statements creates separate result tabs (for example <code>Result 1: students</code>, <code>Result 2: courses</code>) with independent sorting, pagination, Copy TSV, CSV export, and typed JSON export.</li>
+</ul>
+
+<h2 id="diagnostics-and-formatting">Diagnostics, autocomplete, formatting, and history</h2>
+<ul>
+  <li><strong>Document-accurate errors and Apply Fix:</strong> Errors from anywhere in a multi-line script map back to their exact original line and column. Beginner-friendly explanations include <strong>Apply Fix</strong> (edits only the failing statement and never auto-executes), <strong>Copy Example</strong>, <strong>View Documentation</strong>, and collapsible <strong>Technical Details</strong>.</li>
+  <li><strong>Context-aware autocomplete:</strong> Suggests active tables, qualified <code>table.column</code> and <code>alias.column</code> names, foreign-key <code>JOIN ON</code> pairs, <code>CREATE TABLE</code> templates, and verified capabilities only.</li>
+  <li><strong>SQL Formatter (<code>Ctrl/Cmd + Shift + F</code>):</strong> Formats either the selected SQL or the full script while preserving string literals, identifiers, comments, and semantics.</li>
+  <li><strong>Per-statement local history:</strong> Records each executed statement independently in browser-local storage with search, Success/Failed filters, Restore, Copy, Run, and Delete controls.</li>
+</ul>
+
+<h2 id="shortcuts">Keyboard shortcuts</h2>
+<p>All shortcuts below work across macOS, Windows, and Linux and can be customized or reset in <strong>Settings</strong>:</p>
+<table>
+  <thead>
+    <tr><th>Shortcut</th><th>Action</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>Ctrl/Cmd + Enter</code></td><td>Run selected SQL or current statement</td></tr>
+    <tr><td><code>Ctrl/Cmd + Shift + Enter</code></td><td>Run entire script</td></tr>
+    <tr><td><code>Alt/Option + Enter</code></td><td>Run current line</td></tr>
+    <tr><td><code>Ctrl/Cmd + Alt/Option + Enter</code></td><td>Run current statement and advance</td></tr>
+    <tr><td><code>Ctrl/Cmd + S</code></td><td>Save query locally</td></tr>
+    <tr><td><code>Ctrl/Cmd + Space</code></td><td>Show context-aware autocomplete</td></tr>
+    <tr><td><code>Escape</code></td><td>Dismiss autocomplete, menus, or dialogs</td></tr>
+    <tr><td><code>Ctrl/Cmd + Shift + F</code></td><td>Format SQL (selection or script)</td></tr>
+    <tr><td><code>Ctrl/Cmd + K</code></td><td>Open Command Palette</td></tr>
+  </tbody>
+</table>
 
 <h2 id="differences">How browser mode differs from native mode</h2>
 <ul>
-  <li><strong>Same engine:</strong> Same SQL subset, <code>PrimaryKeyIndexScan</code>, <code>ORDER BY</code>, <code>LIMIT</code>, <code>EXPLAIN</code>, and <code>RUSTDB01</code> v1 bytes.</li>
-  <li><strong>Local browser storage only:</strong> Data stays in your browser's IndexedDB (never sent to a server). Clearing browser site data deletes it.</li>
-  <li><strong>Portable files:</strong> Use <strong>Backup .rdb</strong> to download a native-compatible <code>.rdb</code> file and open it with <code>rustdb-cli</code>, or <strong>Import .rdb</strong> to inspect a native file in your browser.</li>
+  <li><strong>Same engine:</strong> Same SQL subset, joins, aggregates, transactions, secondary B-Tree indexes, KV store with TTL, <code>EXPLAIN</code>, and <code>RUSTDB01</code> v1/v2 binary snapshots.</li>
+  <li><strong>Local browser storage only:</strong> Data stays in your browser's IndexedDB with generation-based CAS commits and cross-tab writer locks (never sent to a server). Clearing browser site data deletes it.</li>
+  <li><strong>Portable files:</strong> Use <strong>Import / Export</strong> to download a native-compatible <code>.rdb</code> backup and open it with <code>rustdb-cli</code>, or import a native <code>.rdb</code> or CSV file into your browser.</li>
 </ul>
 
-<p><a class="btn btn-primary" href="/playground/">Open Browser Playground</a></p>
+<p><a class="btn btn-primary" href="/playground/">Open RustDB Web Studio</a></p>
 `,
   },
 

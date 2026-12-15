@@ -25,7 +25,9 @@ pub use codec::{
 };
 pub use error::{DbError, ErrorKind, Span};
 pub use executor::{DemoRole, Engine, QueryResult, QueryTrace, WireQueryResult};
-pub use lexer::{Token, TokenKind, split_sql_statements, tokenize};
+pub use lexer::{
+    SqlStatementSpan, Token, TokenKind, split_sql_statement_spans, split_sql_statements, tokenize,
+};
 pub use parser::{parse_sql, parse_tokens};
 pub use service::{
     ALLOWED_ENROLLMENT_STATUSES, CourseRecord, DepartmentRecord, EnrollmentRecord,

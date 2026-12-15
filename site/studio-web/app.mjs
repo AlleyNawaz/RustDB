@@ -7,8 +7,11 @@
 // - Preserves lossless 64-bit integer precision via string WireValues.
 
 import { BrowserEngineClient } from "./client.mjs";
-import { SqlCodeEditor } from "./editor.mjs";
+import { buildFriendlyDiagnostic } from "./diagnostics.mjs";
+import { DEFAULT_SHORTCUTS, SqlCodeEditor, formatShortcutLabel, matchesShortcut } from "./editor.mjs";
+import { formatSql } from "./formatter.mjs";
 import {
+  EXECUTION_STATUS,
   STARTUP_STATES,
   formatBytes,
   formatWireLiteral,
@@ -22,6 +25,12 @@ import {
   utf8SpanToLocation,
   wireValueToPlainText,
 } from "./protocol.mjs";
+import {
+  EXECUTION_MODES,
+  SCRIPT_ERROR_POLICIES,
+  detectSqlStatements,
+  resolveExecutionTarget,
+} from "./sql-statements.mjs";
 
 const THEME_KEY = "rustdb_site_theme";
 const PREFS_KEY = "rustdb_studio_prefs_v2";
@@ -170,6 +179,7 @@ function diagnosticHintForError(err) {
 /* ==========================================================================
    APPLICATION STATE
    ========================================================================== */
+const loadedPrefs = loadJson(PREFS_KEY, {});
 const state = {
   client: null,
   editor: null,
@@ -183,15 +193,23 @@ const state = {
   activeTabId: null,
   savedQueries: loadJson(SAVED_KEY, []),
   history: loadJson(HISTORY_KEY, []),
+  historySearch: "",
+  historyFilter: "all", // "all" | "ok" | "err"
   prefs: {
     fontSize: 14,
     historyEnabled: true,
     csvSafe: true,
-    ...loadJson(PREFS_KEY, {}),
+    scriptErrorPolicy: SCRIPT_ERROR_POLICIES.STOP_ON_ERROR,
+    ...loadedPrefs,
+    shortcuts: { ...DEFAULT_SHORTCUTS, ...(loadedPrefs.shortcuts || {}) },
   },
   running: false,
   runReqSeq: 0,
-  lastResult: null, // { result, results, tableSchema, engineMs, storageMs, sortCol, sortDir, page }
+  execStatus: EXECUTION_STATUS.READY,
+  lastDiagnostic: null,
+  resultSets: [], // [{ label, statementNumber, sql, result, tableSchema, engineMs, storageMs, mutated, sortCol, sortDir, page }]
+  activeResultSetIndex: 0,
+  lastResult: null,
   lastPlan: null,
   lastMessages: [],
   lastInspect: null,
@@ -288,6 +306,26 @@ function hideWorkspaceBanner() {
   $("workspace-banner").hidden = true;
 }
 
+function setExecStatus(status, label = null) {
+  state.execStatus = status;
+  const badge = $("results-exec-badge");
+  const LABELS = {
+    [EXECUTION_STATUS.READY]: "Ready",
+    [EXECUTION_STATUS.VALIDATING]: "Validating",
+    [EXECUTION_STATUS.RUNNING]: "Running",
+    [EXECUTION_STATUS.SAVING]: "Saving",
+    [EXECUTION_STATUS.COMPLETED]: "Completed",
+    [EXECUTION_STATUS.FAILED]: "Failed",
+    [EXECUTION_STATUS.CANCELLED]: "Cancelled",
+    [EXECUTION_STATUS.NOT_EXECUTED]: "Not executed",
+    [EXECUTION_STATUS.TRANSACTION_PENDING]: "Transaction pending",
+  };
+  if (badge) {
+    badge.dataset.status = status;
+    badge.textContent = label || LABELS[status] || status;
+  }
+}
+
 function updateChromeFromWorkspace() {
   const ws = state.workspace;
   const hasDb = Boolean(ws && ws.database);
@@ -316,10 +354,14 @@ function updateChromeFromWorkspace() {
   $("status-save-state").textContent = ws.readOnly
     ? "Read-only"
     : inTx
-      ? `In transaction (uncommitted${ws.status?.savepoint_depth ? ` · ${ws.status.savepoint_depth} sp` : ""})`
-      : ws.storageMode === "temporary-memory"
-        ? "Memory only"
-        : "Saved";
+      ? `Transaction pending (uncommitted${ws.status?.savepoint_depth ? ` · ${ws.status.savepoint_depth} sp` : ""})`
+      : state.execStatus === EXECUTION_STATUS.FAILED
+        ? "Last run failed"
+        : state.execStatus === EXECUTION_STATUS.CANCELLED
+          ? "Cancelled"
+          : ws.storageMode === "temporary-memory"
+            ? "Memory only"
+            : "Saved";
 
   if (ws.storageMode === "temporary-memory") {
     setStatePill("Temporary", "warn");
@@ -339,7 +381,12 @@ function updateChromeFromWorkspace() {
       ]
     );
   } else if (inTx) {
-    setStatePill("In Transaction", "warn");
+    setStatePill("In Transaction (pending)", "warn");
+    setExecStatus(EXECUTION_STATUS.TRANSACTION_PENDING, "Transaction pending");
+  } else if (state.execStatus === EXECUTION_STATUS.FAILED) {
+    setStatePill("Failed", "error");
+  } else if (state.execStatus === EXECUTION_STATUS.CANCELLED) {
+    setStatePill("Cancelled", "warn");
   } else {
     setStatePill("Ready", "ready");
     if (state.client?.helloPayload?.mimeWarning) {
@@ -903,19 +950,37 @@ function renderSavedQueries() {
   }
 }
 
-function recordHistory(sql, { ok, summary, engineMs }) {
+function recordStatementHistory({
+  sql,
+  ok,
+  status = null,
+  summary = "",
+  durationMs = null,
+  mode = "current_statement",
+  affectedRows = 0,
+  returnedRows = 0,
+}) {
   if (!state.prefs.historyEnabled) return;
   const trimmed = String(sql || "").trim().slice(0, 2000);
   if (!trimmed) return;
+  const now = new Date();
   state.history.unshift({
-    id: `h_${Date.now().toString(36)}`,
+    id: `h_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
     sql: trimmed,
-    ok,
+    ok: Boolean(ok),
+    status: status || (ok ? "completed" : "failed"),
     summary,
-    engineMs,
-    ts: new Date().toLocaleTimeString(),
+    engineMs: durationMs,
+    durationMs,
+    databaseName: state.workspace?.database?.name || "workspace",
+    mode,
+    affectedRows: Number(affectedRows) || 0,
+    returnedRows: Number(returnedRows) || 0,
+    executedAt: now.toISOString(),
+    dateLabel: now.toLocaleDateString(),
+    ts: now.toLocaleTimeString(),
   });
-  if (state.history.length > 40) state.history.length = 40;
+  if (state.history.length > 80) state.history.length = 80;
   saveJson(HISTORY_KEY, state.history);
   renderHistory();
 }
@@ -924,22 +989,60 @@ function renderHistory() {
   const list = $("history-list");
   const empty = $("history-empty");
   list.textContent = "";
-  empty.hidden = state.history.length > 0;
 
-  for (const entry of state.history) {
+  const q = state.historySearch.trim().toLowerCase();
+  const filtered = state.history.filter((entry) => {
+    if (state.historyFilter === "ok" && !entry.ok) return false;
+    if (state.historyFilter === "err" && entry.ok) return false;
+    if (q) {
+      const hay = `${entry.sql} ${entry.databaseName || ""} ${entry.mode || ""} ${entry.summary || ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  empty.hidden = filtered.length > 0;
+  empty.textContent =
+    state.history.length === 0
+      ? "No queries executed yet."
+      : "No history entries match your filter.";
+
+  for (const entry of filtered) {
     const li = document.createElement("li");
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "sidebar-item-btn";
-    const sqlEl = document.createElement("span");
-    sqlEl.className = "sidebar-item-sql";
+    li.className = "history-entry";
+
+    const sqlEl = document.createElement("div");
+    sqlEl.className = "sidebar-item-sql mono";
     sqlEl.textContent = entry.sql.replace(/\s+/g, " ");
-    const metaEl = document.createElement("span");
+    sqlEl.title = entry.sql;
+
+    const rowsNote =
+      entry.returnedRows > 0
+        ? `${entry.returnedRows} returned`
+        : entry.affectedRows > 0
+          ? `${entry.affectedRows} affected`
+          : "";
+    const metaParts = [
+      entry.ok ? "OK" : (entry.status || "ERR").toUpperCase(),
+      entry.databaseName || null,
+      entry.mode ? entry.mode.replaceAll("_", " ") : null,
+      entry.ts,
+      entry.durationMs != null ? `${entry.durationMs} ms` : null,
+      rowsNote || null,
+    ].filter(Boolean);
+    const metaEl = document.createElement("div");
     metaEl.className = "sidebar-item-meta";
-    metaEl.textContent = `${entry.ok ? "OK" : "ERR"} · ${entry.ts}${entry.engineMs != null ? ` · ${entry.engineMs} ms` : ""}`;
-    btn.append(sqlEl, metaEl);
-    btn.addEventListener("click", () => {
-      // Copies into editor without auto-executing (CASE-053)
+    metaEl.textContent = metaParts.join(" · ");
+
+    const actions = document.createElement("div");
+    actions.className = "history-entry-actions";
+
+    const restoreBtn = document.createElement("button");
+    restoreBtn.type = "button";
+    restoreBtn.className = "ws-btn ws-btn-ghost ws-btn-sm";
+    restoreBtn.textContent = "Restore";
+    restoreBtn.addEventListener("click", () => {
+      // Restores into editor tab without auto-executing
       const tab = getActiveTab();
       tab.sql = entry.sql;
       tab.dirty = true;
@@ -947,151 +1050,574 @@ function renderHistory() {
       state.editor.setValue(entry.sql);
       state.editor.focus();
     });
-    li.appendChild(btn);
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "ws-btn ws-btn-ghost ws-btn-sm";
+    copyBtn.textContent = "Copy";
+    copyBtn.addEventListener("click", async () => {
+      try {
+        await copyToClipboard(entry.sql);
+        copyBtn.textContent = "Copied";
+        setTimeout(() => (copyBtn.textContent = "Copy"), 1200);
+      } catch {
+        $("results-summary").textContent = "Clipboard copy denied by browser.";
+      }
+    });
+
+    const rerunBtn = document.createElement("button");
+    rerunBtn.type = "button";
+    rerunBtn.className = "ws-btn ws-btn-ghost ws-btn-sm";
+    rerunBtn.textContent = "Run";
+    rerunBtn.addEventListener("click", () => {
+      executeEditorSql({ mode: "single", explicitSql: entry.sql, historyMode: "history_rerun" });
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "ws-btn ws-btn-ghost ws-btn-sm";
+    delBtn.setAttribute("aria-label", "Delete history entry");
+    delBtn.textContent = "Delete";
+    delBtn.addEventListener("click", () => {
+      state.history = state.history.filter((h) => h.id !== entry.id);
+      saveJson(HISTORY_KEY, state.history);
+      renderHistory();
+    });
+
+    actions.append(restoreBtn, copyBtn, rerunBtn, delBtn);
+    li.append(sqlEl, metaEl, actions);
     list.appendChild(li);
   }
 }
 
 /* ==========================================================================
-   SQL EXECUTION, DIAGNOSTICS, RESULTS GRID & VISUAL PLAN
+   SQL EXECUTION, DIAGNOSTICS, MULTI-RESULT SETS & VISUAL PLAN
    ========================================================================== */
-function showSqlDiagnostic(err, sourceSql) {
-  const bar = $("sql-diag-bar");
-  const loc = err.span ? utf8SpanToLocation(sourceSql, err.span) : null;
-  const locStr = loc ? ` (line ${loc.line}, col ${loc.column})` : "";
-  $("sql-diag-code").textContent = `[${err.code}]${locStr}`;
-  $("sql-diag-msg").textContent = err.message;
+function showFriendlyDiagnostic({
+  err,
+  statementSql = "",
+  fullDocument = null,
+  stmtStartByte = 0,
+  stmtStartOffset = null,
+  stmtEndOffset = null,
+  context = null,
+  focusError = true,
+}) {
+  const doc = fullDocument !== null ? fullDocument : state.editor.getValue();
+  const diag = buildFriendlyDiagnostic({
+    err,
+    statementSql,
+    fullDocument: doc,
+    stmtStartByte,
+    stmtStartOffset,
+    stmtEndOffset,
+    tables: state.workspace?.tables || [],
+    context,
+  });
+  state.lastDiagnostic = diag;
+
+  $("sql-diag-title").textContent = diag.title;
+  $("sql-diag-explanation").textContent = diag.explanation;
+
+  const jumpBtn = $("btn-diag-jump");
+  if (diag.location) {
+    jumpBtn.textContent = `Line ${diag.location.line}, Col ${diag.location.column}`;
+    jumpBtn.hidden = false;
+    state.editor.setErrorLocation(diag.location, { focus: focusError });
+  } else {
+    jumpBtn.hidden = true;
+  }
+
+  const suggWrap = $("sql-diag-suggestion-wrap");
+  const suggPre = $("sql-diag-suggestion");
+  const applyBtn = $("btn-diag-apply-fix");
+  const copyBtn = $("btn-diag-copy-fix");
+  if (diag.suggestedSql) {
+    suggPre.textContent = diag.suggestedSql;
+    suggWrap.hidden = false;
+    copyBtn.hidden = false;
+    applyBtn.hidden = !diag.applyFix;
+  } else {
+    suggWrap.hidden = true;
+    copyBtn.hidden = true;
+    applyBtn.hidden = true;
+  }
+
+  const extraBtn = $("btn-diag-extra-action");
+  if (diag.action) {
+    extraBtn.textContent = diag.action.label;
+    extraBtn.hidden = false;
+  } else {
+    extraBtn.hidden = true;
+  }
+
+  const docLink = $("link-diag-docs");
+  docLink.href = diag.docUrl || "/docs/sql/overview/";
+  docLink.textContent = `View Documentation (${diag.docLabel || "SQL"})`;
+
+  const locStr = diag.location ? ` (line ${diag.location.line}, col ${diag.location.column})` : "";
+  $("sql-diag-code").textContent = `[${diag.code}]${locStr}`;
+  $("sql-diag-msg").textContent = diag.rawMessage;
   $("sql-diag-hint").textContent = diagnosticHintForError(err);
-  bar.hidden = false;
-  if (loc) state.editor.setErrorLocation(loc);
+  $("sql-diag-tech").open = false;
+
+  $("sql-diag-bar").hidden = false;
 }
 
 function hideSqlDiagnostic() {
+  state.lastDiagnostic = null;
   $("sql-diag-bar").hidden = true;
   state.editor.clearErrorLocation();
 }
 
-function setRunningUi(isRunning) {
+function setRunningUi(isRunning, phaseLabel = "Running...") {
   state.running = isRunning;
   $("btn-run-sql").disabled = isRunning;
+  $("btn-run-mode-menu").disabled = isRunning;
   $("btn-run-script").disabled = isRunning;
   $("btn-explain-sql").disabled = isRunning;
+  $("btn-format-sql").disabled = isRunning;
   $("btn-stop-sql").hidden = !isRunning;
   if (isRunning) {
-    setStatePill("Running...", "busy");
-    $("status-save-state").textContent = "Running...";
+    setStatePill(phaseLabel, "busy");
+    $("status-save-state").textContent = phaseLabel;
   } else {
+    state.editor.clearExecutionHighlight();
     updateChromeFromWorkspace();
   }
 }
 
-async function executeEditorSql({ mode = "single", explicitSql = null, explainWrap = false } = {}) {
-  if (state.running || !state.workspace) return;
+function closeRunModeMenu() {
+  const menu = $("run-mode-menu");
+  const trigger = $("btn-run-mode-menu");
+  if (menu) menu.hidden = true;
+  if (trigger) trigger.setAttribute("aria-expanded", "false");
+}
 
-  const picked = explicitSql !== null ? { text: explicitSql, isSelection: false } : state.editor.getSelectionOrAll();
-  let sql = picked.text.trim();
-  if (!sql) {
-    showSqlDiagnostic(
-      { code: "empty_statement", message: "Editor is empty. Enter a SQL statement before clicking Run." },
-      ""
-    );
+function syncToolbarForSelection({ hasSelection = false, statements = [], activeStatement = null } = {}) {
+  const runBtn = $("btn-run-sql");
+  const selItem = $("menu-exec-selection");
+  if (selItem) selItem.disabled = !hasSelection;
+  const hasAnyStmt = statements.length > 0;
+  document.querySelectorAll("[data-exec-mode]").forEach((btn) => {
+    const mode = btn.dataset.execMode;
+    if (mode === "selection") btn.disabled = !hasSelection;
+    else if (mode === "script" || mode === "from_cursor" || mode === "until_cursor") {
+      btn.disabled = !hasAnyStmt;
+    } else {
+      btn.disabled = false;
+    }
+  });
+  if (runBtn) {
+    const shortcutText = formatShortcutLabel(state.prefs.shortcuts.run);
+    if (hasSelection) {
+      runBtn.textContent = "Run Selection";
+      runBtn.title = `Run selected SQL (${shortcutText})`;
+    } else if (activeStatement) {
+      runBtn.textContent = "Run";
+      runBtn.title = `Run ${activeStatement.command} on line ${activeStatement.startLine} (${shortcutText})`;
+    } else {
+      runBtn.textContent = "Run";
+      runBtn.title = `Run selected SQL or current statement (${shortcutText})`;
+    }
+  }
+}
+
+function syncShortcutHintsUi() {
+  const hint = $("toolbar-shortcut-hint");
+  if (hint) hint.textContent = formatShortcutLabel(state.prefs.shortcuts.run);
+  document.querySelectorAll("[data-kbd-action]").forEach((el) => {
+    const action = el.dataset.kbdAction;
+    if (state.prefs.shortcuts[action]) {
+      el.textContent = formatShortcutLabel(state.prefs.shortcuts[action]);
+    }
+  });
+}
+
+function applyBatchResultsToUi(batchRes, { fullDoc, modeLabel, wallMs, nextCursorOffset = null }) {
+  if (batchRes.workspace) {
+    state.workspace = batchRes.workspace;
+    state.editor.setCatalog(batchRes.workspace.tables || []);
+    renderTableTree();
+  }
+
+  const stmts = batchRes.statements || [];
+  const completedCount = stmts.filter((s) => s.status === "completed").length;
+  const failedStmt = stmts.find((s) => s.status === "failed") || null;
+  const cancelledStmt = stmts.find((s) => s.status === "cancelled") || null;
+  const notExecCount = stmts.filter((s) => s.status === "not_executed").length;
+  const isSingle = stmts.length === 1;
+
+  // Record each executed statement independently in local history (Section 18)
+  for (const st of stmts) {
+    if (st.status === "not_executed") continue;
+    recordStatementHistory({
+      sql: st.sql,
+      ok: st.status === "completed",
+      status: st.rolledBack ? "rolled_back" : st.status,
+      summary: st.error
+        ? `[${st.error.code}] ${st.error.message}`
+        : st.result?.result_type === "select"
+          ? `${st.returnedRows} row(s) returned`
+          : `${st.command}: ${st.affectedRows} row(s) affected`,
+      durationMs: st.durationMs,
+      mode: modeLabel,
+      affectedRows: st.affectedRows,
+      returnedRows: st.returnedRows,
+    });
+  }
+
+  // Build individual result sets for every SELECT statement (Section 12)
+  const nextResultSets = [];
+  let explainCandidate = null;
+  for (const st of stmts) {
+    if (st.status !== "completed" || !st.result) continue;
+    const resObj = st.result;
+    if (resObj.result_type === "select") {
+      const isExplain =
+        (resObj.table || "").toLowerCase().startsWith("explain") ||
+        (resObj.command || "").toUpperCase() === "EXPLAIN";
+      if (isExplain) {
+        explainCandidate = { sql: st.sql, result: resObj, engineMs: st.durationMs };
+      }
+      const tblLabel = resObj.table && resObj.table !== "query" ? resObj.table : `statement_${st.statementNumber}`;
+      const tableSchema = (state.workspace?.tables || []).find((t) => t.name === resObj.table)?.schema || null;
+      nextResultSets.push({
+        label: `Result ${nextResultSets.length + 1}: ${tblLabel}`,
+        statementNumber: st.statementNumber,
+        command: st.command,
+        sql: st.sql,
+        result: resObj,
+        tableSchema,
+        engineMs: st.durationMs,
+        storageMs: batchRes.storageMs,
+        mutated: false,
+        sortCol: -1,
+        sortDir: "asc",
+        page: 0,
+      });
+    }
+  }
+
+  state.resultSets = nextResultSets;
+  state.activeResultSetIndex = nextResultSets.length > 0 ? nextResultSets.length - 1 : 0;
+
+  // Build human summary & truthful status badge
+  const inTx = Boolean(state.workspace?.status?.in_transaction);
+  let summaryText = "";
+  if (batchRes.status === "cancelled") {
+    setExecStatus(EXECUTION_STATUS.CANCELLED, "Cancelled");
+    summaryText = `Cancelled after ${completedCount}/${stmts.length} statement(s)${batchRes.rolledBack ? " (rolled back)" : " (earlier commits preserved)"}`;
+  } else if (failedStmt) {
+    setExecStatus(EXECUTION_STATUS.FAILED, "Failed");
+    summaryText = isSingle
+      ? `Failed: ${failedStmt.error.code} (line ${failedStmt.startLine})`
+      : `Failed at statement ${failedStmt.statementNumber}/${stmts.length} (${completedCount} succeeded, ${notExecCount} not executed${batchRes.rolledBack ? ", transaction rolled back" : ""})`;
+  } else if (inTx) {
+    setExecStatus(EXECUTION_STATUS.TRANSACTION_PENDING, "Transaction pending");
+    const last = stmts[stmts.length - 1];
+    summaryText = isSingle
+      ? `${last.command}: ${last.affectedRows} row(s) affected (transaction pending) · engine ${last.durationMs} ms`
+      : `Executed ${stmts.length} statement(s) (transaction pending) · engine ${batchRes.engineMs} ms`;
+  } else {
+    setExecStatus(EXECUTION_STATUS.COMPLETED, "Completed");
+    if (isSingle) {
+      const only = stmts[0];
+      summaryText =
+        only.result?.result_type === "select"
+          ? `${only.result.row_count} row(s) · ${only.result.rows_scanned} scanned · engine ${only.durationMs} ms (wall ${wallMs} ms)`
+          : `${only.result?.command || only.command}: ${only.affectedRows} row(s) affected · engine ${only.durationMs} ms${batchRes.mutated ? ` · saved in ${batchRes.storageMs} ms` : ""}`;
+    } else {
+      summaryText = `Completed ${completedCount}/${stmts.length} statement(s) · engine ${batchRes.engineMs} ms${batchRes.mutated ? ` · saved in ${batchRes.storageMs} ms` : ""}`;
+    }
+  }
+  $("results-summary").textContent = summaryText;
+
+  // Store full run in Statement Results panel (Section 11)
+  state.lastMessages.unshift({
+    id: `run_${Date.now().toString(36)}`,
+    ts: new Date().toLocaleTimeString(),
+    ok: batchRes.status === "completed",
+    status: batchRes.status,
+    mode: modeLabel,
+    errorPolicy: batchRes.errorPolicy,
+    rolledBack: Boolean(batchRes.rolledBack),
+    stoppedReason: batchRes.stoppedReason || null,
+    summary: summaryText,
+    statements: stmts,
+    resultSetMap: new Map(nextResultSets.map((rs, i) => [rs.statementNumber, i])),
+  });
+  if (state.lastMessages.length > 20) state.lastMessages.length = 20;
+
+  // Show beginner-friendly diagnostic mapped accurately to original document line/col if any statement failed!
+  if (failedStmt) {
+    showFriendlyDiagnostic({
+      err: failedStmt.error,
+      statementSql: failedStmt.sql,
+      fullDocument: fullDoc,
+      stmtStartByte: failedStmt.startByte,
+      stmtStartOffset: failedStmt.startOffset,
+      stmtEndOffset: failedStmt.endOffset,
+    });
+    if (
+      failedStmt.error?.category === "quota_exceeded" ||
+      failedStmt.error?.category === "generation_conflict" ||
+      failedStmt.error?.category === "readonly_locked"
+    ) {
+      showWorkspaceBanner(failedStmt.error.message, "error", [
+        { label: "Export .rdb Backup", onClick: () => exportActiveRdb() },
+        { label: "Reload Latest", onClick: () => reloadActiveDb() },
+      ]);
+    }
+  }
+
+  // Update visual plan / results grid / statement cards
+  if (explainCandidate) {
+    state.lastPlan = explainCandidate;
+    renderVisualPlan();
+  }
+
+  if (nextResultSets.length > 0) {
+    state.lastResult = nextResultSets[state.activeResultSetIndex];
+  } else if (failedStmt) {
+    state.lastResult = { failed: true, error: failedStmt.error, summary: summaryText };
+  } else if (cancelledStmt) {
+    state.lastResult = { cancelled: true, summary: summaryText };
+  } else {
+    const lastCompleted = [...stmts].reverse().find((s) => s.status === "completed");
+    state.lastResult = lastCompleted
+      ? {
+          result: lastCompleted.result,
+          tableSchema: null,
+          engineMs: batchRes.engineMs,
+          storageMs: batchRes.storageMs,
+          mutated: batchRes.mutated,
+          sortCol: -1,
+          sortDir: "asc",
+          page: 0,
+        }
+      : null;
+  }
+
+  renderResultSetTabs();
+  renderResultsGrid();
+  renderMessagesPanel();
+
+  if (explainCandidate && isSingle) {
+    switchResultTab("plan");
+  } else if (nextResultSets.length > 0 && (!failedStmt || nextResultSets.length > 0)) {
+    switchResultTab(failedStmt && nextResultSets.length === 0 ? "messages" : "results");
+  } else {
+    switchResultTab("messages");
+  }
+
+  // Run and Advance: advance cursor cleanly to next statement WITHOUT auto-executing it (Mode 7)
+  if (batchRes.status === "completed" && typeof nextCursorOffset === "number") {
+    state.editor.setCursorOffset(nextCursorOffset, { focus: true, scrollIntoView: true });
+  }
+
+  const activeTab = getActiveTab();
+  if (batchRes.status === "completed") {
+    activeTab.dirty = false;
+    persistTabs();
+    renderQueryTabs();
+  }
+}
+
+async function executeSqlMode({
+  mode = EXECUTION_MODES.AUTO,
+  explicitSql = null,
+  explicitStatement = null,
+  explainWrap = false,
+  errorPolicyOverride = null,
+  historyMode = null,
+} = {}) {
+  if (state.running || !state.workspace) return;
+  closeRunModeMenu();
+
+  const fullDoc = state.editor.getValue();
+  let statementsToRun = [];
+  let highlightRange = null;
+  let resolvedMode = historyMode || mode;
+  let nextCursorOffset = null;
+
+  if (explicitStatement) {
+    statementsToRun = [explicitStatement];
+    highlightRange = {
+      startOffset: explicitStatement.startOffset,
+      endOffset: explicitStatement.endOffset,
+      startLine: explicitStatement.startLine,
+      endLine: explicitStatement.endLine,
+    };
+    resolvedMode = historyMode || "gutter";
+  } else if (explicitSql !== null) {
+    const detected = detectSqlStatements(explicitSql);
+    if (detected.error) {
+      setExecStatus(EXECUTION_STATUS.FAILED, "Failed");
+      showFriendlyDiagnostic({
+        err: detected.error,
+        statementSql: explicitSql,
+        fullDocument: explicitSql,
+        stmtStartByte: 0,
+        stmtStartOffset: 0,
+        stmtEndOffset: explicitSql.length,
+      });
+      updateChromeFromWorkspace();
+      return;
+    }
+    statementsToRun = detected.statements;
+    resolvedMode = historyMode || (mode === "script" ? EXECUTION_MODES.SCRIPT : EXECUTION_MODES.CURRENT_STATEMENT);
+  } else {
+    const sel = state.editor.getSelection();
+    const target = resolveExecutionTarget(fullDoc, {
+      mode,
+      selectionStart: sel.selectionStart,
+      selectionEnd: sel.selectionEnd,
+    });
+    if (!target.ok) {
+      if (target.highlightRange) {
+        state.editor.setExecutionHighlight(target.highlightRange, "preview");
+      }
+      setExecStatus(EXECUTION_STATUS.FAILED, "Failed");
+      $("results-summary").textContent = target.message || target.error?.message || "Cannot execute SQL.";
+      showFriendlyDiagnostic({
+        err: target.error || { code: target.reason, message: target.message || "Cannot execute SQL." },
+        statementSql: target.lineText || "",
+        fullDocument: fullDoc,
+        stmtStartByte: 0,
+        context: target,
+        focusError: false,
+      });
+      state.lastResult = { failed: true, summary: target.message || "Nothing executed." };
+      renderResultSetTabs();
+      renderResultsGrid();
+      updateChromeFromWorkspace();
+      return;
+    }
+    statementsToRun = target.statements;
+    highlightRange = target.highlightRange;
+    resolvedMode = historyMode || target.resolvedMode;
+    nextCursorOffset = target.nextCursorOffset ?? null;
+  }
+
+  if (!statementsToRun.length) {
+    showFriendlyDiagnostic({
+      err: { code: "empty_editor", message: "Editor contains no executable SQL statements." },
+      statementSql: "",
+      fullDocument: fullDoc,
+      focusError: false,
+    });
     return;
   }
-  if (explainWrap && !/^\s*explain\b/i.test(sql)) {
-    sql = `EXPLAIN ${sql}`;
-    mode = "single";
+
+  // Handle EXPLAIN wrap cleanly on the single target statement
+  if (explainWrap) {
+    const st = statementsToRun[0];
+    const wrappedSql = /^\s*explain\b/i.test(st.sql) ? st.sql : `EXPLAIN ${st.sql}`;
+    statementsToRun = [{ ...st, sql: wrappedSql, command: "EXPLAIN" }];
+    resolvedMode = "explain";
   }
 
   hideSqlDiagnostic();
   const reqSeq = ++state.runReqSeq;
   const targetDbId = state.workspace.database.id;
-  setRunningUi(true);
+
+  // Highlight exact statement or range BEFORE running (Section 8)
+  if (highlightRange) {
+    state.editor.setExecutionHighlight(highlightRange, "executing");
+  }
+
+  setExecStatus(EXECUTION_STATUS.VALIDATING, "Validating");
+  setRunningUi(true, "Validating...");
 
   const tWall0 = performance.now();
   try {
-    const res = await state.client.execute({ sql, mode, role: "admin" });
+    // Fast bulk path for CSV imports (`mode === "script_atomic"`)
+    if (mode === "script_atomic" && explicitSql !== null) {
+      setExecStatus(EXECUTION_STATUS.RUNNING, "Running");
+      setRunningUi(true, "Running...");
+      const res = await state.client.execute({ sql: explicitSql, mode: "script", role: "admin" });
+      if (reqSeq !== state.runReqSeq || state.workspace?.database?.id !== targetDbId) return;
+      if (res.workspace) {
+        state.workspace = res.workspace;
+        state.editor.setCatalog(res.workspace.tables || []);
+        renderTableTree();
+      }
+      setExecStatus(EXECUTION_STATUS.COMPLETED, "Completed");
+      $("results-summary").textContent = `Imported ${res.statementCount} statement(s) atomically · engine ${res.engineMs} ms · saved in ${res.storageMs} ms`;
+      if (state.inspectorOpen) await refreshInspector();
+      return;
+    }
+
+    // For Selection mode, validate first statement with real Rust parser if parens unbalanced so incomplete selections explain clearly
+    if (resolvedMode === EXECUTION_MODES.SELECTION && statementsToRun.some((s) => !s.parensBalanced)) {
+      const badSel = statementsToRun.find((s) => !s.parensBalanced);
+      const valCheck = await state.client.validateSql(badSel.sql);
+      if (valCheck && valCheck.ok === false) {
+        setExecStatus(EXECUTION_STATUS.FAILED, "Failed");
+        $("results-summary").textContent = "Selected SQL is incomplete.";
+        showFriendlyDiagnostic({
+          err: {
+            code: "incomplete_selection",
+            message: valCheck.error?.message || "Selected SQL is incomplete.",
+            span: valCheck.error?.span || null,
+          },
+          statementSql: badSel.sql,
+          fullDocument: fullDoc,
+          stmtStartByte: badSel.startByte,
+          stmtStartOffset: badSel.startOffset,
+          stmtEndOffset: badSel.endOffset,
+        });
+        state.lastResult = { failed: true, summary: "Selected SQL is incomplete." };
+        renderResultSetTabs();
+        renderResultsGrid();
+        return;
+      }
+    }
+
+    const errorPolicy =
+      errorPolicyOverride ||
+      (statementsToRun.length > 1
+        ? state.prefs.scriptErrorPolicy || SCRIPT_ERROR_POLICIES.STOP_ON_ERROR
+        : SCRIPT_ERROR_POLICIES.STOP_ON_ERROR);
+
+    const batchRes = await state.client.executeBatch({
+      statements: statementsToRun,
+      errorPolicy,
+      role: "admin",
+      mode: resolvedMode,
+      onProgress(msg) {
+        if (reqSeq !== state.runReqSeq) return;
+        if (msg.phase === "validating") {
+          setExecStatus(EXECUTION_STATUS.VALIDATING, "Validating");
+          setStatePill("Validating...", "busy");
+        } else if (msg.phase === "running") {
+          const label =
+            msg.totalCount > 1
+              ? `Running (${msg.currentIndex + 1}/${msg.totalCount})...`
+              : "Running...";
+          setExecStatus(EXECUTION_STATUS.RUNNING, "Running");
+          setStatePill(label, "busy");
+          $("status-save-state").textContent = label;
+        } else if (msg.phase === "saving") {
+          setExecStatus(EXECUTION_STATUS.SAVING, "Saving");
+          setStatePill("Saving...", "busy");
+          $("status-save-state").textContent = "Saving to IndexedDB...";
+        }
+      },
+    });
     const wallMs = Number((performance.now() - tWall0).toFixed(2));
 
-    // Ignore stale responses if the user switched databases or started a newer query.
     if (reqSeq !== state.runReqSeq || state.workspace?.database?.id !== targetDbId) {
       return;
     }
 
-    if (res.workspace) {
-      state.workspace = res.workspace;
-      state.editor.setCatalog(res.workspace.tables || []);
-      renderTableTree();
-    }
-
-    const lastQueryRes =
-      res.mode === "script" && Array.isArray(res.results) && res.results.length
-        ? res.results[res.results.length - 1].result
-        : res.result;
-
-    const summaryText =
-      res.mode === "script"
-        ? `Executed ${res.statementCount} statement(s) atomically · engine ${res.engineMs} ms${res.mutated ? ` · storage ${res.storageMs} ms` : ""}`
-        : lastQueryRes?.result_type === "select"
-          ? `${lastQueryRes.row_count} row(s) · ${lastQueryRes.rows_scanned} scanned · engine ${res.engineMs} ms (wall ${wallMs} ms)`
-          : `${lastQueryRes?.command || "OK"}: ${lastQueryRes?.affected_rows ?? 0} row(s) affected · engine ${res.engineMs} ms${res.mutated ? ` · storage ${res.storageMs} ms` : ""}`;
-
-    $("results-summary").textContent = summaryText;
-    recordHistory(sql, { ok: true, summary: summaryText, engineMs: res.engineMs });
-
-    state.lastMessages.unshift({
-      ts: new Date().toLocaleTimeString(),
-      ok: true,
-      sql,
-      summary: summaryText,
-      results: res.results || (res.result ? [{ index: 0, sql, result: res.result }] : []),
+    applyBatchResultsToUi(batchRes, {
+      fullDoc: explicitSql !== null ? explicitSql : fullDoc,
+      modeLabel: resolvedMode,
+      wallMs,
+      nextCursorOffset,
     });
-    if (state.lastMessages.length > 30) state.lastMessages.length = 30;
-
-    const isExplainResult =
-      lastQueryRes?.result_type === "select" &&
-      ((lastQueryRes.table || "").toLowerCase().startsWith("explain") ||
-        (lastQueryRes.command || "").toUpperCase() === "EXPLAIN");
-
-    if (isExplainResult) {
-      state.lastPlan = { sql, result: lastQueryRes, engineMs: res.engineMs };
-      state.lastResult = {
-        result: lastQueryRes,
-        tableSchema: null,
-        engineMs: res.engineMs,
-        storageMs: res.storageMs,
-        mutated: false,
-        sortCol: -1,
-        sortDir: "asc",
-        page: 0,
-      };
-      renderResultsGrid();
-      renderVisualPlan();
-      switchResultTab("plan");
-    } else {
-      const tableSchema =
-        lastQueryRes?.result_type === "select"
-          ? (state.workspace.tables || []).find((t) => t.name === lastQueryRes.table)?.schema || null
-          : null;
-      state.lastResult = {
-        result: lastQueryRes,
-        tableSchema,
-        engineMs: res.engineMs,
-        storageMs: res.storageMs,
-        mutated: res.mutated,
-        sortCol: -1,
-        sortDir: "asc",
-        page: 0,
-      };
-      renderResultsGrid();
-      if (lastQueryRes?.result_type === "select") switchResultTab("results");
-      else switchResultTab("messages");
-    }
-    renderMessagesPanel();
-
-    const activeTab = getActiveTab();
-    activeTab.dirty = false;
-    persistTabs();
-    renderQueryTabs();
 
     if (state.inspectorOpen) {
       await refreshInspector();
@@ -1099,21 +1625,41 @@ async function executeEditorSql({ mode = "single", explicitSql = null, explainWr
   } catch (err) {
     if (reqSeq !== state.runReqSeq) return;
     if (err.category === "cancelled") {
+      setExecStatus(EXECUTION_STATUS.CANCELLED, "Cancelled");
       $("results-summary").textContent = err.message;
+      state.lastResult = { cancelled: true, summary: err.message };
+      renderResultSetTabs();
+      renderResultsGrid();
       return;
     }
-    showSqlDiagnostic(err, sql);
-    $("results-summary").textContent = `Error: ${err.code}`;
-    recordHistory(sql, { ok: false, summary: err.message, engineMs: null });
-    state.lastMessages.unshift({
-      ts: new Date().toLocaleTimeString(),
-      ok: false,
-      sql,
-      summary: `[${err.code}] ${err.message}`,
-      results: [],
+    setExecStatus(EXECUTION_STATUS.FAILED, "Failed");
+    const firstStmt = statementsToRun[0];
+    showFriendlyDiagnostic({
+      err,
+      statementSql: firstStmt?.sql || "",
+      fullDocument: explicitSql !== null ? explicitSql : fullDoc,
+      stmtStartByte: firstStmt?.startByte ?? 0,
+      stmtStartOffset: firstStmt?.startOffset ?? null,
+      stmtEndOffset: firstStmt?.endOffset ?? null,
     });
+    $("results-summary").textContent = `Failed: ${err.code || "sql_error"}`;
+    recordStatementHistory({
+      sql: firstStmt?.sql || fullDoc,
+      ok: false,
+      status: "failed",
+      summary: err.message,
+      durationMs: null,
+      mode: resolvedMode,
+    });
+    state.lastResult = { failed: true, error: err, summary: err.message };
+    renderResultSetTabs();
+    renderResultsGrid();
     renderMessagesPanel();
-    if (err.category === "quota_exceeded" || err.category === "generation_conflict" || err.category === "readonly_locked") {
+    if (
+      err.category === "quota_exceeded" ||
+      err.category === "generation_conflict" ||
+      err.category === "readonly_locked"
+    ) {
       showWorkspaceBanner(err.message, "error", [
         { label: "Export .rdb Backup", onClick: () => exportActiveRdb() },
         { label: "Reload Latest", onClick: () => reloadActiveDb() },
@@ -1126,18 +1672,44 @@ async function executeEditorSql({ mode = "single", explicitSql = null, explainWr
   }
 }
 
+// Backward-compatible wrapper used by browseTable, Create Table Wizard, Row Editor, and CSV Import
+async function executeEditorSql({ mode = "single", explicitSql = null, explainWrap = false, historyMode = null } = {}) {
+  const mappedMode =
+    mode === "script_atomic"
+      ? "script_atomic"
+      : mode === "script"
+        ? EXECUTION_MODES.SCRIPT
+        : mode === "single" && explicitSql === null
+          ? EXECUTION_MODES.AUTO
+          : EXECUTION_MODES.CURRENT_STATEMENT;
+  return executeSqlMode({ mode: mappedMode, explicitSql, explainWrap, historyMode });
+}
+
 async function stopRunningQuery() {
   if (!state.running) return;
   $("btn-stop-sql").disabled = true;
   $("btn-stop-sql").textContent = "Stopping...";
   try {
+    // 1. Attempt cooperative between-statement cancellation first (preserves earlier commits without restarting worker!)
+    const coopSent = await state.client.requestCooperativeCancel();
+    if (coopSent) {
+      await new Promise((r) => setTimeout(r, 320));
+      if (!state.running) {
+        return;
+      }
+    }
+    // 2. Fallback to hard worker termination + last committed generation reload for long single Wasm statements
     const recovery = await state.client.cancelAndRecover();
     if (recovery.workspace) {
       state.workspace = recovery.workspace;
       state.editor.setCatalog(recovery.workspace.tables || []);
       renderTableTree();
     }
+    setExecStatus(EXECUTION_STATUS.CANCELLED, "Cancelled");
     $("results-summary").textContent = recovery.message;
+    state.lastResult = { cancelled: true, summary: recovery.message };
+    renderResultSetTabs();
+    renderResultsGrid();
     showWorkspaceBanner(recovery.message, recovery.committedBeforeCancel ? "info" : "warn");
   } catch (err) {
     showWorkspaceBanner(`Worker recovery error: ${err.message}`, "error");
@@ -1145,6 +1717,26 @@ async function stopRunningQuery() {
     $("btn-stop-sql").disabled = false;
     $("btn-stop-sql").textContent = "Stop";
     setRunningUi(false);
+  }
+}
+
+function formatEditorSql() {
+  const sel = state.editor.getSelection();
+  if (sel.hasSelection) {
+    const formatted = formatSql(sel.selectedText);
+    state.editor.replaceRange(sel.selectionStart, sel.selectionEnd, formatted);
+    $("results-summary").textContent = "Formatted selected SQL.";
+  } else {
+    const current = state.editor.getValue();
+    if (!current.trim()) return;
+    const formatted = formatSql(current);
+    state.editor.setValue(formatted, { preserveCursor: true });
+    const tab = getActiveTab();
+    tab.sql = formatted;
+    tab.dirty = true;
+    persistTabs();
+    renderQueryTabs();
+    $("results-summary").textContent = "Formatted SQL script.";
   }
 }
 
@@ -1157,6 +1749,34 @@ function switchResultTab(name) {
   $("rpanel-results").hidden = name !== "results";
   $("rpanel-messages").hidden = name !== "messages";
   $("rpanel-plan").hidden = name !== "plan";
+  $("result-set-tabs").hidden = name !== "results" || state.resultSets.length <= 1;
+}
+
+function renderResultSetTabs() {
+  const strip = $("result-set-tabs");
+  strip.textContent = "";
+  if (state.resultSets.length <= 1) {
+    strip.hidden = true;
+    return;
+  }
+  state.resultSets.forEach((rs, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "rset-tab";
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-selected", String(idx === state.activeResultSetIndex));
+    btn.dataset.resultSetIndex = String(idx);
+    btn.textContent = `${rs.label} (${rs.result.row_count})`;
+    btn.title = rs.sql;
+    btn.addEventListener("click", () => {
+      state.activeResultSetIndex = idx;
+      state.lastResult = state.resultSets[idx];
+      renderResultSetTabs();
+      renderResultsGrid();
+    });
+    strip.appendChild(btn);
+  });
+  strip.hidden = state.activeResultTab !== "results";
 }
 
 function renderResultsGrid() {
@@ -1182,11 +1802,20 @@ function renderResultsGrid() {
     const empty = document.createElement("div");
     empty.className = "results-empty";
     const h3 = document.createElement("h3");
-    h3.textContent = res ? `${res.command} succeeded` : "Ready to execute SQL";
     const p = document.createElement("p");
-    p.textContent = res
-      ? `${res.message} (${res.affected_rows} row(s) affected).`
-      : "Run a SELECT statement or click any table in the explorer to inspect rows.";
+    if (rec?.failed) {
+      h3.textContent = "SQL execution failed";
+      p.textContent = rec.summary || "Review the error details above or inspect the Statements tab.";
+    } else if (rec?.cancelled) {
+      h3.textContent = "Execution cancelled";
+      p.textContent = rec.summary || "Previously committed statements remain safely saved.";
+    } else if (res) {
+      h3.textContent = `${res.command} completed`;
+      p.textContent = `${res.message} (${res.affected_rows} row(s) affected).`;
+    } else {
+      h3.textContent = "Ready to execute SQL";
+      p.textContent = "Run a statement in the editor above or pick a table in the left explorer.";
+    }
     empty.append(h3, p);
     wrap.appendChild(empty);
     return;
@@ -1398,39 +2027,162 @@ function renderResultsGrid() {
   }
 }
 
+function persistenceLabel(code) {
+  switch (code) {
+    case "saved":
+      return "Saved to IndexedDB";
+    case "transaction_pending":
+      return "Transaction pending";
+    case "rolled_back":
+      return "Rolled back";
+    case "read_only":
+      return "Read-only";
+    default:
+      return "Not saved";
+  }
+}
+
 function renderMessagesPanel() {
   const panel = $("rpanel-messages");
   panel.textContent = "";
   if (state.lastMessages.length === 0) {
     const empty = document.createElement("div");
     empty.className = "results-empty";
-    empty.textContent = "Execution messages and statement summaries appear here.";
+    empty.textContent = "Individual statement results and execution logs appear here.";
     panel.appendChild(empty);
     return;
   }
 
   const wrap = document.createElement("div");
   wrap.className = "plan-view";
-  for (const m of state.lastMessages) {
+  state.lastMessages.forEach((run, runIdx) => {
     const card = document.createElement("div");
     card.className = "insp-card";
     const head = document.createElement("div");
     head.className = "panel-head";
     const title = document.createElement("span");
     title.className = "mono";
-    title.textContent = `${m.ok ? "OK" : "ERROR"} · ${m.ts}`;
-    head.appendChild(title);
+    title.textContent = `${runIdx === 0 ? "Latest Run" : "Previous Run"} · ${run.ts} · ${(run.mode || "run").replaceAll("_", " ")}`;
+    const badge = document.createElement("span");
+    badge.className = "exec-badge";
+    badge.dataset.status = run.status || (run.ok ? "completed" : "failed");
+    badge.textContent = run.rolledBack ? "Rolled back" : (run.status || (run.ok ? "Completed" : "Failed"));
+    head.append(title, badge);
 
     const summary = document.createElement("div");
-    summary.textContent = m.summary;
+    summary.textContent = run.summary;
+    card.append(head, summary);
 
-    const sqlPre = document.createElement("pre");
-    sqlPre.className = "insp-pre";
-    sqlPre.textContent = m.sql;
+    if (run.stoppedReason === "active_transaction") {
+      const txNote = document.createElement("p");
+      txNote.className = "field-hint";
+      txNote.textContent =
+        "Execution paused because an explicit transaction is active. RustDB does not continue running statements inside a failed transaction state; run ROLLBACK or COMMIT first.";
+      card.appendChild(txNote);
+    }
 
-    card.append(head, summary, sqlPre);
+    const stmts = run.statements || [];
+    if (stmts.length > 0) {
+      const list = document.createElement("div");
+      list.className = "stmt-run-list";
+      for (const st of stmts) {
+        const row = document.createElement("div");
+        row.className = `stmt-run-card${st.status === "failed" ? " is-failed" : ""}`;
+        row.dataset.stmtNumber = String(st.statementNumber);
+        row.dataset.stmtStatus = st.status;
+
+        const rHead = document.createElement("div");
+        rHead.className = "stmt-run-head";
+
+        const label = document.createElement("strong");
+        label.className = "mono";
+        label.textContent = `Statement ${st.statementNumber}: ${st.command} (line ${st.startLine})`;
+
+        const stBadge = document.createElement("span");
+        stBadge.className = "exec-badge";
+        stBadge.dataset.status = st.rolledBack ? "rolled_back" : st.status;
+        stBadge.textContent = st.rolledBack
+          ? "Rolled back"
+          : st.status === "not_executed"
+            ? "Not executed"
+            : st.status === "completed"
+              ? "Success"
+              : st.status === "failed"
+                ? "Failed"
+                : st.status === "cancelled"
+                  ? "Cancelled"
+                  : st.status;
+        rHead.append(label, stBadge);
+
+        const meta = document.createElement("div");
+        meta.className = "stmt-run-meta";
+        const parts = [];
+        if (st.status === "completed") {
+          if (st.result?.result_type === "select") parts.push(`${st.returnedRows} row(s) returned`);
+          else parts.push(`${st.affectedRows} row(s) affected`);
+          parts.push(`${st.durationMs} ms`);
+          parts.push(persistenceLabel(st.persistence));
+        } else if (st.status === "failed") {
+          parts.push(`${st.durationMs} ms`);
+          parts.push(persistenceLabel(st.persistence));
+        } else if (st.status === "not_executed") {
+          parts.push("Not executed");
+        } else if (st.status === "cancelled") {
+          parts.push("Cancelled before execution");
+        }
+        meta.textContent = parts.join(" · ");
+
+        const sqlPre = document.createElement("pre");
+        sqlPre.className = "insp-pre";
+        sqlPre.textContent = st.sql;
+
+        row.append(rHead, meta, sqlPre);
+
+        if (st.error) {
+          const errEl = document.createElement("div");
+          errEl.className = "sql-diag-code";
+          errEl.textContent = `[${st.error.code}] ${st.error.message}`;
+          row.appendChild(errEl);
+        }
+
+        // Action row: view result set tab (for SELECT in latest run) or jump to statement in editor
+        const actRow = document.createElement("div");
+        actRow.className = "toolbar-group";
+        if (runIdx === 0 && run.resultSetMap?.has(st.statementNumber)) {
+          const rsIdx = run.resultSetMap.get(st.statementNumber);
+          const viewBtn = document.createElement("button");
+          viewBtn.type = "button";
+          viewBtn.className = "ws-btn ws-btn-sm";
+          viewBtn.textContent = `Open Result ${rsIdx + 1}`;
+          viewBtn.addEventListener("click", () => {
+            state.activeResultSetIndex = rsIdx;
+            state.lastResult = state.resultSets[rsIdx];
+            renderResultSetTabs();
+            renderResultsGrid();
+            switchResultTab("results");
+          });
+          actRow.appendChild(viewBtn);
+        }
+        if (typeof st.startOffset === "number") {
+          const jumpBtn = document.createElement("button");
+          jumpBtn.type = "button";
+          jumpBtn.className = "ws-btn ws-btn-ghost ws-btn-sm";
+          jumpBtn.textContent = `Highlight Line ${st.startLine}`;
+          jumpBtn.addEventListener("click", () => {
+            state.editor.setExecutionHighlight({ startLine: st.startLine, endLine: st.endLine }, "preview");
+            state.editor.setCursorOffset(st.startOffset, { focus: true, scrollIntoView: true });
+          });
+          actRow.appendChild(jumpBtn);
+        }
+        if (actRow.childNodes.length) row.appendChild(actRow);
+
+        list.appendChild(row);
+      }
+      card.appendChild(list);
+    }
+
     wrap.appendChild(card);
-  }
+  });
   panel.appendChild(wrap);
 }
 
@@ -2382,7 +3134,7 @@ async function commitPendingCsvImport() {
 
   $("btn-csv-commit").disabled = true;
   try {
-    await executeEditorSql({ mode: "script", explicitSql: fullSql });
+    await executeEditorSql({ mode: "script_atomic", explicitSql: fullSql });
     closeDialog("dlg-io");
     await browseTable(tableName);
   } catch (err) {
@@ -2393,21 +3145,124 @@ async function commitPendingCsvImport() {
 }
 
 /* ==========================================================================
-   COMMAND PALETTE, RESIZERS & WORKSPACE SYNC
+   COMMAND PALETTE, SHORTCUTS EDITOR, RESIZERS & WORKSPACE SYNC
    ========================================================================== */
+function saveCurrentQuery() {
+  const sql = state.editor.getValue().trim();
+  if (!sql) return;
+  const name = window.prompt("Save query as:", getActiveTab().title);
+  if (!name || !name.trim()) return;
+  state.savedQueries.unshift({ id: `sq_${Date.now().toString(36)}`, name: name.trim(), sql });
+  if (state.savedQueries.length > 30) state.savedQueries.length = 30;
+  saveJson(SAVED_KEY, state.savedQueries);
+  renderSavedQueries();
+  $("results-summary").textContent = `Saved query "${name.trim()}" locally.`;
+}
+
+function handleEditorShortcut(action) {
+  switch (action) {
+    case "run":
+      executeSqlMode({ mode: EXECUTION_MODES.AUTO });
+      break;
+    case "runScript":
+      executeSqlMode({ mode: EXECUTION_MODES.SCRIPT });
+      break;
+    case "runLine":
+      executeSqlMode({ mode: EXECUTION_MODES.CURRENT_LINE });
+      break;
+    case "runAndAdvance":
+      executeSqlMode({ mode: EXECUTION_MODES.RUN_AND_ADVANCE });
+      break;
+    case "format":
+      formatEditorSql();
+      break;
+    case "save":
+      saveCurrentQuery();
+      break;
+    default:
+      break;
+  }
+}
+
 function getCommands() {
+  const s = state.prefs.shortcuts;
   return [
-    { label: "Run query (Ctrl/Cmd+Enter)", action: () => executeEditorSql({ mode: "single" }) },
-    { label: "Run full script atomically (Shift+Ctrl/Cmd+Enter)", action: () => executeEditorSql({ mode: "script" }) },
-    { label: "Explain current SQL query", action: () => executeEditorSql({ mode: "single", explainWrap: true }) },
+    { label: `Run Current Statement / Selection (${formatShortcutLabel(s.run)})`, action: () => executeSqlMode({ mode: EXECUTION_MODES.AUTO }) },
+    { label: "Run Selected SQL", action: () => executeSqlMode({ mode: EXECUTION_MODES.SELECTION }) },
+    { label: `Run Current Line (${formatShortcutLabel(s.runLine)})`, action: () => executeSqlMode({ mode: EXECUTION_MODES.CURRENT_LINE }) },
+    { label: `Run Entire Script (${formatShortcutLabel(s.runScript)})`, action: () => executeSqlMode({ mode: EXECUTION_MODES.SCRIPT }) },
+    { label: "Run From Cursor", action: () => executeSqlMode({ mode: EXECUTION_MODES.FROM_CURSOR }) },
+    { label: "Run Until Cursor", action: () => executeSqlMode({ mode: EXECUTION_MODES.UNTIL_CURSOR }) },
+    { label: `Run and Advance (${formatShortcutLabel(s.runAndAdvance)})`, action: () => executeSqlMode({ mode: EXECUTION_MODES.RUN_AND_ADVANCE }) },
+    { label: "Run Entire Script in Transaction (all-or-nothing)", action: () => executeSqlMode({ mode: EXECUTION_MODES.SCRIPT, errorPolicyOverride: SCRIPT_ERROR_POLICIES.TRANSACTIONAL }) },
+    { label: `Format SQL (${formatShortcutLabel(s.format)})`, action: () => formatEditorSql() },
+    { label: `Save Query (${formatShortcutLabel(s.save)})`, action: () => saveCurrentQuery() },
+    { label: "Explain Current SQL Statement", action: () => executeSqlMode({ mode: EXECUTION_MODES.AUTO, explainWrap: true }) },
     { label: "Open Database Manager (create, rename, switch, delete)", action: () => openDatabaseManager() },
     { label: "Create Table Wizard", action: () => openCreateTableWizard() },
     { label: "Import / Export (.rdb backup & CSV import)", action: () => openDialog("dlg-io") },
-    { label: "Export active database (.rdb backup)", action: () => exportActiveRdb() },
+    { label: "Export Active Database (.rdb backup)", action: () => exportActiveRdb() },
     { label: "Toggle Engine & Storage Inspector", action: () => toggleInspector() },
     { label: "Toggle Light / Dark Theme", action: () => toggleTheme() },
     { label: "Open Workbench Settings & Shortcuts", action: () => openDialog("dlg-settings") },
   ];
+}
+
+const SHORTCUT_FIELDS = [
+  { key: "run", label: "Run selection or current statement" },
+  { key: "runScript", label: "Run entire script" },
+  { key: "runLine", label: "Run current line" },
+  { key: "runAndAdvance", label: "Run statement and advance" },
+  { key: "save", label: "Save query" },
+  { key: "autocomplete", label: "Show autocomplete" },
+  { key: "format", label: "Format SQL" },
+  { key: "commandPalette", label: "Command palette" },
+];
+
+function renderShortcutsEditor() {
+  const wrap = $("shortcuts-editor");
+  if (!wrap) return;
+  wrap.textContent = "";
+  const feedback = $("shortcuts-feedback");
+
+  for (const field of SHORTCUT_FIELDS) {
+    const row = document.createElement("div");
+    row.className = "shortcut-row";
+    const lbl = document.createElement("label");
+    lbl.setAttribute("for", `shortcut-input-${field.key}`);
+    lbl.textContent = field.label;
+
+    const inp = document.createElement("input");
+    inp.id = `shortcut-input-${field.key}`;
+    inp.className = "ws-input ws-input-sm mono";
+    inp.type = "text";
+    inp.maxLength = 32;
+    inp.value = state.prefs.shortcuts[field.key] || DEFAULT_SHORTCUTS[field.key];
+    inp.addEventListener("change", () => {
+      const next = inp.value.trim();
+      if (!next || !/^(?:(?:Mod|Ctrl|Cmd|Meta|Shift|Alt|Option)\+)+[A-Za-z0-9]+$/i.test(next)) {
+        feedback.textContent = `Invalid shortcut "${next}". Use formats like Mod+Enter, Alt+Enter, or Mod+Shift+F.`;
+        inp.value = state.prefs.shortcuts[field.key];
+        return;
+      }
+      const conflict = SHORTCUT_FIELDS.find(
+        (f) => f.key !== field.key && (state.prefs.shortcuts[f.key] || "").toLowerCase() === next.toLowerCase()
+      );
+      if (conflict) {
+        feedback.textContent = `Shortcut "${next}" conflicts with "${conflict.label}". Choose a distinct shortcut.`;
+        inp.value = state.prefs.shortcuts[field.key];
+        return;
+      }
+      state.prefs.shortcuts[field.key] = next;
+      persistPrefs();
+      state.editor.setShortcuts(state.prefs.shortcuts);
+      syncShortcutHintsUi();
+      feedback.textContent = `Updated "${field.label}" to ${formatShortcutLabel(next)}.`;
+    });
+
+    row.append(lbl, inp);
+    wrap.appendChild(row);
+  }
 }
 
 function renderCommandPalette(filter = "") {
@@ -2616,16 +3471,119 @@ function wireEvents() {
   });
   $("input-palette").addEventListener("input", () => renderCommandPalette($("input-palette").value));
 
-  // Editor toolbar
-  $("btn-run-sql").addEventListener("click", () => executeEditorSql({ mode: "single" }));
-  $("btn-run-script").addEventListener("click", () => executeEditorSql({ mode: "script" }));
+  // Editor toolbar & execution mode dropdown
+  $("btn-run-sql").addEventListener("click", () => executeSqlMode({ mode: EXECUTION_MODES.AUTO }));
+  $("btn-run-script").addEventListener("click", () => executeSqlMode({ mode: EXECUTION_MODES.SCRIPT }));
   $("btn-stop-sql").addEventListener("click", () => stopRunningQuery());
-  $("btn-explain-sql").addEventListener("click", () => executeEditorSql({ mode: "single", explainWrap: true }));
+  $("btn-explain-sql").addEventListener("click", () =>
+    executeSqlMode({ mode: EXECUTION_MODES.AUTO, explainWrap: true })
+  );
+  $("btn-format-sql").addEventListener("click", () => formatEditorSql());
   $("btn-autocomplete").addEventListener("click", () => {
     state.editor.focus();
     state.editor.openAutocomplete(true);
   });
+
+  const runModeBtn = $("btn-run-mode-menu");
+  const runModeMenu = $("run-mode-menu");
+  runModeBtn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const opening = runModeMenu.hidden;
+    if (opening) {
+      syncToolbarForSelection({
+        ...state.editor.getSelection(),
+        statements: state.editor.getStatements(),
+        activeStatement: state.editor.activeStatement,
+      });
+      runModeMenu.hidden = false;
+      runModeBtn.setAttribute("aria-expanded", "true");
+      const firstEnabled = runModeMenu.querySelector("button:not(:disabled)");
+      if (firstEnabled) firstEnabled.focus();
+    } else {
+      closeRunModeMenu();
+    }
+  });
+  runModeMenu.addEventListener("keydown", (ev) => {
+    const items = Array.from(runModeMenu.querySelectorAll("button:not(:disabled)"));
+    const cur = items.indexOf(document.activeElement);
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      closeRunModeMenu();
+      runModeBtn.focus();
+    } else if (ev.key === "ArrowDown" && items.length) {
+      ev.preventDefault();
+      items[(cur + 1) % items.length].focus();
+    } else if (ev.key === "ArrowUp" && items.length) {
+      ev.preventDefault();
+      items[(cur - 1 + items.length) % items.length].focus();
+    }
+  });
+  document.querySelectorAll("[data-exec-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.dataset.execMode;
+      closeRunModeMenu();
+      executeSqlMode({ mode });
+    });
+  });
+  document.addEventListener("click", (ev) => {
+    if (!runModeMenu.hidden && !$("split-run-group").contains(ev.target)) {
+      closeRunModeMenu();
+    }
+  });
+
+  // Script error handling policy sync (toolbar + Settings)
+  const syncPolicy = (val) => {
+    state.prefs.scriptErrorPolicy = val;
+    $("select-script-policy").value = val;
+    $("select-settings-script-policy").value = val;
+    persistPrefs();
+  };
+  syncPolicy(state.prefs.scriptErrorPolicy || SCRIPT_ERROR_POLICIES.STOP_ON_ERROR);
+  $("select-script-policy").addEventListener("change", () => syncPolicy($("select-script-policy").value));
+  $("select-settings-script-policy").addEventListener("change", () =>
+    syncPolicy($("select-settings-script-policy").value)
+  );
+
+  // Beginner-friendly diagnostic actions (never auto-execute on Apply Fix!)
   $("btn-dismiss-diag").addEventListener("click", () => hideSqlDiagnostic());
+  $("btn-diag-jump").addEventListener("click", () => {
+    if (state.lastDiagnostic?.location) {
+      state.editor.setErrorLocation(state.lastDiagnostic.location, { focus: true });
+    }
+  });
+  $("btn-diag-apply-fix").addEventListener("click", () => {
+    const fix = state.lastDiagnostic?.applyFix;
+    if (!fix) return;
+    state.editor.replaceRange(fix.startOffset, fix.endOffset, fix.replacement);
+    hideSqlDiagnostic();
+    $("results-summary").textContent = "Applied suggested fix to editor (not executed automatically). Review and click Run.";
+  });
+  $("btn-diag-copy-fix").addEventListener("click", async () => {
+    const sql = state.lastDiagnostic?.suggestedSql;
+    if (!sql) return;
+    try {
+      await copyToClipboard(sql);
+      $("btn-diag-copy-fix").textContent = "Copied";
+      setTimeout(() => ($("btn-diag-copy-fix").textContent = "Copy Example"), 1400);
+    } catch {
+      $("results-summary").textContent = "Clipboard copy denied by browser.";
+    }
+  });
+  $("btn-diag-extra-action").addEventListener("click", () => {
+    const act = state.lastDiagnostic?.action;
+    if (!act) return;
+    if (act.kind === "run_enclosing_statement" && act.statement) {
+      hideSqlDiagnostic();
+      executeSqlMode({ explicitStatement: act.statement, historyMode: EXECUTION_MODES.CURRENT_STATEMENT });
+    } else if (act.kind === "jump_to_statement" && act.statement) {
+      hideSqlDiagnostic();
+      state.editor.setExecutionHighlight(
+        { startLine: act.statement.startLine, endLine: act.statement.endLine },
+        "preview"
+      );
+      state.editor.setCursorOffset(act.statement.startOffset, { focus: true, scrollIntoView: true });
+    }
+  });
 
   $("select-sample-sql").addEventListener("change", () => {
     const sql = $("select-sample-sql").value;
@@ -2639,17 +3597,24 @@ function wireEvents() {
     state.editor.focus();
   });
 
-  $("btn-save-query").addEventListener("click", () => {
-    const sql = state.editor.getValue().trim();
-    if (!sql) return;
-    const name = window.prompt("Save query as:", getActiveTab().title);
-    if (!name || !name.trim()) return;
-    state.savedQueries.unshift({ id: `sq_${Date.now().toString(36)}`, name: name.trim(), sql });
-    if (state.savedQueries.length > 30) state.savedQueries.length = 30;
-    saveJson(SAVED_KEY, state.savedQueries);
-    renderSavedQueries();
-  });
+  $("btn-save-query").addEventListener("click", () => saveCurrentQuery());
 
+  // History search, filter chips & clear
+  $("input-history-search").addEventListener("input", () => {
+    state.historySearch = $("input-history-search").value;
+    renderHistory();
+  });
+  document.querySelectorAll("[data-history-filter]").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      state.historyFilter = chip.dataset.historyFilter;
+      document.querySelectorAll("[data-history-filter]").forEach((c) => {
+        const active = c === chip;
+        c.classList.toggle("is-active", active);
+        c.setAttribute("aria-pressed", String(active));
+      });
+      renderHistory();
+    });
+  });
   $("btn-clear-history").addEventListener("click", () => {
     state.history = [];
     saveJson(HISTORY_KEY, []);
@@ -2847,7 +3812,7 @@ function wireEvents() {
     if (typeof fn === "function") await fn();
   });
 
-  // Settings
+  // Settings & shortcut customizer
   $("range-editor-font").addEventListener("input", () => applyEditorFontSize($("range-editor-font").value));
   $("btn-reset-font").addEventListener("click", () => applyEditorFontSize(14));
   $("chk-enable-history").checked = state.prefs.historyEnabled;
@@ -2860,15 +3825,30 @@ function wireEvents() {
     state.prefs.csvSafe = $("chk-csv-safe").checked;
     persistPrefs();
   });
+  $("btn-reset-shortcuts").addEventListener("click", () => {
+    state.prefs.shortcuts = { ...DEFAULT_SHORTCUTS };
+    persistPrefs();
+    state.editor.setShortcuts(state.prefs.shortcuts);
+    syncShortcutHintsUi();
+    renderShortcutsEditor();
+    $("shortcuts-feedback").textContent = "Restored default keyboard shortcuts.";
+  });
+  renderShortcutsEditor();
+  syncShortcutHintsUi();
 
-  // Global keyboard shortcuts (Ctrl/Cmd+K command palette)
+  // Global keyboard shortcuts (Command Palette + Save interception outside editor)
   document.addEventListener("keydown", (ev) => {
-    if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "k") {
+    if (matchesShortcut(ev, state.prefs.shortcuts.commandPalette)) {
       ev.preventDefault();
       $("input-palette").value = "";
       renderCommandPalette("");
       openDialog("dlg-palette");
       $("input-palette").focus();
+      return;
+    }
+    if (matchesShortcut(ev, state.prefs.shortcuts.save) && document.activeElement !== $("sql-editor")) {
+      ev.preventDefault();
+      saveCurrentQuery();
     }
   });
 
@@ -2921,6 +3901,7 @@ function main() {
     highlightEl: $("editor-highlight"),
     gutterEl: $("editor-gutter"),
     autocompleteEl: $("editor-autocomplete"),
+    shortcuts: state.prefs.shortcuts,
     onChange(val) {
       const tab = getActiveTab();
       tab.sql = val;
@@ -2928,8 +3909,15 @@ function main() {
       persistTabs();
       renderQueryTabs();
     },
-    onRunShortcut: () => executeEditorSql({ mode: "single" }),
-    onRunScriptShortcut: () => executeEditorSql({ mode: "script" }),
+    onSelectionChange(info) {
+      syncToolbarForSelection(info);
+    },
+    onRunStatement(stmt) {
+      executeSqlMode({ explicitStatement: stmt, historyMode: "gutter" });
+    },
+    onShortcut(action) {
+      handleEditorShortcut(action);
+    },
   });
 
   state.client = new BrowserEngineClient({

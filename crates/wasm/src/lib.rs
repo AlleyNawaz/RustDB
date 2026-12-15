@@ -3,7 +3,7 @@ use rustdb_engine::{
     MAX_COLUMNS_PER_TABLE, MAX_INDEXES, MAX_KV_ENTRIES, MAX_RESULT_ROWS, MAX_ROWS_PER_TABLE,
     MAX_SNAPSHOT_BYTES, MAX_SQL_BYTES, MAX_TABLES, MemoryStore, SNAPSHOT_VERSION,
     SNAPSHOT_VERSION_V2, StorageBackend, StudentRecord, UniversityService, inspect_snapshot_bytes,
-    split_sql_statements, tokenize,
+    parse_sql, split_sql_statement_spans, split_sql_statements, tokenize,
 };
 use serde_json::json;
 use wasm_bindgen::prelude::*;
@@ -64,6 +64,8 @@ pub fn bridge_info_json() -> String {
             "sql.transactions",
             "sql.secondary_indexes",
             "sql.script_atomic",
+            "sql.statement_spans",
+            "sql.transactional_script",
             "kv.core",
             "storage.rustdb01_v1",
             "storage.rustdb01_v2_crc32"
@@ -78,6 +80,25 @@ pub fn bridge_info_json() -> String {
 pub fn split_sql_statements_json(sql: &str) -> String {
     match split_sql_statements(sql) {
         Ok(statements) => json!({ "ok": true, "statements": statements }).to_string(),
+        Err(err) => err_json(err),
+    }
+}
+
+/// Detects exact SQL statement boundaries with original document UTF-8 byte offsets and
+/// 1-based line/column coordinates using RustDB's lexer-compatible splitter.
+#[wasm_bindgen]
+pub fn split_sql_spans_json(sql: &str) -> String {
+    match split_sql_statement_spans(sql) {
+        Ok(statements) => json!({ "ok": true, "statements": statements }).to_string(),
+        Err(err) => err_json(err),
+    }
+}
+
+/// Validates a SQL fragment against the real RustDB lexer and parser without mutating database state.
+#[wasm_bindgen]
+pub fn validate_sql_json(sql: &str) -> String {
+    match parse_sql(sql) {
+        Ok(_) => json!({ "ok": true }).to_string(),
         Err(err) => err_json(err),
     }
 }
