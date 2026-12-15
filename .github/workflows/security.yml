@@ -1,0 +1,142 @@
+name: Security Audit
+
+on:
+  push:
+    branches: [main, "sec/**", "feat/**"]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-and-supply-chain:
+    name: Rust Advisories, Cargo Deny, OSV, and Security Regressions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install stable Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustup default stable
+
+      - name: Install SHA-256 verified cargo-audit, cargo-deny, and osv-scanner
+        run: |
+          mkdir -p "$RUNNER_TEMP/sec-bin"
+          export PATH="$RUNNER_TEMP/sec-bin:$PATH"
+
+          curl -fsSL -o "$RUNNER_TEMP/cargo-audit.tgz" \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv0.23.0/cargo-audit-x86_64-unknown-linux-musl-v0.23.0.tgz"
+          echo "4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811  $RUNNER_TEMP/cargo-audit.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/cargo-audit.tgz" -C "$RUNNER_TEMP"
+          mv "$RUNNER_TEMP/cargo-audit-x86_64-unknown-linux-musl-v0.23.0/cargo-audit" "$RUNNER_TEMP/sec-bin/cargo-audit"
+
+          curl -fsSL -o "$RUNNER_TEMP/cargo-deny.tar.gz" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz"
+          echo "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c  $RUNNER_TEMP/cargo-deny.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/cargo-deny.tar.gz" -C "$RUNNER_TEMP"
+          mv "$RUNNER_TEMP/cargo-deny-0.22.3-x86_64-unknown-linux-musl/cargo-deny" "$RUNNER_TEMP/sec-bin/cargo-deny"
+
+          curl -fsSL -o "$RUNNER_TEMP/sec-bin/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64"
+          echo "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  $RUNNER_TEMP/sec-bin/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/sec-bin/cargo-audit" "$RUNNER_TEMP/sec-bin/cargo-deny" "$RUNNER_TEMP/sec-bin/osv-scanner"
+          echo "$RUNNER_TEMP/sec-bin" >> "$GITHUB_PATH"
+
+      - name: Run cargo-audit (deny warnings)
+        run: cargo-audit audit --deny warnings
+
+      - name: Run cargo-deny policy checks
+        run: cargo-deny check
+
+      - name: Run OSV scanner across Cargo.lock and package-lock.json
+        run: osv-scanner scan source --lockfile Cargo.lock --lockfile package-lock.json
+
+      - name: Verify zero unsafe Rust code in workspace crates
+        run: |
+          if grep -rnE '(^|[^a-zA-Z0-9_])unsafe[[:space:]]*(\{|fn|impl|trait)' crates/; then
+            echo "::error::Unexpected unsafe Rust block found in crates/"
+            exit 1
+          fi
+
+      - name: Run engine security/fuzz, storage, CLI, and server security tests
+        run: |
+          cargo test -p rustdb-engine --locked --test security_and_fuzz
+          cargo test -p rustdb-server --locked
+          cargo test -p rustdb-cli --locked
+          cargo build --release -p rustdb-cli --locked
+          node scripts/security/sql-differential.mjs
+
+  web-headers-donations-and-sbom:
+    name: npm Audit, Header/CSP Policy, Donation Integrity, and CycloneDX SBOM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install website build dependencies
+        run: npm ci --include=dev
+
+      - name: Audit npm dependency tree
+        run: |
+          npm audit --audit-level=moderate
+          npm audit --omit=dev --audit-level=low
+
+      - name: Build static web distribution and run security/donation/header unit tests
+        run: |
+          bash scripts/build-web.sh --prebuilt-ok
+          node --test scripts/site/*.test.mjs scripts/bench/*.test.mjs
+
+      - name: Verify zero dangerous DOM sinks in client JavaScript
+        run: |
+          if grep -rnE '\.(innerHTML|outerHTML)\s*=|document\.write\(|insertAdjacentHTML\(|\beval\(' site/ web/; then
+            echo "::error::Dangerous DOM or eval sink found in client JavaScript"
+            exit 1
+          fi
+
+      - name: Generate and validate CycloneDX 1.5 SBOM
+        run: node scripts/security/generate-sbom.mjs --out "$RUNNER_TEMP/rustdb-sbom.cdx.json" --check
+
+      - name: Upload CycloneDX SBOM artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rustdb-cyclonedx-sbom
+          path: ${{ runner.temp }}/rustdb-sbom.cdx.json
+          retention-days: 30
+
+  secret-scan:
+    name: Gitleaks Git History Secret Scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout full git history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install SHA-256 verified gitleaks v8.30.1
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+          chmod +x "$RUNNER_TEMP/gitleaks"
+
+      - name: Scan full repository history for leaked credentials
+        run: "$RUNNER_TEMP/gitleaks" git --redact --no-banner .

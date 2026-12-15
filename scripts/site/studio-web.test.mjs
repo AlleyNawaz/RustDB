@@ -187,3 +187,32 @@ test("built dist/playground/ manifest, Wasm magic, and native-server isolation i
   assert.match(workerSrc, /unsupported_operation/);
   assert.match(workerSrc, /limit_exceeded/);
 });
+
+test("vercel.json enforces complete security headers and worker-scoped CSP", () => {
+  const vercel = JSON.parse(fs.readFileSync(path.join(ROOT, "vercel.json"), "utf8"));
+  const globalRule = (vercel.headers || []).find((h) => h.source === "/(.*)");
+  assert.ok(globalRule, "vercel.json must contain a global /(.*) header rule");
+  const hdrs = Object.fromEntries(globalRule.headers.map((h) => [h.key.toLowerCase(), h.value]));
+
+  assert.equal(hdrs["x-content-type-options"], "nosniff");
+  assert.equal(hdrs["x-frame-options"], "DENY");
+  assert.equal(hdrs["referrer-policy"], "no-referrer");
+  assert.match(hdrs["strict-transport-security"] || "", /max-age=63072000/);
+  assert.match(hdrs["permissions-policy"] || "", /camera=\(\)/);
+  assert.equal(hdrs["cross-origin-opener-policy"], "same-origin");
+  assert.equal(hdrs["cross-origin-resource-policy"], "same-origin");
+  assert.match(hdrs["content-security-policy"] || "", /object-src 'none'/);
+  assert.match(hdrs["content-security-policy"] || "", /frame-ancestors 'none'/);
+  assert.match(hdrs["content-security-policy"] || "", /'wasm-unsafe-eval'/);
+  assert.equal((hdrs["content-security-policy"] || "").includes("'unsafe-inline'"), false);
+  assert.equal((hdrs["content-security-policy"] || "").includes("'unsafe-eval'"), false);
+
+  const workerRule = (vercel.headers || []).find((h) => h.source.includes("worker"));
+  assert.ok(workerRule, "vercel.json must configure an explicit CSP rule for the Wasm worker script");
+  const workerCsp = Object.fromEntries(workerRule.headers.map((h) => [h.key.toLowerCase(), h.value]))[
+    "content-security-policy"
+  ];
+  assert.match(workerCsp || "", /default-src 'self'/);
+  assert.match(workerCsp || "", /'wasm-unsafe-eval'/);
+  assert.match(workerCsp || "", /object-src 'none'/);
+});
