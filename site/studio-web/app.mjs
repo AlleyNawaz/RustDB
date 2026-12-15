@@ -208,6 +208,9 @@ const state = {
   execStatus: EXECUTION_STATUS.READY,
   lastDiagnostic: null,
   resultSets: [], // [{ label, statementNumber, sql, result, tableSchema, engineMs, storageMs, mutated, sortCol, sortDir, page }]
+  previousResultSets: [], // Previous successful SELECT results preserved separately when a newer run fails
+  viewingPreviousResults: false,
+  activePreviousResultIndex: 0,
   activeResultSetIndex: 0,
   lastResult: null,
   lastPlan: null,
@@ -671,10 +674,23 @@ function renderCorruptRecovery(err) {
    WORKSPACE ACTIVATION & CATALOG TREE
    ========================================================================== */
 async function activateWorkspace(ws, { initialSql = null } = {}) {
+  const prevDbId = state.workspace?.database?.id || null;
   state.workspace = ws;
   if (ws.databases) state.databases = ws.databases;
   state.editor.setCatalog(ws.tables || []);
   state.editor.setCapabilities(state.bridgeInfo?.capabilities || []);
+
+  if (prevDbId && ws.database?.id && prevDbId !== ws.database.id) {
+    state.resultSets = [];
+    state.previousResultSets = [];
+    state.viewingPreviousResults = false;
+    state.activePreviousResultIndex = 0;
+    state.activeResultSetIndex = 0;
+    state.lastResult = null;
+    state.lastPlan = null;
+    renderResultSetTabs();
+    renderResultsGrid();
+  }
 
   if (state.selectedTable && !(ws.tables || []).some((t) => t.name === state.selectedTable)) {
     state.selectedTable = null;
@@ -1028,12 +1044,13 @@ function renderHistory() {
         : entry.affectedRows > 0
           ? `${entry.affectedRows} affected`
           : "";
+    const durMs = entry.durationMs ?? entry.engineMs;
     const metaParts = [
       entry.ok ? "OK" : (entry.status || "ERR").toUpperCase(),
       entry.databaseName || null,
       entry.mode ? entry.mode.replaceAll("_", " ") : null,
       entry.ts,
-      entry.durationMs != null ? `${entry.durationMs} ms` : null,
+      durMs != null ? `${durMs} ms` : null,
       rowsNote || null,
     ].filter(Boolean);
     const metaEl = document.createElement("div");
@@ -1305,8 +1322,7 @@ function applyBatchResultsToUi(batchRes, { fullDoc, modeLabel, wallMs, nextCurso
     }
   }
 
-  state.resultSets = nextResultSets;
-  state.activeResultSetIndex = nextResultSets.length > 0 ? nextResultSets.length - 1 : 0;
+  const runTs = new Date().toLocaleTimeString();
 
   // Build human summary & truthful status badge
   const inTx = Boolean(state.workspace?.status?.in_transaction);
@@ -1339,22 +1355,6 @@ function applyBatchResultsToUi(batchRes, { fullDoc, modeLabel, wallMs, nextCurso
   }
   $("results-summary").textContent = summaryText;
 
-  // Store full run in Statement Results panel (Section 11)
-  state.lastMessages.unshift({
-    id: `run_${Date.now().toString(36)}`,
-    ts: new Date().toLocaleTimeString(),
-    ok: batchRes.status === "completed",
-    status: batchRes.status,
-    mode: modeLabel,
-    errorPolicy: batchRes.errorPolicy,
-    rolledBack: Boolean(batchRes.rolledBack),
-    stoppedReason: batchRes.stoppedReason || null,
-    summary: summaryText,
-    statements: stmts,
-    resultSetMap: new Map(nextResultSets.map((rs, i) => [rs.statementNumber, i])),
-  });
-  if (state.lastMessages.length > 20) state.lastMessages.length = 20;
-
   // Show beginner-friendly diagnostic mapped accurately to original document line/col if any statement failed!
   if (failedStmt) {
     showFriendlyDiagnostic({
@@ -1377,32 +1377,91 @@ function applyBatchResultsToUi(batchRes, { fullDoc, modeLabel, wallMs, nextCurso
     }
   }
 
+  // Strictly separate current execution output from previous successful results (Section 7):
+  // Never display earlier SELECT rows as the current output of a failed or cancelled run.
+  state.viewingPreviousResults = false;
+  state.activePreviousResultIndex = 0;
+
+  if (failedStmt) {
+    if (nextResultSets.length > 0) {
+      state.previousResultSets = nextResultSets.map((rs) => ({
+        ...rs,
+        isPrevious: true,
+        originLabel: `Statement ${rs.statementNumber} (${rs.command}) before failure at ${runTs}`,
+      }));
+    }
+    state.resultSets = [];
+    state.activeResultSetIndex = 0;
+    const mappedLoc = state.lastDiagnostic?.location;
+    state.lastResult = {
+      failed: true,
+      error: failedStmt.error,
+      statement: failedStmt,
+      summary: summaryText,
+      line: mappedLoc?.line ?? failedStmt.startLine,
+      column: mappedLoc?.column ?? 1,
+      title: state.lastDiagnostic?.title || "SQL execution failed",
+      explanation: state.lastDiagnostic?.explanation || failedStmt.error?.message || summaryText,
+    };
+  } else if (batchRes.status === "cancelled" || cancelledStmt) {
+    if (nextResultSets.length > 0) {
+      state.previousResultSets = nextResultSets.map((rs) => ({
+        ...rs,
+        isPrevious: true,
+        originLabel: `Statement ${rs.statementNumber} (${rs.command}) before cancellation at ${runTs}`,
+      }));
+    }
+    state.resultSets = [];
+    state.activeResultSetIndex = 0;
+    state.lastResult = { cancelled: true, summary: summaryText };
+  } else {
+    state.resultSets = nextResultSets;
+    state.activeResultSetIndex = nextResultSets.length > 0 ? nextResultSets.length - 1 : 0;
+    if (nextResultSets.length > 0) {
+      state.previousResultSets = nextResultSets.map((rs) => ({
+        ...rs,
+        isPrevious: true,
+        originLabel: `${rs.label} at ${runTs}`,
+      }));
+      state.lastResult = nextResultSets[state.activeResultSetIndex];
+    } else {
+      const lastCompleted = [...stmts].reverse().find((s) => s.status === "completed");
+      state.lastResult = lastCompleted
+        ? {
+            result: lastCompleted.result,
+            tableSchema: null,
+            engineMs: batchRes.engineMs,
+            storageMs: batchRes.storageMs,
+            mutated: batchRes.mutated,
+            sortCol: -1,
+            sortDir: "asc",
+            page: 0,
+          }
+        : null;
+    }
+  }
+
+  // Store full run in Statement Results panel (Section 11)
+  state.lastMessages.unshift({
+    id: `run_${Date.now().toString(36)}`,
+    ts: runTs,
+    ok: batchRes.status === "completed",
+    status: batchRes.status,
+    mode: modeLabel,
+    errorPolicy: batchRes.errorPolicy,
+    rolledBack: Boolean(batchRes.rolledBack),
+    stoppedReason: batchRes.stoppedReason || null,
+    summary: summaryText,
+    statements: stmts,
+    resultSetMap: new Map(nextResultSets.map((rs, i) => [rs.statementNumber, i])),
+    resultSetsArePrevious: Boolean(failedStmt || batchRes.status === "cancelled"),
+  });
+  if (state.lastMessages.length > 20) state.lastMessages.length = 20;
+
   // Update visual plan / results grid / statement cards
   if (explainCandidate) {
     state.lastPlan = explainCandidate;
     renderVisualPlan();
-  }
-
-  if (nextResultSets.length > 0) {
-    state.lastResult = nextResultSets[state.activeResultSetIndex];
-  } else if (failedStmt) {
-    state.lastResult = { failed: true, error: failedStmt.error, summary: summaryText };
-  } else if (cancelledStmt) {
-    state.lastResult = { cancelled: true, summary: summaryText };
-  } else {
-    const lastCompleted = [...stmts].reverse().find((s) => s.status === "completed");
-    state.lastResult = lastCompleted
-      ? {
-          result: lastCompleted.result,
-          tableSchema: null,
-          engineMs: batchRes.engineMs,
-          storageMs: batchRes.storageMs,
-          mutated: batchRes.mutated,
-          sortCol: -1,
-          sortDir: "asc",
-          page: 0,
-        }
-      : null;
   }
 
   renderResultSetTabs();
@@ -1411,8 +1470,8 @@ function applyBatchResultsToUi(batchRes, { fullDoc, modeLabel, wallMs, nextCurso
 
   if (explainCandidate && isSingle) {
     switchResultTab("plan");
-  } else if (nextResultSets.length > 0 && (!failedStmt || nextResultSets.length > 0)) {
-    switchResultTab(failedStmt && nextResultSets.length === 0 ? "messages" : "results");
+  } else if (failedStmt || batchRes.status === "cancelled" || nextResultSets.length > 0) {
+    switchResultTab("results");
   } else {
     switchResultTab("messages");
   }
@@ -1494,9 +1553,20 @@ async function executeSqlMode({
         context: target,
         focusError: false,
       });
-      state.lastResult = { failed: true, summary: target.message || "Nothing executed." };
+      state.resultSets = [];
+      state.viewingPreviousResults = false;
+      state.activePreviousResultIndex = 0;
+      state.lastResult = {
+        failed: true,
+        summary: target.message || "Nothing executed.",
+        title: state.lastDiagnostic?.title || "SQL execution failed",
+        explanation: state.lastDiagnostic?.explanation || target.message || "Nothing executed.",
+        line: state.lastDiagnostic?.location?.line || null,
+        column: state.lastDiagnostic?.location?.column || null,
+      };
       renderResultSetTabs();
       renderResultsGrid();
+      switchResultTab("results");
       updateChromeFromWorkspace();
       return;
     }
@@ -1574,9 +1644,21 @@ async function executeSqlMode({
           stmtStartOffset: badSel.startOffset,
           stmtEndOffset: badSel.endOffset,
         });
-        state.lastResult = { failed: true, summary: "Selected SQL is incomplete." };
+        state.resultSets = [];
+        state.viewingPreviousResults = false;
+        state.activePreviousResultIndex = 0;
+        state.lastResult = {
+          failed: true,
+          summary: "Selected SQL is incomplete.",
+          title: state.lastDiagnostic?.title || "Selected SQL is incomplete",
+          explanation: state.lastDiagnostic?.explanation || valCheck.error?.message || "Selected SQL is incomplete.",
+          line: state.lastDiagnostic?.location?.line ?? badSel.startLine,
+          column: state.lastDiagnostic?.location?.column ?? 1,
+          statement: badSel,
+        };
         renderResultSetTabs();
         renderResultsGrid();
+        switchResultTab("results");
         return;
       }
     }
@@ -1633,9 +1715,13 @@ async function executeSqlMode({
     if (err.category === "cancelled") {
       setExecStatus(EXECUTION_STATUS.CANCELLED, "Cancelled");
       $("results-summary").textContent = err.message;
+      state.resultSets = [];
+      state.viewingPreviousResults = false;
+      state.activePreviousResultIndex = 0;
       state.lastResult = { cancelled: true, summary: err.message };
       renderResultSetTabs();
       renderResultsGrid();
+      switchResultTab("results");
       return;
     }
     setExecStatus(EXECUTION_STATUS.FAILED, "Failed");
@@ -1657,10 +1743,23 @@ async function executeSqlMode({
       durationMs: null,
       mode: resolvedMode,
     });
-    state.lastResult = { failed: true, error: err, summary: err.message };
+    state.resultSets = [];
+    state.viewingPreviousResults = false;
+    state.activePreviousResultIndex = 0;
+    state.lastResult = {
+      failed: true,
+      error: err,
+      statement: firstStmt || null,
+      summary: err.message,
+      title: state.lastDiagnostic?.title || "SQL execution failed",
+      explanation: state.lastDiagnostic?.explanation || err.message,
+      line: state.lastDiagnostic?.location?.line ?? firstStmt?.startLine ?? null,
+      column: state.lastDiagnostic?.location?.column ?? 1,
+    };
     renderResultSetTabs();
     renderResultsGrid();
     renderMessagesPanel();
+    switchResultTab("results");
     if (
       err.category === "quota_exceeded" ||
       err.category === "generation_conflict" ||
@@ -1713,9 +1812,13 @@ async function stopRunningQuery() {
     }
     setExecStatus(EXECUTION_STATUS.CANCELLED, "Cancelled");
     $("results-summary").textContent = recovery.message;
+    state.resultSets = [];
+    state.viewingPreviousResults = false;
+    state.activePreviousResultIndex = 0;
     state.lastResult = { cancelled: true, summary: recovery.message };
     renderResultSetTabs();
     renderResultsGrid();
+    switchResultTab("results");
     showWorkspaceBanner(recovery.message, recovery.committedBeforeCancel ? "info" : "warn");
   } catch (err) {
     showWorkspaceBanner(`Worker recovery error: ${err.message}`, "error");
@@ -1746,6 +1849,28 @@ function formatEditorSql() {
   }
 }
 
+function getDisplayedResultRecord() {
+  if (state.viewingPreviousResults && state.previousResultSets.length > 0) {
+    const idx = Math.max(
+      0,
+      Math.min(state.activePreviousResultIndex, state.previousResultSets.length - 1)
+    );
+    return state.previousResultSets[idx];
+  }
+  return state.lastResult;
+}
+
+function shouldShowResultSetStrip() {
+  if (state.resultSets.length > 1) return true;
+  if (
+    (state.lastResult?.failed || state.lastResult?.cancelled) &&
+    state.previousResultSets.length > 0
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function switchResultTab(name) {
   state.activeResultTab = name;
   document.querySelectorAll("[data-rtab]").forEach((btn) => {
@@ -1755,12 +1880,57 @@ function switchResultTab(name) {
   $("rpanel-results").hidden = name !== "results";
   $("rpanel-messages").hidden = name !== "messages";
   $("rpanel-plan").hidden = name !== "plan";
-  $("result-set-tabs").hidden = name !== "results" || state.resultSets.length <= 1;
+  $("result-set-tabs").hidden = name !== "results" || !shouldShowResultSetStrip();
 }
 
 function renderResultSetTabs() {
   const strip = $("result-set-tabs");
   strip.textContent = "";
+
+  const isFailedOrCancelled = Boolean(state.lastResult?.failed || state.lastResult?.cancelled);
+  if (isFailedOrCancelled && state.previousResultSets.length > 0) {
+    const curBtn = document.createElement("button");
+    curBtn.type = "button";
+    curBtn.className = "rset-tab";
+    curBtn.setAttribute("role", "tab");
+    curBtn.setAttribute("aria-selected", String(!state.viewingPreviousResults));
+    curBtn.dataset.resultKind = "current-status";
+    const linePart = state.lastResult?.line ? ` (line ${state.lastResult.line})` : "";
+    curBtn.textContent = state.lastResult?.cancelled
+      ? "Current: Cancelled"
+      : `Current: Failed${linePart}`;
+    curBtn.addEventListener("click", () => {
+      state.viewingPreviousResults = false;
+      renderResultSetTabs();
+      renderResultsGrid();
+    });
+    strip.appendChild(curBtn);
+
+    state.previousResultSets.forEach((rs, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "rset-tab";
+      btn.setAttribute("role", "tab");
+      btn.setAttribute(
+        "aria-selected",
+        String(state.viewingPreviousResults && state.activePreviousResultIndex === idx)
+      );
+      btn.dataset.previousResultIndex = String(idx);
+      btn.textContent = `Previous: ${rs.label} (${rs.result.row_count})`;
+      btn.title = `Previous successful result (${rs.originLabel}): ${rs.sql}`;
+      btn.addEventListener("click", () => {
+        state.viewingPreviousResults = true;
+        state.activePreviousResultIndex = idx;
+        renderResultSetTabs();
+        renderResultsGrid();
+      });
+      strip.appendChild(btn);
+    });
+
+    strip.hidden = state.activeResultTab !== "results";
+    return;
+  }
+
   if (state.resultSets.length <= 1) {
     strip.hidden = true;
     return;
@@ -1775,6 +1945,7 @@ function renderResultSetTabs() {
     btn.textContent = `${rs.label} (${rs.result.row_count})`;
     btn.title = rs.sql;
     btn.addEventListener("click", () => {
+      state.viewingPreviousResults = false;
       state.activeResultSetIndex = idx;
       state.lastResult = state.resultSets[idx];
       renderResultSetTabs();
@@ -1789,9 +1960,10 @@ function renderResultsGrid() {
   const wrap = $("rpanel-results");
   wrap.textContent = "";
 
-  const rec = state.lastResult;
+  const rec = getDisplayedResultRecord();
+  const isPrevious = Boolean(state.viewingPreviousResults && rec?.isPrevious);
   const res = rec?.result;
-  const isSelect = res && res.result_type === "select";
+  const isSelect = Boolean(res && res.result_type === "select");
 
   $("btn-copy-results").hidden = !isSelect;
   $("btn-export-results-csv").hidden = !isSelect;
@@ -1799,20 +1971,77 @@ function renderResultsGrid() {
 
   const canEditRows =
     isSelect &&
+    !isPrevious &&
     Boolean(rec.tableSchema) &&
     rec.tableSchema.columns.some((c) => c.primary_key) &&
     !state.workspace?.readOnly;
   $("btn-add-row").hidden = !canEditRows;
 
   if (!isSelect) {
+    if (rec?.failed) {
+      const box = document.createElement("div");
+      box.className = "results-failed-box";
+      box.id = "current-failed-result";
+
+      const h3 = document.createElement("h3");
+      const locText = rec.line ? ` (Line ${rec.line}, Col ${rec.column || 1})` : "";
+      h3.textContent = `Current execution failed${locText}`;
+
+      const msg = document.createElement("p");
+      msg.textContent = rec.title && rec.title !== "SQL execution failed"
+        ? `${rec.title} ${rec.explanation || ""}`.trim()
+        : rec.explanation || rec.summary || "Review the error details above or inspect the Statements tab.";
+
+      box.append(h3, msg);
+
+      if (rec.statement?.sql) {
+        const pre = document.createElement("pre");
+        pre.className = "insp-pre";
+        pre.textContent = rec.statement.sql;
+        box.appendChild(pre);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "toolbar-group";
+      if (state.previousResultSets.length > 0) {
+        const prevBtn = document.createElement("button");
+        prevBtn.type = "button";
+        prevBtn.className = "ws-btn ws-btn-sm";
+        prevBtn.id = "btn-view-prev-results";
+        prevBtn.textContent = `View Previous Results (${state.previousResultSets.length})`;
+        prevBtn.addEventListener("click", () => {
+          state.viewingPreviousResults = true;
+          state.activePreviousResultIndex = 0;
+          renderResultSetTabs();
+          renderResultsGrid();
+        });
+        actions.appendChild(prevBtn);
+      }
+      const stmtsBtn = document.createElement("button");
+      stmtsBtn.type = "button";
+      stmtsBtn.className = "ws-btn ws-btn-ghost ws-btn-sm";
+      stmtsBtn.textContent = "Inspect Statements";
+      stmtsBtn.addEventListener("click", () => switchResultTab("messages"));
+      actions.appendChild(stmtsBtn);
+      box.appendChild(actions);
+
+      if (state.previousResultSets.length > 0) {
+        const note = document.createElement("p");
+        note.className = "field-hint";
+        note.textContent =
+          "Previous successful results are preserved separately above and do not come from this failed query.";
+        box.appendChild(note);
+      }
+
+      wrap.appendChild(box);
+      return;
+    }
+
     const empty = document.createElement("div");
     empty.className = "results-empty";
     const h3 = document.createElement("h3");
     const p = document.createElement("p");
-    if (rec?.failed) {
-      h3.textContent = "SQL execution failed";
-      p.textContent = rec.summary || "Review the error details above or inspect the Statements tab.";
-    } else if (rec?.cancelled) {
+    if (rec?.cancelled) {
       h3.textContent = "Execution cancelled";
       p.textContent = rec.summary || "Previously committed statements remain safely saved.";
     } else if (res) {
@@ -1825,6 +2054,31 @@ function renderResultsGrid() {
     empty.append(h3, p);
     wrap.appendChild(empty);
     return;
+  }
+
+  if (isPrevious) {
+    const stale = document.createElement("div");
+    stale.className = "results-stale-banner";
+    stale.id = "previous-results-banner";
+    const textWrap = document.createElement("span");
+    const strong = document.createElement("strong");
+    strong.textContent = "Previous Result (read-only): ";
+    const detail = document.createTextNode(
+      `Showing rows from ${rec.originLabel || "an earlier successful query"}. Your latest execution ${state.lastResult?.cancelled ? "was cancelled" : "failed"} and returned no new rows.`
+    );
+    textWrap.append(strong, detail);
+    const backBtn = document.createElement("button");
+    backBtn.type = "button";
+    backBtn.className = "ws-btn ws-btn-sm";
+    backBtn.id = "btn-back-to-failure";
+    backBtn.textContent = state.lastResult?.cancelled ? "Back to Cancelled Status" : "Back to Current Failure";
+    backBtn.addEventListener("click", () => {
+      state.viewingPreviousResults = false;
+      renderResultSetTabs();
+      renderResultsGrid();
+    });
+    stale.append(textWrap, backBtn);
+    wrap.appendChild(stale);
   }
 
   const allRows = res.rows || [];
@@ -2159,10 +2413,18 @@ function renderMessagesPanel() {
           const viewBtn = document.createElement("button");
           viewBtn.type = "button";
           viewBtn.className = "ws-btn ws-btn-sm";
-          viewBtn.textContent = `Open Result ${rsIdx + 1}`;
+          viewBtn.textContent = run.resultSetsArePrevious
+            ? `Open Previous Result ${rsIdx + 1}`
+            : `Open Result ${rsIdx + 1}`;
           viewBtn.addEventListener("click", () => {
-            state.activeResultSetIndex = rsIdx;
-            state.lastResult = state.resultSets[rsIdx];
+            if (run.resultSetsArePrevious) {
+              state.viewingPreviousResults = true;
+              state.activePreviousResultIndex = rsIdx;
+            } else {
+              state.viewingPreviousResults = false;
+              state.activeResultSetIndex = rsIdx;
+              state.lastResult = state.resultSets[rsIdx];
+            }
             renderResultSetTabs();
             renderResultsGrid();
             switchResultTab("results");
@@ -3642,12 +3904,14 @@ function wireEvents() {
   });
 
   $("btn-add-row").addEventListener("click", () => {
-    if (state.lastResult?.tableSchema) {
-      openRowEditor("add", state.lastResult.tableSchema);
+    if (state.viewingPreviousResults) return;
+    const rec = getDisplayedResultRecord();
+    if (rec?.tableSchema) {
+      openRowEditor("add", rec.tableSchema);
     }
   });
   $("btn-copy-results").addEventListener("click", async () => {
-    const res = state.lastResult?.result;
+    const res = getDisplayedResultRecord()?.result;
     if (!res || res.result_type !== "select") return;
     const tsv = [
       res.columns.join("\t"),
@@ -3661,7 +3925,7 @@ function wireEvents() {
     }
   });
   $("btn-export-results-csv").addEventListener("click", () => {
-    const res = state.lastResult?.result;
+    const res = getDisplayedResultRecord()?.result;
     if (!res || res.result_type !== "select") return;
     const csv = serializeRowsToCsv(res.columns, res.rows || [], {
       spreadsheetSafe: state.prefs.csvSafe,
@@ -3669,7 +3933,7 @@ function wireEvents() {
     downloadBlob(`${sanitizeIdentifier(res.table, "results")}.csv`, csv, "text/csv;charset=utf-8");
   });
   $("btn-export-results-json").addEventListener("click", () => {
-    const res = state.lastResult?.result;
+    const res = getDisplayedResultRecord()?.result;
     if (!res || res.result_type !== "select") return;
     const json = serializeRowsToTypedJson(res.table, res.columns, res.column_types, res.rows || []);
     downloadBlob(`${sanitizeIdentifier(res.table, "results")}.json`, json, "application/json;charset=utf-8");
