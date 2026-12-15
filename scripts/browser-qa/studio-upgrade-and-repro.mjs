@@ -268,6 +268,8 @@ async function main() {
       document.body.dataset.studioBuild = ${JSON.stringify(manifest.buildId)};
       document.getElementById("workspace-banner").hidden = true;
     })()`);
+    await page.click("#btn-check-updates");
+    await until(page, `document.getElementById("build-info-update-state")?.textContent?.includes("Up to date")`);
 
     // -----------------------------------------------------------------------
     // 5. Exact User Reproduction Scenario (alet + aleYYYuuu on line 15)
@@ -522,7 +524,18 @@ async function main() {
       JSON.stringify(autoParenState)
     );
 
-    // Context-aware autocomplete on `SELECT alet.`
+    // Verify single-tab script commits NEVER trigger a false "Another tab committed" BroadcastChannel echo
+    const falseEchoBanner = await page.eval(
+      `!document.getElementById("workspace-banner").hidden && document.getElementById("workspace-banner-text").textContent.includes("Another tab committed")`
+    );
+    check(
+      "broadcast-isolation",
+      "single-tab multi-statement commits never trigger false 'Another tab committed' self-echo banner",
+      !falseEchoBanner
+    );
+
+    // Dismiss diagnostic bar and verify live context-aware autocomplete on `SELECT alet.` with zero vertical clipping
+    await page.eval(`document.getElementById("sql-diag-bar").hidden = true;`);
     await setEditorAndCursor(page, "SELECT alet.", 12, 12);
     await page.eval(`(() => {
       const ta = document.getElementById("sql-editor");
@@ -530,18 +543,26 @@ async function main() {
       ta.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", ctrlKey: true, bubbles: true, cancelable: true }));
     })()`);
     await sleep(120);
-    const acState = await page.eval(`({
-      open: !document.getElementById("editor-autocomplete").hidden,
-      items: Array.from(document.querySelectorAll("#editor-autocomplete .ac-label")).map(e => e.textContent.trim())
-    })`);
+    const acState = await page.eval(`(() => {
+      const el = document.getElementById("editor-autocomplete");
+      const r = el.getBoundingClientRect();
+      return {
+        open: !el.hidden,
+        top: Math.round(r.top),
+        height: Math.round(r.height),
+        items: Array.from(el.querySelectorAll(".ac-label")).map(e => e.textContent.trim())
+      };
+    })()`);
     check(
       "autocomplete",
-      "context-aware autocomplete suggests real columns (id, name, age, email) for alet.",
+      "context-aware autocomplete suggests real columns (id, name, age, email) for alet. without vertical clipping",
       acState.open &&
+        acState.top >= 80 &&
+        acState.height >= 100 &&
         acState.items.includes("id") &&
         acState.items.includes("name") &&
         acState.items.includes("email"),
-      JSON.stringify(acState.items)
+      JSON.stringify(acState)
     );
     const s7 = await snap(page, "07-sql-autocomplete.png");
     if (s7) captured.push(s7);

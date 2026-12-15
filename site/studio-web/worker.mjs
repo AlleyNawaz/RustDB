@@ -234,7 +234,7 @@ function buildActiveSnapshotSummary() {
   };
 }
 
-async function handleHello({ manifestUrl, expectedBuildId = null, pinnedAssets = null }) {
+async function handleHello({ manifestUrl, expectedBuildId = null, pinnedAssets = null, clientId = null }) {
   if (typeof WebAssembly === "undefined" || typeof WebAssembly.compile !== "function") {
     throw new StudioError(
       "wasm_unavailable",
@@ -439,7 +439,7 @@ async function handleHello({ manifestUrl, expectedBuildId = null, pinnedAssets =
   const initMs = Number((performance.now() - t0).toFixed(2));
 
   // 5. Inspect IndexedDB availability without silently dropping to temporary memory
-  store = new IndexedDbDatabaseStore();
+  store = new IndexedDbDatabaseStore({ senderId: clientId });
   storageAvailable = false;
   storageError = null;
   let databases = [];

@@ -1147,7 +1147,6 @@ function showFriendlyDiagnostic({
   if (diag.location) {
     jumpBtn.textContent = `Line ${diag.location.line}, Col ${diag.location.column}`;
     jumpBtn.hidden = false;
-    state.editor.setErrorLocation(diag.location, { focus: focusError });
   } else {
     jumpBtn.hidden = true;
   }
@@ -1186,6 +1185,14 @@ function showFriendlyDiagnostic({
   $("sql-diag-tech").open = false;
 
   $("sql-diag-bar").hidden = false;
+  if (diag.location) {
+    state.editor.setErrorLocation(diag.location, { focus: focusError });
+    requestAnimationFrame(() => {
+      if (state.lastDiagnostic?.location?.line === diag.location.line) {
+        state.editor._scrollLineIntoView(diag.location.line);
+      }
+    });
+  }
 }
 
 function hideSqlDiagnostic() {

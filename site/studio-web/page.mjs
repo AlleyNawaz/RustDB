@@ -206,9 +206,9 @@ export function renderWebStudioPage({ manifest, cssUrl, appUrl, workerUrl, manif
                 <pre class="ed-highlight" id="editor-highlight" aria-hidden="true"></pre>
                 <label class="sr-only" for="sql-editor">SQL editor</label>
                 <textarea class="ed-textarea" id="sql-editor" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="Write RustDB SQL here (Ctrl/Cmd+Enter runs current statement or selection, Ctrl/Cmd+Shift+Enter runs script)..."></textarea>
-                <div class="ac-popover" id="editor-autocomplete" hidden></div>
               </div>
             </div>
+            <div class="ac-popover" id="editor-autocomplete" hidden></div>
 
             <div class="sql-diag-bar" id="sql-diag-bar" role="alert" hidden>
               <div class="sql-diag-main">

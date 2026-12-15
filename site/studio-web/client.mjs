@@ -30,6 +30,10 @@ export class BrowserEngineClient {
     this.activeDbId = null;
     this.activeGeneration = 0;
     this.isTemporaryMode = false;
+    this.clientId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 
     this._channel =
       typeof BroadcastChannel !== "undefined"
@@ -37,6 +41,7 @@ export class BrowserEngineClient {
         : null;
     if (this._channel) {
       this._channel.addEventListener("message", (ev) => {
+        if (ev.data?.senderId && ev.data.senderId === this.clientId) return;
         if (typeof this.onExternalSync === "function") {
           this.onExternalSync(ev.data);
         }
@@ -181,6 +186,7 @@ export class BrowserEngineClient {
           manifestUrl: this.manifestUrl,
           expectedBuildId: this.expectedBuildId,
           pinnedAssets: this.pinnedAssets,
+          clientId: this.clientId,
         },
         { timeoutMs: 25000 }
       );

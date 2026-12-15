@@ -153,9 +153,10 @@ async function readLegacySnapshotIfPresent() {
 }
 
 export class IndexedDbDatabaseStore {
-  constructor() {
+  constructor({ senderId = null } = {}) {
     this.adapterName = "IndexedDB (RUSTDB01 snapshots)";
     this.persistent = true;
+    this._senderId = senderId;
     this._channel =
       typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(BROADCAST_CHANNEL_NAME) : null;
     this._activeLock = null; // { dbId, release }
@@ -164,7 +165,7 @@ export class IndexedDbDatabaseStore {
   broadcast(event) {
     if (!this._channel) return;
     try {
-      this._channel.postMessage({ ...event, ts: Date.now() });
+      this._channel.postMessage({ ...event, senderId: this._senderId, ts: Date.now() });
     } catch {
       /* ignore closed channel */
     }
