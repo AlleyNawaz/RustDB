@@ -12,6 +12,12 @@ import {
 } from "../../site/studio-web/sql-statements.mjs";
 import { formatSql } from "../../site/studio-web/formatter.mjs";
 import { buildFriendlyDiagnostic } from "../../site/studio-web/diagnostics.mjs";
+import {
+  computeSqlCompletions,
+  extractStatementAliases,
+  getVerifiedKeywords,
+  matchesShortcut,
+} from "../../site/studio-web/editor.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -233,4 +239,102 @@ test("beginner-friendly diagnostics generate targeted non-executing fixes and re
       assert.equal(fs.existsSync(target), true, `Doc link ${u} must exist in dist/`);
     }
   }
+});
+
+test("context-aware autocomplete resolves aliases, FK joins, CREATE TABLE templates, and verified capabilities only", () => {
+  const tables = [
+    {
+      name: "departments",
+      row_count: 3,
+      schema: {
+        columns: [
+          { name: "id", data_type: "INTEGER", primary_key: true },
+          { name: "name", data_type: "TEXT", primary_key: false },
+        ],
+      },
+    },
+    {
+      name: "students",
+      row_count: 10,
+      schema: {
+        columns: [
+          { name: "id", data_type: "INTEGER", primary_key: true },
+          { name: "full_name", data_type: "TEXT", primary_key: false },
+          {
+            name: "department_id",
+            data_type: "INTEGER",
+            primary_key: false,
+            foreign_key: { ref_table: "departments", ref_column: "id" },
+          },
+        ],
+      },
+    },
+  ];
+  const caps = ["sql.joins", "sql.aggregates", "sql.constraints_extended", "sql.transactions", "kv.core"];
+  const kw = getVerifiedKeywords(caps);
+
+  // 1. CREATE TABLE ali  -> suggests column definition template
+  const rCreate = computeSqlCompletions({
+    value: "CREATE TABLE ali ",
+    cursor: 17,
+    tables,
+    keywordSet: kw,
+    capabilities: caps,
+  });
+  assert.ok(rCreate.items.some((i) => i.kind === "template" && i.insertText.includes("INTEGER PRIMARY KEY")));
+
+  // 2. SELECT * FROM  -> suggests existing tables first
+  const rFrom = computeSqlCompletions({
+    value: "SELECT * FROM ",
+    cursor: 14,
+    tables,
+    keywordSet: kw,
+    capabilities: caps,
+  });
+  assert.equal(rFrom.items[0].kind, "table");
+  assert.ok(rFrom.items.some((i) => i.label === "students"));
+
+  // 3. Alias qualification: `SELECT s.` resolves to `students` columns
+  const aliasSql = "SELECT s. FROM students AS s;";
+  const aliases = extractStatementAliases(aliasSql, tables);
+  assert.equal(aliases.get("s"), "students");
+  const rAlias = computeSqlCompletions({
+    value: aliasSql,
+    cursor: 9,
+    tables,
+    keywordSet: kw,
+    capabilities: caps,
+  });
+  assert.ok(rAlias.items.some((i) => i.label === "full_name"));
+  assert.ok(rAlias.items.some((i) => i.label === "department_id"));
+
+  // 4. JOIN ON suggests real foreign key join pair
+  const joinSql = "SELECT * FROM students AS s INNER JOIN departments AS d ON ";
+  const rJoin = computeSqlCompletions({
+    value: joinSql,
+    cursor: joinSql.length,
+    tables,
+    keywordSet: kw,
+    capabilities: caps,
+  });
+  assert.ok(rJoin.items.some((i) => i.insertText === "s.department_id = d.id"));
+
+  // 5. Never suggests unsupported capabilities (e.g., when kv.core is absent, no KV templates)
+  const rNoKv = computeSqlCompletions({
+    value: "KV",
+    cursor: 2,
+    tables,
+    keywordSet: getVerifiedKeywords([]),
+    capabilities: [],
+  });
+  assert.equal(rNoKv.items.some((i) => i.label.startsWith("KV")), false);
+});
+
+test("shortcut matcher handles macOS Cmd, Windows/Linux Ctrl, Alt/Option, and Shift chords cleanly", () => {
+  assert.equal(matchesShortcut({ metaKey: true, ctrlKey: false, shiftKey: false, altKey: false, key: "Enter" }, "Mod+Enter"), true);
+  assert.equal(matchesShortcut({ metaKey: false, ctrlKey: true, shiftKey: false, altKey: false, key: "Enter" }, "Mod+Enter"), true);
+  assert.equal(matchesShortcut({ metaKey: true, ctrlKey: false, shiftKey: true, altKey: false, key: "Enter" }, "Mod+Enter"), false);
+  assert.equal(matchesShortcut({ metaKey: false, ctrlKey: false, shiftKey: false, altKey: true, key: "Enter" }, "Alt+Enter"), true);
+  assert.equal(matchesShortcut({ metaKey: true, ctrlKey: false, shiftKey: false, altKey: true, key: "Enter" }, "Mod+Alt+Enter"), true);
+  assert.equal(matchesShortcut({ metaKey: true, ctrlKey: false, shiftKey: true, altKey: false, key: "f" }, "Mod+Shift+F"), true);
 });
