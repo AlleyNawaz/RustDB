@@ -133,6 +133,94 @@ export function formatShortcutLabel(combo) {
 }
 
 /**
+ * Determine whether `offset` sits inside a SQL single-quoted string literal or `--` comment.
+ */
+export function isInsideStringOrComment(source, offset) {
+  const limit = Math.max(0, Math.min(offset, source.length));
+  let inString = false;
+  let inComment = false;
+  for (let i = 0; i < limit; i++) {
+    const ch = source[i];
+    if (inComment) {
+      if (ch === "\n") inComment = false;
+      continue;
+    }
+    if (inString) {
+      if (ch === "'") {
+        if (i + 1 < limit && source[i + 1] === "'") {
+          i++;
+        } else {
+          inString = false;
+        }
+      }
+      continue;
+    }
+    if (ch === "'") {
+      inString = true;
+    } else if (ch === "-" && i + 1 < limit && source[i + 1] === "-") {
+      inComment = true;
+      i++;
+    }
+  }
+  return inString || inComment;
+}
+
+/**
+ * Automatic parentheses completion helper for the SQL editor.
+ * - Typing `(` outside strings/comments inserts `()` with cursor centered, or wraps selected text.
+ * - Typing `)` directly before an existing `)` advances past it instead of duplicating.
+ * - Pressing Backspace between empty `()` deletes both parentheses cleanly.
+ */
+export function applyAutoParenEdit({ value, selectionStart, selectionEnd, key }) {
+  if (typeof value !== "string") return null;
+  if (isInsideStringOrComment(value, selectionStart)) return null;
+
+  if (key === "(") {
+    if (selectionStart !== selectionEnd) {
+      const selected = value.slice(selectionStart, selectionEnd);
+      return {
+        value: `${value.slice(0, selectionStart)}(${selected})${value.slice(selectionEnd)}`,
+        selectionStart: selectionStart + 1,
+        selectionEnd: selectionEnd + 1,
+      };
+    }
+    const nextCh = value[selectionStart] || "";
+    if (!nextCh || /[\s;,)]/.test(nextCh)) {
+      return {
+        value: `${value.slice(0, selectionStart)}()${value.slice(selectionEnd)}`,
+        selectionStart: selectionStart + 1,
+        selectionEnd: selectionStart + 1,
+      };
+    }
+    return null;
+  }
+
+  if (key === ")" && selectionStart === selectionEnd && value[selectionStart] === ")") {
+    return {
+      value,
+      selectionStart: selectionStart + 1,
+      selectionEnd: selectionStart + 1,
+    };
+  }
+
+  if (
+    key === "Backspace" &&
+    selectionStart === selectionEnd &&
+    selectionStart > 0 &&
+    value[selectionStart - 1] === "(" &&
+    value[selectionStart] === ")"
+  ) {
+    return {
+      value: `${value.slice(0, selectionStart - 1)}${value.slice(selectionStart + 1)}`,
+      selectionStart: selectionStart - 1,
+      selectionEnd: selectionStart - 1,
+    };
+  }
+
+  return null;
+}
+
+/**
  * Pure tokenizer for syntax highlighting (renders exclusively via DOM text nodes; zero innerHTML).
  */
 export function tokenizeForHighlight(source, keywordSet) {
@@ -759,6 +847,31 @@ export class SqlCodeEditor {
         if (ev.key === "Escape") {
           ev.preventDefault();
           this.closeAutocomplete();
+          return;
+        }
+      }
+
+      // Automatic parentheses completion outside strings and comments
+      if (
+        !ev.ctrlKey &&
+        !ev.metaKey &&
+        !ev.altKey &&
+        (ev.key === "(" || ev.key === ")" || ev.key === "Backspace")
+      ) {
+        const edit = applyAutoParenEdit({
+          value: this.textarea.value,
+          selectionStart: this.textarea.selectionStart,
+          selectionEnd: this.textarea.selectionEnd,
+          key: ev.key,
+        });
+        if (edit) {
+          ev.preventDefault();
+          this.textarea.value = edit.value;
+          this.textarea.selectionStart = edit.selectionStart;
+          this.textarea.selectionEnd = edit.selectionEnd;
+          this.render();
+          this._emitSelectionState();
+          if (typeof this.onChange === "function") this.onChange(this.textarea.value);
           return;
         }
       }

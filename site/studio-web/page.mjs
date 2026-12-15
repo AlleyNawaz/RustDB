@@ -24,7 +24,7 @@ export function renderWebStudioPage({ manifest, cssUrl, appUrl, workerUrl, manif
   <script src="/assets/theme-init.js"></script>
   <link rel="stylesheet" href="${escapeHtml(cssUrl)}">
 </head>
-<body data-studio-worker="${escapeHtml(workerUrl)}" data-studio-manifest="${escapeHtml(manifestUrl)}" data-studio-build="${escapeHtml(manifest.buildId)}">
+<body data-studio-worker="${escapeHtml(workerUrl)}" data-studio-manifest="${escapeHtml(manifestUrl)}" data-studio-build="${escapeHtml(manifest.buildId)}" data-studio-commit="${escapeHtml(manifest.shortCommit || manifest.commit.slice(0, 7))}" data-studio-commit-full="${escapeHtml(manifest.commit)}" data-studio-wasm="${escapeHtml(manifest.wasmUrl)}" data-studio-glue="${escapeHtml(manifest.glueUrl)}" data-studio-wasm-bytes="${escapeHtml(String(manifest.wasmBytes))}" data-studio-wasm-sha="${escapeHtml(manifest.wasmSha256)}">
   <a class="skip-link" href="#ide-main">Skip to SQL workspace</a>
 
   <div class="ide-root" id="ide-root">
@@ -289,19 +289,49 @@ export function renderWebStudioPage({ manifest, cssUrl, appUrl, workerUrl, manif
       </aside>
     </div>
 
-    <!-- Bottom Status Bar (28px) -->
+    <!-- Bottom Status Bar (Permanent Build & Runtime Indicator) -->
     <footer class="ide-statusbar" role="contentinfo">
       <div class="status-group">
-        <span class="status-strong" id="status-storage-mode">Storage: inspecting...</span>
+        <span class="status-strong" id="status-storage-mode">Storage: IndexedDB</span>
         <span id="status-generation">gen -</span>
         <span id="status-save-state">Idle</span>
       </div>
       <div class="status-group status-group-right">
-        <span id="status-engine-version">RustDB v${escapeHtml(manifest.engineVersion)}</span>
-        <span class="hide-mobile">Local browser engine · Ctrl/Cmd+K commands</span>
+        <span id="status-engine-version" class="mono">Engine v${escapeHtml(manifest.engineVersion)}</span>
+        <button type="button" class="status-link-btn mono" id="btn-build-info" aria-haspopup="dialog" aria-controls="dlg-build-info" title="Inspect application build, commit, runtime, and storage info">
+          Commit ${escapeHtml(manifest.shortCommit || manifest.commit.slice(0, 7))}
+        </button>
+        <span class="hide-mobile" id="status-runtime-label">Runtime: WebAssembly</span>
+        <button type="button" class="status-link-btn" id="btn-check-updates" title="Check whether a newer RustDB Web Studio deployment is live">Check for updates</button>
+        <button type="button" class="status-link-btn hide-mobile" id="btn-status-backup" title="Download verified .rdb backup of active database" disabled>Backup DB</button>
+        <span class="status-update-note" id="status-update-feedback" role="status" aria-live="polite"></span>
       </div>
     </footer>
   </div>
+
+  <!-- Dialog: Build & Runtime Information -->
+  <dialog class="ws-dialog" id="dlg-build-info" aria-labelledby="dlg-build-title">
+    <div class="dialog-head">
+      <h2 id="dlg-build-title">RustDB Web Studio Build Info</h2>
+      <button type="button" class="ws-btn ws-btn-ghost ws-btn-sm" data-close-dialog="dlg-build-info">Close</button>
+    </div>
+    <div class="dialog-body">
+      <dl class="insp-kv mono">
+        <dt>Engine version</dt><dd id="build-info-engine">${escapeHtml(manifest.engineVersion)}</dd>
+        <dt>Application commit</dt><dd id="build-info-commit">${escapeHtml(manifest.shortCommit || manifest.commit.slice(0, 7))}</dd>
+        <dt>Full commit SHA</dt><dd id="build-info-commit-full">${escapeHtml(manifest.commit)}</dd>
+        <dt>Build ID</dt><dd id="build-info-id">${escapeHtml(manifest.buildId)}</dd>
+        <dt>Runtime</dt><dd id="build-info-runtime">WebAssembly (dedicated worker)</dd>
+        <dt>Storage</dt><dd id="build-info-storage">IndexedDB</dd>
+        <dt>Update status</dt><dd id="build-info-update-state">Not checked yet</dd>
+      </dl>
+      <div class="toolbar-group">
+        <button type="button" class="ws-btn ws-btn-primary" id="btn-dlg-check-updates">Check for updates</button>
+        <button type="button" class="ws-btn" id="btn-dlg-backup-db">Backup database (.rdb)</button>
+      </div>
+      <p class="field-hint">Checking for updates fetches the latest deployment manifest without modifying your IndexedDB databases or unsaved SQL tabs.</p>
+    </div>
+  </dialog>
 
   <!-- Dialog: Database Manager -->
   <dialog class="ws-dialog" id="dlg-databases" aria-labelledby="dlg-db-title">
@@ -355,6 +385,7 @@ export function renderWebStudioPage({ manifest, cssUrl, appUrl, workerUrl, manif
       </div>
       <div class="dialog-foot">
         <button type="button" class="ws-btn" data-close-dialog="dlg-create-table">Cancel</button>
+        <button type="button" class="ws-btn" id="btn-wizard-insert-sql">Insert SQL into Editor</button>
         <button type="submit" class="ws-btn ws-btn-primary">Create Table</button>
       </div>
     </form>

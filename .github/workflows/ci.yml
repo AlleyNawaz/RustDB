@@ -78,5 +78,6 @@ jobs:
           curl --retry 10 --retry-connrefused --fail --silent --show-error http://127.0.0.1:4173/ --output /dev/null
           node scripts/browser-qa/studio-qa-matrix.mjs
           node scripts/browser-qa/studio-execution-modes.mjs
+          node scripts/browser-qa/studio-upgrade-and-repro.mjs
           node scripts/browser-qa/interactions.mjs
           node scripts/browser-qa/capture.mjs --out "$RUNNER_TEMP/rustdb-site-qa" --themes light,dark --strict

@@ -5,9 +5,18 @@
 import { PROTOCOL_VERSION, STARTUP_STATES, StudioError, hydrateStudioError } from "./protocol.mjs";
 
 export class BrowserEngineClient {
-  constructor({ workerUrl, manifestUrl, onStateChange = null, onExternalSync = null }) {
+  constructor({
+    workerUrl,
+    manifestUrl,
+    expectedBuildId = null,
+    pinnedAssets = null,
+    onStateChange = null,
+    onExternalSync = null,
+  }) {
     this.workerUrl = workerUrl;
     this.manifestUrl = manifestUrl;
+    this.expectedBuildId = expectedBuildId;
+    this.pinnedAssets = pinnedAssets;
     this.onStateChange = onStateChange;
     this.onExternalSync = onExternalSync;
 
@@ -166,7 +175,15 @@ export class BrowserEngineClient {
     this._spawnWorker();
     this.setState(STARTUP_STATES.INITIALIZING_ENGINE, "Compiling RustDB WebAssembly engine...");
     try {
-      const hello = await this.call("HELLO", { manifestUrl: this.manifestUrl }, { timeoutMs: 25000 });
+      const hello = await this.call(
+        "HELLO",
+        {
+          manifestUrl: this.manifestUrl,
+          expectedBuildId: this.expectedBuildId,
+          pinnedAssets: this.pinnedAssets,
+        },
+        { timeoutMs: 25000 }
+      );
       this.helloPayload = hello;
       this.setState(STARTUP_STATES.INSPECTING_STORAGE, "Inspecting browser storage...");
       return hello;

@@ -234,7 +234,7 @@ function buildActiveSnapshotSummary() {
   };
 }
 
-async function handleHello({ manifestUrl }) {
+async function handleHello({ manifestUrl, expectedBuildId = null, pinnedAssets = null }) {
   if (typeof WebAssembly === "undefined" || typeof WebAssembly.compile !== "function") {
     throw new StudioError(
       "wasm_unavailable",
@@ -255,7 +255,7 @@ async function handleHello({ manifestUrl }) {
   }
   let manifestResp;
   try {
-    manifestResp = await fetch(manifestUrl, { cache: "no-cache" });
+    manifestResp = await fetch(manifestUrl, { cache: "no-store" });
   } catch (err) {
     throw new StudioError(
       "manifest_fetch_failed",
@@ -294,21 +294,47 @@ async function handleHello({ manifestUrl }) {
     );
   }
 
+  // Protection against mixed assets from different deployments:
+  // If a newer deployment went live after this HTML shell loaded, boot coherently with
+  // the page's pinned Wasm/glue assets and report `updateAvailable` so the user can reload safely.
+  let updateAvailable = null;
+  let effectiveWasmUrl = manifest.wasmUrl;
+  let effectiveGlueUrl = manifest.glueUrl;
+  let effectiveWasmBytes = manifest.wasmBytes;
+  let effectiveWasmSha256 = manifest.wasmSha256;
+  if (expectedBuildId && manifest.buildId && manifest.buildId !== expectedBuildId) {
+    updateAvailable = {
+      currentBuildId: expectedBuildId,
+      latestBuildId: manifest.buildId,
+      latestCommit: manifest.shortCommit || String(manifest.commit || "").slice(0, 7),
+    };
+    if (
+      pinnedAssets &&
+      isSafePlaygroundAssetPath(pinnedAssets.wasmUrl) &&
+      isSafePlaygroundAssetPath(pinnedAssets.glueUrl)
+    ) {
+      effectiveWasmUrl = pinnedAssets.wasmUrl;
+      effectiveGlueUrl = pinnedAssets.glueUrl;
+      effectiveWasmBytes = Number(pinnedAssets.wasmBytes) || manifest.wasmBytes;
+      effectiveWasmSha256 = pinnedAssets.wasmSha256 || manifest.wasmSha256;
+    }
+  }
+
   // 2. Fetch and validate the compiled .wasm binary explicitly
   let wasmResp;
   try {
-    wasmResp = await fetch(manifest.wasmUrl, { cache: "force-cache" });
+    wasmResp = await fetch(effectiveWasmUrl, { cache: "force-cache" });
   } catch (err) {
     throw new StudioError(
       "wasm_fetch_failed",
-      `Failed to fetch WebAssembly binary (${manifest.wasmUrl}): ${err.message || err}`,
+      `Failed to fetch WebAssembly binary (${effectiveWasmUrl}): ${err.message || err}`,
       { category: "network" }
     );
   }
   if (!wasmResp.ok) {
     throw new StudioError(
       "wasm_http_error",
-      `WebAssembly binary request returned HTTP ${wasmResp.status} (${manifest.wasmUrl}).`,
+      `WebAssembly binary request returned HTTP ${wasmResp.status} (${effectiveWasmUrl}).`,
       { category: "http", httpStatus: wasmResp.status }
     );
   }
@@ -320,7 +346,7 @@ async function handleHello({ manifestUrl }) {
   if (looksLikeHtml(wasmBytes)) {
     throw new StudioError(
       "wasm_html_fallback",
-      `Server returned HTML instead of a WebAssembly binary at ${manifest.wasmUrl} (Content-Type: ${contentType || "missing"}). Check static routing and asset allowlist.`,
+      `Server returned HTML instead of a WebAssembly binary at ${effectiveWasmUrl} (Content-Type: ${contentType || "missing"}). Check static routing and asset allowlist.`,
       { category: "html_fallback", httpStatus: wasmResp.status }
     );
   }
@@ -328,22 +354,22 @@ async function handleHello({ manifestUrl }) {
   if (!hasWasmMagic(wasmBytes)) {
     throw new StudioError(
       "wasm_invalid_magic",
-      `File at ${manifest.wasmUrl} does not begin with WebAssembly magic bytes (00 61 73 6d).`,
+      `File at ${effectiveWasmUrl} does not begin with WebAssembly magic bytes (00 61 73 6d).`,
       { category: "wasm_magic" }
     );
   }
 
-  if (typeof manifest.wasmBytes === "number" && wasmBytes.length !== manifest.wasmBytes) {
+  if (typeof effectiveWasmBytes === "number" && wasmBytes.length !== effectiveWasmBytes) {
     throw new StudioError(
       "wasm_size_mismatch",
-      `WebAssembly binary size (${wasmBytes.length} bytes) does not match manifest (${manifest.wasmBytes} bytes). Reload the page to fetch a coherent build.`,
+      `WebAssembly binary size (${wasmBytes.length} bytes) does not match manifest (${effectiveWasmBytes} bytes). Reload the page to fetch a coherent build.`,
       { category: "abi_mismatch" }
     );
   }
 
-  if (typeof manifest.wasmSha256 === "string" && /^[0-9a-f]{64}$/i.test(manifest.wasmSha256)) {
+  if (typeof effectiveWasmSha256 === "string" && /^[0-9a-f]{64}$/i.test(effectiveWasmSha256)) {
     const actualSha = await computeSha256Hex(wasmBytes);
-    if (actualSha && actualSha !== manifest.wasmSha256.toLowerCase()) {
+    if (actualSha && actualSha !== effectiveWasmSha256.toLowerCase()) {
       throw new StudioError(
         "wasm_hash_mismatch",
         `WebAssembly binary SHA-256 digest does not match build manifest. Reload the page to fetch a coherent build.`,
@@ -372,11 +398,11 @@ async function handleHello({ manifestUrl }) {
   // 4. Import exact wasm-bindgen glue module and instantiate via generated contract
   let importedGlue;
   try {
-    importedGlue = await import(/* @vite-ignore */ manifest.glueUrl);
+    importedGlue = await import(/* @vite-ignore */ effectiveGlueUrl);
   } catch (err) {
     throw new StudioError(
       "glue_import_failed",
-      `Failed to load WebAssembly JS bindings (${manifest.glueUrl}): ${err.message || err}`,
+      `Failed to load WebAssembly JS bindings (${effectiveGlueUrl}): ${err.message || err}`,
       { category: "network" }
     );
   }
@@ -438,6 +464,7 @@ async function handleHello({ manifestUrl }) {
     initMs,
     wasmBytes: wasmBytes.length,
     mimeWarning,
+    updateAvailable,
     storageAvailable,
     storageError,
     storageMode: storageAvailable ? "indexeddb" : "unavailable",

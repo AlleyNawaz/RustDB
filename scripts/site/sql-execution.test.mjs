@@ -13,6 +13,7 @@ import {
 import { formatSql } from "../../site/studio-web/formatter.mjs";
 import { buildFriendlyDiagnostic } from "../../site/studio-web/diagnostics.mjs";
 import {
+  applyAutoParenEdit,
   computeSqlCompletions,
   extractStatementAliases,
   getVerifiedKeywords,
@@ -211,8 +212,11 @@ test("beginner-friendly diagnostics generate targeted non-executing fixes and re
   });
 
   assert.equal(diag.location.line, 3);
-  assert.match(diag.title, /CREATE TABLE/i);
-  assert.match(diag.suggestedSql, /CREATE TABLE ali \(/);
+  assert.equal(diag.title, "Your table needs column definitions.");
+  assert.equal(diag.suggestedSql, "CREATE TABLE ali (\n    id INTEGER PRIMARY KEY\n);");
+  assert.equal(diag.action?.kind, "define_columns");
+  assert.equal(diag.action?.label, "Define Columns");
+  assert.equal(diag.action?.tableName, "ali");
   assert.equal(diag.applyFix.startOffset, bad.startOffset);
   assert.equal(diag.applyFix.endOffset, bad.endOffset);
   assert.equal(diag.title.includes("\u2014"), false);
@@ -337,4 +341,52 @@ test("shortcut matcher handles macOS Cmd, Windows/Linux Ctrl, Alt/Option, and Sh
   assert.equal(matchesShortcut({ metaKey: false, ctrlKey: false, shiftKey: false, altKey: true, key: "Enter" }, "Alt+Enter"), true);
   assert.equal(matchesShortcut({ metaKey: true, ctrlKey: false, shiftKey: false, altKey: true, key: "Enter" }, "Mod+Alt+Enter"), true);
   assert.equal(matchesShortcut({ metaKey: true, ctrlKey: false, shiftKey: true, altKey: false, key: "f" }, "Mod+Shift+F"), true);
+});
+
+test("automatic parentheses completion inserts, skips, wraps, deletes empty pairs, and ignores strings/comments", () => {
+  // Insert matching ()
+  const r1 = applyAutoParenEdit({
+    value: "CREATE TABLE t ",
+    selectionStart: 15,
+    selectionEnd: 15,
+    key: "(",
+  });
+  assert.deepEqual(r1, { value: "CREATE TABLE t ()", selectionStart: 16, selectionEnd: 16 });
+
+  // Skip over existing )
+  const r2 = applyAutoParenEdit({
+    value: "CREATE TABLE t (id INTEGER)",
+    selectionStart: 26,
+    selectionEnd: 26,
+    key: ")",
+  });
+  assert.deepEqual(r2, { value: "CREATE TABLE t (id INTEGER)", selectionStart: 27, selectionEnd: 27 });
+
+  // Backspace deletes empty pair ()
+  const r3 = applyAutoParenEdit({
+    value: "CREATE TABLE t ()",
+    selectionStart: 16,
+    selectionEnd: 16,
+    key: "Backspace",
+  });
+  assert.deepEqual(r3, { value: "CREATE TABLE t ", selectionStart: 15, selectionEnd: 15 });
+
+  // Wrap selection
+  const r4 = applyAutoParenEdit({
+    value: "SELECT a + b FROM t;",
+    selectionStart: 7,
+    selectionEnd: 12,
+    key: "(",
+  });
+  assert.deepEqual(r4, { value: "SELECT (a + b) FROM t;", selectionStart: 8, selectionEnd: 13 });
+
+  // Ignore inside string literal and -- comment
+  assert.equal(
+    applyAutoParenEdit({ value: "SELECT 'hello ", selectionStart: 14, selectionEnd: 14, key: "(" }),
+    null
+  );
+  assert.equal(
+    applyAutoParenEdit({ value: "-- note ", selectionStart: 8, selectionEnd: 8, key: "(" }),
+    null
+  );
 });
