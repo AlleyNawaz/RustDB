@@ -1,9 +1,10 @@
 use rustdb_engine::{
-    DbError, Engine, ErrorKind, NativeFileStore, QueryResult, SNAPSHOT_MAGIC, SNAPSHOT_VERSION,
-    TableSchema, UniversityService, Value, decode_snapshot, inspect_snapshot_bytes, parse_sql,
+    DbError, Engine, ErrorKind, MAX_SCRIPT_BYTES, MAX_SNAPSHOT_BYTES, NativeFileStore, QueryResult,
+    SNAPSHOT_MAGIC, SNAPSHOT_VERSION, TableSchema, UniversityService, Value, decode_snapshot,
+    inspect_snapshot_bytes, parse_sql,
 };
 use std::env;
-use std::io::{self, BufRead, IsTerminal, Write};
+use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -164,8 +165,10 @@ fn run_command(args: &[String]) -> Result<(), CliError> {
                     "Usage: rustdb-cli script <db_path> <script_file>",
                 ));
             }
-            let sql_script = std::fs::read_to_string(&args[2]).map_err(|e| {
-                CliError::storage(format!("Failed to read script '{}': {e}", args[2]))
+            let script_bytes =
+                read_bounded_regular_file(Path::new(&args[2]), MAX_SCRIPT_BYTES, "SQL script")?;
+            let sql_script = String::from_utf8(script_bytes).map_err(|_| {
+                CliError::storage(format!("Script '{}' is not valid UTF-8", args[2]))
             })?;
             let store = NativeFileStore::open(&args[1]).map_err(CliError::from_db)?;
             let mut engine = Engine::open(store).map_err(CliError::from_db)?;
@@ -327,21 +330,27 @@ fn run_doctor(db_path: Option<&str>) -> Result<(), CliError> {
     };
 
     let path = Path::new(path_str);
-    if !path.exists() {
+    let meta = std::fs::symlink_metadata(path).map_err(|e| {
+        if e.kind() == io::ErrorKind::NotFound {
+            CliError::storage(format!(
+                "Database file '{path_str}' does not exist (doctor never creates files)"
+            ))
+        } else {
+            CliError::storage(format!("Cannot inspect metadata for '{path_str}': {e}"))
+        }
+    })?;
+    if meta.file_type().is_symlink() {
         return Err(CliError::storage(format!(
-            "Database file '{path_str}' does not exist (doctor never creates files)"
+            "Refusing to inspect symbolic link '{path_str}'"
         )));
     }
-    let meta = std::fs::metadata(path)
-        .map_err(|e| CliError::storage(format!("Cannot inspect metadata for '{path_str}': {e}")))?;
     if !meta.is_file() {
         return Err(CliError::storage(format!(
             "Path '{path_str}' is not a regular file"
         )));
     }
 
-    let bytes = std::fs::read(path)
-        .map_err(|e| CliError::storage(format!("Cannot read '{path_str}': {e}")))?;
+    let bytes = read_bounded_regular_file(path, MAX_SNAPSHOT_BYTES, "Database file")?;
     let info = inspect_snapshot_bytes(&bytes).map_err(CliError::from_db)?;
     let db = decode_snapshot(&bytes).map_err(CliError::from_db)?;
     let total_rows: usize = db.tables().map(|t| t.rows.len()).sum();
@@ -364,6 +373,47 @@ fn run_doctor(db_path: Option<&str>) -> Result<(), CliError> {
     );
     println!("Status: OK");
     Ok(())
+}
+
+fn read_bounded_regular_file(
+    path: &Path,
+    max_bytes: usize,
+    label: &str,
+) -> Result<Vec<u8>, CliError> {
+    let meta = std::fs::symlink_metadata(path).map_err(|e| {
+        CliError::storage(format!("Cannot inspect {label} '{}': {e}", path.display()))
+    })?;
+    if meta.file_type().is_symlink() {
+        return Err(CliError::storage(format!(
+            "Refusing to read symbolic link '{}' for {label}",
+            path.display()
+        )));
+    }
+    if !meta.is_file() {
+        return Err(CliError::storage(format!(
+            "{label} '{}' is not a regular file",
+            path.display()
+        )));
+    }
+    if meta.len() > max_bytes as u64 {
+        return Err(CliError::storage(format!(
+            "{label} '{}' exceeds maximum allowed size of {max_bytes} bytes",
+            path.display()
+        )));
+    }
+    let file = std::fs::File::open(path)
+        .map_err(|e| CliError::storage(format!("Cannot open {label} '{}': {e}", path.display())))?;
+    let mut bytes = Vec::new();
+    file.take(max_bytes as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| CliError::storage(format!("Cannot read {label} '{}': {e}", path.display())))?;
+    if bytes.len() > max_bytes {
+        return Err(CliError::storage(format!(
+            "{label} '{}' exceeds maximum allowed size of {max_bytes} bytes",
+            path.display()
+        )));
+    }
+    Ok(bytes)
 }
 
 fn run_repl(db_path: &str) -> Result<(), CliError> {
