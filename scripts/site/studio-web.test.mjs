@@ -41,13 +41,19 @@ test("identifier validation and sanitization enforce strict RustDB identifier gr
   assert.equal(isValidIdentifier("_user_2026"), true);
   assert.equal(isValidIdentifier("2bad"), false);
   assert.equal(isValidIdentifier("a; DROP TABLE x"), false);
+  assert.equal(isValidIdentifier("select"), false);
+  assert.equal(isValidIdentifier("TABLE"), false);
+  assert.equal(isValidIdentifier("order"), false);
   assert.equal(sanitizeIdentifier("My Sheet (2026)!", "t"), "my_sheet_2026");
   assert.equal(sanitizeIdentifier("123", "tbl"), "tbl_123");
+  assert.equal(sanitizeIdentifier("select", "col"), "col_select");
+  assert.equal(sanitizeIdentifier("ORDER", "col"), "col_order");
 });
 
-test("SQL literal formatting escapes quotes safely and preserves exact integers", () => {
+test("SQL literal formatting escapes quotes safely, rejects NUL bytes, and preserves exact integers", () => {
   assert.equal(formatWireLiteral({ type: "null" }), "NULL");
   assert.equal(sqlQuoteText("O'Reilly"), "'O''Reilly'");
+  assert.throws(() => sqlQuoteText("bad\0text"), /NUL/);
   assert.equal(formatWireLiteral({ type: "text", value: "O'Reilly" }), "'O''Reilly'");
   assert.equal(formatWireLiteral({ type: "boolean", value: true }), "TRUE");
   assert.equal(formatWireLiteral({ type: "boolean", value: false }), "FALSE");
@@ -69,11 +75,17 @@ test("CSV serializer neutralizes spreadsheet formula injection when enabled", ()
   const rows = [
     [{ type: "integer", value: 1 }, { type: "text", value: "=SUM(A1:A2)" }],
     [{ type: "integer", value: 2 }, { type: "text", value: "@cmd" }],
-    [{ type: "integer", value: 3 }, { type: "text", value: "safe, value" }],
+    [{ type: "integer", value: 3 }, { type: "text", value: "  +1+1" }],
+    [{ type: "integer", value: 4 }, { type: "text", value: "\t-2" }],
+    [{ type: "integer", value: 5 }, { type: "text", value: "\n=HYPERLINK(\"https://example.com\")" }],
+    [{ type: "integer", value: 6 }, { type: "text", value: "safe, value" }],
   ];
   const safeCsv = serializeRowsToCsv(columns, rows, { spreadsheetSafe: true });
   assert.match(safeCsv, /"'=SUM\(A1:A2\)"|'=SUM\(A1:A2\)/);
   assert.match(safeCsv, /'@cmd/);
+  assert.match(safeCsv, /'  \+1\+1/);
+  assert.match(safeCsv, /'\t-2/);
+  assert.match(safeCsv, /"'\n=HYPERLINK/);
   assert.match(safeCsv, /"safe, value"/);
 });
 
@@ -155,4 +167,52 @@ test("built dist/playground/ manifest, Wasm magic, and native-server isolation i
     assert.equal(content.includes("/api/status"), false, `${rel} must never reference /api/status`);
     assert.equal(content.includes("127.0.0.1:7878"), false, `${rel} must never reference localhost native server`);
   }
+
+  // Zero innerHTML sinks across client-side runtime JavaScript bundles
+  const jsToCheck = [
+    path.join(ROOT, "site/assets/site.js"),
+    path.join(ROOT, "dist", manifest.appUrl.slice(1)),
+    path.join(ROOT, "dist", manifest.workerUrl.slice(1)),
+  ];
+  for (const jsPath of jsToCheck) {
+    const src = fs.readFileSync(jsPath, "utf8");
+    assert.equal(/\binnerHTML\b/.test(src), false, `${path.relative(ROOT, jsPath)} must not use innerHTML`);
+  }
+
+  // Worker manifest SHA-256 verification and strict message allowlist are built into worker bundle
+  const workerSrc = fs.readFileSync(path.join(ROOT, "dist", manifest.workerUrl.slice(1)), "utf8");
+  assert.match(workerSrc, /wasmSha256/);
+  assert.match(workerSrc, /wasm_hash_mismatch/);
+  assert.match(workerSrc, /protocol_mismatch/);
+  assert.match(workerSrc, /unsupported_operation/);
+  assert.match(workerSrc, /limit_exceeded/);
+});
+
+test("vercel.json enforces complete security headers and worker-scoped CSP", () => {
+  const vercel = JSON.parse(fs.readFileSync(path.join(ROOT, "vercel.json"), "utf8"));
+  const globalRule = (vercel.headers || []).find((h) => h.source === "/(.*)");
+  assert.ok(globalRule, "vercel.json must contain a global /(.*) header rule");
+  const hdrs = Object.fromEntries(globalRule.headers.map((h) => [h.key.toLowerCase(), h.value]));
+
+  assert.equal(hdrs["x-content-type-options"], "nosniff");
+  assert.equal(hdrs["x-frame-options"], "DENY");
+  assert.equal(hdrs["referrer-policy"], "no-referrer");
+  assert.match(hdrs["strict-transport-security"] || "", /max-age=63072000/);
+  assert.match(hdrs["permissions-policy"] || "", /camera=\(\)/);
+  assert.equal(hdrs["cross-origin-opener-policy"], "same-origin");
+  assert.equal(hdrs["cross-origin-resource-policy"], "same-origin");
+  assert.match(hdrs["content-security-policy"] || "", /object-src 'none'/);
+  assert.match(hdrs["content-security-policy"] || "", /frame-ancestors 'none'/);
+  assert.match(hdrs["content-security-policy"] || "", /'wasm-unsafe-eval'/);
+  assert.equal((hdrs["content-security-policy"] || "").includes("'unsafe-inline'"), false);
+  assert.equal((hdrs["content-security-policy"] || "").includes("'unsafe-eval'"), false);
+
+  const workerRule = (vercel.headers || []).find((h) => h.source.includes("worker"));
+  assert.ok(workerRule, "vercel.json must configure an explicit CSP rule for the Wasm worker script");
+  const workerCsp = Object.fromEntries(workerRule.headers.map((h) => [h.key.toLowerCase(), h.value]))[
+    "content-security-policy"
+  ];
+  assert.match(workerCsp || "", /default-src 'self'/);
+  assert.match(workerCsp || "", /'wasm-unsafe-eval'/);
+  assert.match(workerCsp || "", /object-src 'none'/);
 });

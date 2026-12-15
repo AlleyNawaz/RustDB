@@ -48,14 +48,54 @@ impl AppState {
 }
 
 fn generate_session_token() -> String {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let pid = std::process::id() as u128;
-    // Mix process ID and high-resolution clock into a hex session token (local loopback anti-CSRF).
-    let mixed = nanos ^ (pid << 64) ^ 0x9e37_79b9_7f4a_7c15_u128;
-    format!("{mixed:032x}")
+    let mut bytes = [0u8; 16];
+    let mut filled = false;
+
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        if let Ok(mut f) = std::fs::File::open("/dev/urandom")
+            && f.read_exact(&mut bytes).is_ok()
+        {
+            filled = true;
+        }
+    }
+
+    if !filled {
+        use std::collections::hash_map::RandomState;
+        use std::hash::{BuildHasher, Hasher};
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let pid = u64::from(std::process::id());
+        let mut h1 = RandomState::new().build_hasher();
+        h1.write_u128(nanos);
+        h1.write_u64(pid);
+        let mut h2 = RandomState::new().build_hasher();
+        h2.write_u64(pid);
+        h2.write_u128(nanos ^ 0x9e37_79b9_7f4a_7c15_u128);
+        bytes[..8].copy_from_slice(&h1.finish().to_le_bytes());
+        bytes[8..].copy_from_slice(&h2.finish().to_le_bytes());
+    }
+
+    let mut out = String::with_capacity(32);
+    for b in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    out
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
 }
 
 /// Builds the complete local loopback workbench router with Host/Origin/CSRF protection.
@@ -110,59 +150,74 @@ async fn security_guard_middleware(
     req: Request,
     next: Next,
 ) -> Response {
-    // 1. Validate Host header is loopback only (protects against DNS rebinding).
-    if let Some(host) = req
+    // 1. Validate Host header is strictly loopback only (protects against DNS rebinding).
+    let host_valid = match req.headers().get(header::HOST) {
+        Some(raw) => raw.to_str().ok().is_some_and(is_loopback_host),
+        None => req.version() < axum::http::Version::HTTP_11,
+    };
+    if !host_valid {
+        return error_response(
+            StatusCode::FORBIDDEN,
+            DbError::new(
+                ErrorKind::PermissionDenied,
+                "Rejected missing or non-loopback Host header",
+            ),
+        );
+    }
+
+    // 2. Reject browser-signaled cross-site requests on all endpoints.
+    if let Some(fetch_site) = req
         .headers()
-        .get(header::HOST)
+        .get("sec-fetch-site")
         .and_then(|v| v.to_str().ok())
-        && !is_loopback_host(host)
+        && fetch_site.eq_ignore_ascii_case("cross-site")
     {
         return error_response(
             StatusCode::FORBIDDEN,
             DbError::new(
                 ErrorKind::PermissionDenied,
-                "Rejected non-loopback Host header",
+                "Cross-site requests to the local RustDB server are not permitted",
             ),
         );
     }
 
+    // 3. Reject non-loopback Origin header on all /api/ routes and all mutating requests.
+    let is_api = req.uri().path().starts_with("/api/");
     let is_mutation = matches!(
         *req.method(),
         Method::POST | Method::PUT | Method::DELETE | Method::PATCH
     );
-
-    if is_mutation {
-        // 2. Reject cross-origin mutations.
-        if let Some(origin) = req
-            .headers()
-            .get(header::ORIGIN)
-            .and_then(|v| v.to_str().ok())
-            && !is_loopback_origin(origin)
-        {
+    if (is_api || is_mutation)
+        && let Some(raw_origin) = req.headers().get(header::ORIGIN)
+    {
+        let origin_ok = raw_origin.to_str().ok().is_some_and(is_loopback_origin);
+        if !origin_ok {
             return error_response(
                 StatusCode::FORBIDDEN,
                 DbError::new(
                     ErrorKind::PermissionDenied,
-                    "Cross-origin write requests are not permitted",
+                    "Cross-origin requests are not permitted",
                 ),
             );
         }
+    }
 
-        // 3. Verify per-session anti-CSRF token on API write endpoints.
-        if req.uri().path().starts_with("/api/") {
-            let provided = req
-                .headers()
-                .get("x-rustdb-token")
-                .and_then(|v| v.to_str().ok());
-            if provided != Some(state.csrf_token.as_str()) {
-                return error_response(
-                    StatusCode::FORBIDDEN,
-                    DbError::new(
-                        ErrorKind::PermissionDenied,
-                        "Missing or invalid local session token (X-RustDB-Token)",
-                    ),
-                );
-            }
+    // 4. Verify per-session CSPRNG anti-CSRF token (constant-time) on API write endpoints.
+    if is_mutation && is_api {
+        let provided = req
+            .headers()
+            .get("x-rustdb-token")
+            .and_then(|v| v.to_str().ok());
+        let valid =
+            provided.is_some_and(|p| constant_time_eq(p.as_bytes(), state.csrf_token.as_bytes()));
+        if !valid {
+            return error_response(
+                StatusCode::FORBIDDEN,
+                DbError::new(
+                    ErrorKind::PermissionDenied,
+                    "Missing or invalid local session token (X-RustDB-Token)",
+                ),
+            );
         }
     }
 
@@ -174,17 +229,53 @@ async fn security_guard_middleware(
     );
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        header::HeaderName::from_static("cross-origin-resource-policy"),
+        HeaderValue::from_static("same-origin"),
+    );
+    headers.insert(
+        header::HeaderName::from_static("cross-origin-opener-policy"),
+        HeaderValue::from_static("same-origin"),
+    );
+    headers.insert(
+        header::HeaderName::from_static("permissions-policy"),
+        HeaderValue::from_static("geolocation=(), camera=(), microphone=(), payment=()"),
+    );
+    headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
-            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'",
+            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
         ),
     );
     resp
 }
 
+fn is_valid_port(port: &str) -> bool {
+    !port.is_empty()
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && matches!(port.parse::<u16>(), Ok(1..=65535))
+}
+
 fn is_loopback_host(host: &str) -> bool {
-    let bare = host.split(':').next().unwrap_or("");
-    matches!(bare, "127.0.0.1" | "localhost" | "[::1]")
+    if host.is_empty()
+        || host
+            .bytes()
+            .any(|b| b <= 0x20 || b == b'@' || b == b'/' || b == b'\\')
+    {
+        return false;
+    }
+    if let Some(rest) = host.strip_prefix("[::1]") {
+        return rest.is_empty() || rest.strip_prefix(':').is_some_and(is_valid_port);
+    }
+    let (name, port) = match host.split_once(':') {
+        Some((n, p)) => (n, Some(p)),
+        None => (host, None),
+    };
+    let name_ok = name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost");
+    name_ok && port.is_none_or(is_valid_port)
 }
 
 fn is_loopback_origin(origin: &str) -> bool {
@@ -195,6 +286,19 @@ fn is_loopback_origin(origin: &str) -> bool {
         return false;
     };
     is_loopback_host(rest)
+}
+
+fn sanitize_download_filename(raw: &str) -> String {
+    let clean: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        .take(80)
+        .collect();
+    if clean.is_empty() || clean.starts_with('.') {
+        "rustdb.rdb".to_string()
+    } else {
+        clean
+    }
 }
 
 async fn serve_index(State(state): State<AppState>) -> Response {
@@ -859,7 +963,8 @@ async fn get_backup_download(State(state): State<AppState>) -> Response {
         return db_err_response(err);
     }
 
-    let filename = format!("backup-{}", state.db_label);
+    let safe_label = sanitize_download_filename(&state.db_label);
+    let filename = format!("backup-{safe_label}");
     let disposition = format!("attachment; filename=\"{filename}\"");
     Response::builder()
         .status(StatusCode::OK)

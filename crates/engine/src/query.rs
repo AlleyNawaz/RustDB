@@ -5,7 +5,7 @@ use crate::ast::{
 use crate::catalog::{Database, Row};
 use crate::error::{DbError, ErrorKind};
 use crate::executor::QueryResult;
-use crate::types::{DataType, MAX_RESULT_ROWS, OrdValue, Value};
+use crate::types::{DataType, MAX_JOIN_PROBES, MAX_RESULT_ROWS, OrdValue, Value};
 use crate::validate::{
     BoundPredicate, ScopedSchema, TriBool, compare_values_tri, eval_predicate,
     extract_pk_point_lookup, validate_predicate_scoped,
@@ -902,6 +902,7 @@ pub fn execute_select_query(
         let mut rows: Vec<Row> = base_table.rows.clone();
         let mut total_scanned = base_table.rows.len();
         let max_intermediate = MAX_RESULT_ROWS * 4;
+        let mut join_probes = 0usize;
 
         for join in &plan.joins {
             let right_table = db.get_table(&join.table_name).unwrap();
@@ -926,6 +927,15 @@ pub fn execute_select_query(
                         && let Some(candidates) = hash_map.get(lk)
                     {
                         for rrow in candidates {
+                            join_probes = join_probes.saturating_add(1);
+                            if join_probes > MAX_JOIN_PROBES {
+                                return Err(DbError::new(
+                                    ErrorKind::LimitExceeded,
+                                    format!(
+                                        "JOIN exceeded bounded probe budget of {MAX_JOIN_PROBES} candidate pairs"
+                                    ),
+                                ));
+                            }
                             let mut combined =
                                 Vec::with_capacity(lrow.values.len() + rrow.values.len());
                             combined.extend_from_slice(&lrow.values);
@@ -951,6 +961,14 @@ pub fn execute_select_query(
                         combined.extend_from_slice(&lrow.values);
                         combined.resize(lrow.values.len() + join.right_col_count, Value::Null);
                         next_rows.push(Row::new(combined));
+                        if next_rows.len() > max_intermediate {
+                            return Err(DbError::new(
+                                ErrorKind::LimitExceeded,
+                                format!(
+                                    "JOIN intermediate output exceeded bounded limit of {max_intermediate} rows"
+                                ),
+                            ));
+                        }
                     }
                 }
             } else {
@@ -958,6 +976,15 @@ pub fn execute_select_query(
                 for lrow in &rows {
                     let mut matched_any = false;
                     for rrow in &right_table.rows {
+                        join_probes = join_probes.saturating_add(1);
+                        if join_probes > MAX_JOIN_PROBES {
+                            return Err(DbError::new(
+                                ErrorKind::LimitExceeded,
+                                format!(
+                                    "JOIN exceeded bounded probe budget of {MAX_JOIN_PROBES} candidate pairs"
+                                ),
+                            ));
+                        }
                         let mut combined =
                             Vec::with_capacity(lrow.values.len() + rrow.values.len());
                         combined.extend_from_slice(&lrow.values);
@@ -982,6 +1009,14 @@ pub fn execute_select_query(
                         combined.extend_from_slice(&lrow.values);
                         combined.resize(lrow.values.len() + join.right_col_count, Value::Null);
                         next_rows.push(Row::new(combined));
+                        if next_rows.len() > max_intermediate {
+                            return Err(DbError::new(
+                                ErrorKind::LimitExceeded,
+                                format!(
+                                    "JOIN intermediate output exceeded bounded limit of {max_intermediate} rows"
+                                ),
+                            ));
+                        }
                     }
                 }
             }

@@ -473,8 +473,32 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Database, DbError> {
                 None
             };
             let foreign_key = if is_v2 && (constraint_bits & V2_COL_FK_BIT) != 0 {
-                let ref_table = body.read_string(MAX_IDENTIFIER_BYTES, "FK ref table")?;
-                let ref_column = body.read_string(MAX_IDENTIFIER_BYTES, "FK ref column")?;
+                let raw_ref_table = body.read_string(MAX_IDENTIFIER_BYTES, "FK ref table")?;
+                let ref_table = canonicalize_identifier(&raw_ref_table).map_err(|err| {
+                    DbError::new(
+                        ErrorKind::StorageCorrupt,
+                        format!("Invalid FK ref table in snapshot: {}", err.message),
+                    )
+                })?;
+                if ref_table != raw_ref_table {
+                    return Err(DbError::new(
+                        ErrorKind::StorageCorrupt,
+                        format!("Non-canonical FK ref table '{raw_ref_table}' in snapshot"),
+                    ));
+                }
+                let raw_ref_col = body.read_string(MAX_IDENTIFIER_BYTES, "FK ref column")?;
+                let ref_column = canonicalize_identifier(&raw_ref_col).map_err(|err| {
+                    DbError::new(
+                        ErrorKind::StorageCorrupt,
+                        format!("Invalid FK ref column in snapshot: {}", err.message),
+                    )
+                })?;
+                if ref_column != raw_ref_col {
+                    return Err(DbError::new(
+                        ErrorKind::StorageCorrupt,
+                        format!("Non-canonical FK ref column '{raw_ref_col}' in snapshot"),
+                    ));
+                }
                 let on_delete_tag = body.read_u8("FK on_delete action")?;
                 let on_delete = match on_delete_tag {
                     ON_DELETE_RESTRICT_TAG => OnDeleteAction::Restrict,
@@ -607,6 +631,12 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Database, DbError> {
             let key = body.read_string(MAX_TEXT_BYTES, "kv key")?;
             let value = body.read_string(MAX_TEXT_BYTES, "kv value")?;
             let expires_at_ms = body.read_i64("kv expires_at_ms")?;
+            if expires_at_ms < 0 {
+                return Err(DbError::new(
+                    ErrorKind::StorageCorrupt,
+                    format!("Negative KV expiration timestamp ({expires_at_ms}) in snapshot"),
+                ));
+            }
             db.kv_set(key, value, expires_at_ms).map_err(|err| {
                 DbError::new(
                     ErrorKind::StorageCorrupt,
@@ -780,6 +810,12 @@ impl<'a> ByteReader<'a> {
             ));
         }
         let raw = self.read_exact(len, label)?;
+        if raw.contains(&0) {
+            return Err(DbError::new(
+                ErrorKind::StorageCorrupt,
+                format!("NUL byte is not permitted in {label}"),
+            ));
+        }
         std::str::from_utf8(raw)
             .map(ToOwned::to_owned)
             .map_err(|_| {

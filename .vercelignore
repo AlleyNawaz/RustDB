@@ -11,6 +11,7 @@
 /docs/
 /scripts/check-release.sh
 /scripts/package-release.sh
+/scripts/security/
 /benchmarks/run.sh
 /benchmarks/README.md
 /runtime/
@@ -19,6 +20,7 @@
 /.github/
 /crates/*/Cargo.toml
 Cargo.lock
+deny.toml
 *.rdb
 *.rdb.lock
 *.rdb.tmp*

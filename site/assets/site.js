@@ -195,27 +195,43 @@
     return indexPromise;
   }
 
-  function escapeHtml(s) {
-    return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-  }
-
-  function excerpt(doc, terms) {
-    const body = doc.body;
-    const lower = doc._body;
+  function appendHighlightedExcerpt(parent, doc, terms) {
+    const body = doc.body || "";
+    const lower = doc._body || "";
     let pos = -1;
     for (const t of terms) {
       pos = lower.indexOf(t);
       if (pos >= 0) break;
     }
-    if (pos < 0) return escapeHtml(doc.description);
-    const start = Math.max(0, pos - 60);
-    let text = (start > 0 ? "..." : "") + body.slice(start, start + 170) + "...";
-    text = escapeHtml(text);
-    for (const t of terms) {
-      const re = new RegExp(`(${t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})`, "gi");
-      text = text.replace(re, "<mark>$1</mark>");
+    if (pos < 0) {
+      parent.textContent = doc.description || "";
+      return;
     }
-    return text;
+    const start = Math.max(0, pos - 60);
+    const snippet = (start > 0 ? "..." : "") + body.slice(start, start + 170) + "...";
+    const escapedTerms = terms
+      .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .filter(Boolean);
+    if (!escapedTerms.length) {
+      parent.textContent = snippet;
+      return;
+    }
+    const re = new RegExp(`(${escapedTerms.join("|")})`, "gi");
+    let lastIndex = 0;
+    let match;
+    while ((match = re.exec(snippet)) !== null) {
+      if (match.index > lastIndex) {
+        parent.appendChild(document.createTextNode(snippet.slice(lastIndex, match.index)));
+      }
+      const mark = document.createElement("mark");
+      mark.textContent = match[0];
+      parent.appendChild(mark);
+      lastIndex = match.index + match[0].length;
+      if (match[0].length === 0) break;
+    }
+    if (lastIndex < snippet.length) {
+      parent.appendChild(document.createTextNode(snippet.slice(lastIndex)));
+    }
   }
 
   function search(q) {
@@ -236,7 +252,7 @@
       if (all && score) scored.push({ doc, score });
     }
     scored.sort((a, b) => b.score - a.score);
-    return scored.slice(0, 8).map((s) => ({ ...s.doc, _excerpt: excerpt(s.doc, terms) }));
+    return scored.slice(0, 8).map((s) => ({ ...s.doc, _terms: terms }));
   }
 
   function setActive(i) {
@@ -252,7 +268,7 @@
   }
 
   function render(q) {
-    list.innerHTML = "";
+    list.textContent = "";
     active = -1;
     input.removeAttribute("aria-activedescendant");
     if (q.trim().length < 2) {
@@ -267,14 +283,38 @@
       return;
     }
     status.textContent = `${results.length} result${results.length === 1 ? "" : "s"}`;
-    list.innerHTML = results
-      .map(
-        (r, i) => `<li role="presentation"><a id="sr-${i}" role="option" aria-selected="false" href="${r.url}">
-          <span class="sr-section">${escapeHtml(r.section)}</span>
-          <span class="sr-title">${escapeHtml(r.title)}</span>
-          <span class="sr-excerpt">${r._excerpt}</span></a></li>`
-      )
-      .join("");
+    const frag = document.createDocumentFragment();
+    results.forEach((r, i) => {
+      const safeUrl =
+        typeof r.url === "string" && r.url.startsWith("/") && !r.url.startsWith("//")
+          ? r.url
+          : "/";
+      const li = document.createElement("li");
+      li.setAttribute("role", "presentation");
+
+      const a = document.createElement("a");
+      a.id = `sr-${i}`;
+      a.setAttribute("role", "option");
+      a.setAttribute("aria-selected", "false");
+      a.setAttribute("href", safeUrl);
+
+      const sectionEl = document.createElement("span");
+      sectionEl.className = "sr-section";
+      sectionEl.textContent = r.section || "";
+
+      const titleEl = document.createElement("span");
+      titleEl.className = "sr-title";
+      titleEl.textContent = r.title || "";
+
+      const excerptEl = document.createElement("span");
+      excerptEl.className = "sr-excerpt";
+      appendHighlightedExcerpt(excerptEl, r, r._terms || []);
+
+      a.append(sectionEl, titleEl, excerptEl);
+      li.appendChild(a);
+      frag.appendChild(li);
+    });
+    list.appendChild(frag);
     input.setAttribute("aria-expanded", "true");
   }
 

@@ -299,6 +299,33 @@ fn cli_version_doctor_and_structured_exit_codes() {
     assert!(doc_out.contains("Status: OK"));
     assert_eq!(before_bytes, std::fs::read(&db_path).unwrap());
 
+    // Symlink paths refused by doctor and script
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let sym_db = dir.path().join("sym.rdb");
+        symlink(&db_path, &sym_db).unwrap();
+        let sym_doc = Command::new(cli_bin())
+            .args(["doctor", sym_db.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert_eq!(sym_doc.status.code(), Some(4));
+
+        let real_sql = dir.path().join("real.rsql");
+        std::fs::write(&real_sql, "SELECT * FROM departments;").unwrap();
+        let sym_sql = dir.path().join("sym.rsql");
+        symlink(&real_sql, &sym_sql).unwrap();
+        let sym_script = Command::new(cli_bin())
+            .args([
+                "script",
+                db_path.to_str().unwrap(),
+                sym_sql.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(sym_script.status.code(), Some(4));
+    }
+
     // SQL / constraint error returns exit code 3
     let sql_err = Command::new(cli_bin())
         .args([

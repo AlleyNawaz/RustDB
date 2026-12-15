@@ -122,27 +122,83 @@ export function utf8SpanToLocation(source, span) {
 }
 
 /**
- * Validate a RustDB unquoted ASCII identifier (`[a-z_][a-z0-9_]*`, max 64 bytes).
+ * Reserved hard keywords in RustDB's SQL lexer (`TokenKind::is_keyword`).
+ */
+export const RESERVED_SQL_KEYWORDS = new Set([
+  "create",
+  "table",
+  "insert",
+  "into",
+  "values",
+  "select",
+  "from",
+  "where",
+  "update",
+  "set",
+  "delete",
+  "integer",
+  "text",
+  "boolean",
+  "not",
+  "null",
+  "primary",
+  "key",
+  "true",
+  "false",
+  "is",
+  "and",
+  "or",
+  "drop",
+  "order",
+  "by",
+  "asc",
+  "desc",
+  "limit",
+  "offset",
+  "explain",
+  "inner",
+  "join",
+  "on",
+  "foreign",
+  "references",
+]);
+
+/**
+ * Validate a RustDB unquoted ASCII identifier (`[a-z_][a-z0-9_]*`, max 64 bytes, non-keyword).
  */
 export const IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
 export function isValidIdentifier(name) {
-  return typeof name === "string" && IDENTIFIER_RE.test(name);
+  return (
+    typeof name === "string" &&
+    IDENTIFIER_RE.test(name) &&
+    !RESERVED_SQL_KEYWORDS.has(name.toLowerCase())
+  );
 }
 
 export function sanitizeIdentifier(raw, fallback = "col") {
+  const safeFallback = isValidIdentifier(fallback) ? fallback.toLowerCase() : "col";
   let clean = String(raw || "")
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9_]+/g, "_")
     .replace(/^_+/, "");
-  if (!clean || /^[0-9]/.test(clean)) clean = `${fallback}_${clean}`;
+  if (!clean || /^[0-9]/.test(clean) || RESERVED_SQL_KEYWORDS.has(clean)) {
+    clean = clean ? `${safeFallback}_${clean}` : safeFallback;
+  }
   clean = clean.slice(0, 64).replace(/_+$/, "");
-  return clean || fallback;
+  if (!clean || RESERVED_SQL_KEYWORDS.has(clean)) return safeFallback;
+  return clean;
 }
 
 export function sqlQuoteText(value) {
-  return `'${String(value).replaceAll("'", "''")}'`;
+  const str = String(value);
+  if (str.includes("\0")) {
+    throw new StudioError("invalid_text_nul", "Text values cannot contain NUL (\\0) bytes.", {
+      category: "validation",
+    });
+  }
+  return `'${str.replaceAll("'", "''")}'`;
 }
 
 export function formatWireLiteral(wireVal) {
@@ -241,14 +297,15 @@ export function parseCsv(input, { delimiter = ",", maxRows = 10005 } = {}) {
 
 /**
  * Serialize typed WireQueryResult rows to RFC 4180 CSV.
- * When spreadsheetSafe is true, neutralizes leading = + - @ formula triggers with a leading single quote.
+ * When spreadsheetSafe is true, neutralizes leading = + - @ formula triggers
+ * (including whitespace-prefixed variants and leading tab/CR/LF) with a leading single quote.
  */
 export function serializeRowsToCsv(
   columns,
   rows,
   { spreadsheetSafe = true, nullToken = "" } = {}
 ) {
-  const FORMULA_START = /^[=+\-@\t\r]/;
+  const FORMULA_START = /^(?:[=+\-@\t\r\n]|[\s]+[=+\-@])/;
   const escapeCell = (raw, isNull) => {
     if (isNull) return nullToken;
     let s = String(raw);

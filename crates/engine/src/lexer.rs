@@ -1,5 +1,7 @@
 use crate::error::{DbError, ErrorKind, Span};
-use crate::types::{MAX_IDENTIFIER_BYTES, MAX_SQL_BYTES, MAX_TEXT_BYTES};
+use crate::types::{
+    MAX_IDENTIFIER_BYTES, MAX_SCRIPT_BYTES, MAX_SCRIPT_STATEMENTS, MAX_SQL_BYTES, MAX_TEXT_BYTES,
+};
 use serde::{Deserialize, Serialize};
 
 /// Lexical token kinds produced by the hand-written RustDB SQL lexer.
@@ -523,6 +525,13 @@ pub fn tokenize(input: &str) -> Result<Vec<Token>, DbError> {
 /// Splits a multi-statement `.rsql` script into individual SQL statements while respecting
 /// single-quoted literals (`''` escapes) and `--` line comments.
 pub fn split_sql_statements(script: &str) -> Result<Vec<String>, DbError> {
+    if script.len() > MAX_SCRIPT_BYTES {
+        return Err(DbError::new(
+            ErrorKind::LimitExceeded,
+            format!("SQL script exceeds maximum size of {MAX_SCRIPT_BYTES} bytes"),
+        ));
+    }
+
     let mut statements = Vec::new();
     let mut current = String::new();
     let mut chars = script.char_indices().peekable();
@@ -530,6 +539,14 @@ pub fn split_sql_statements(script: &str) -> Result<Vec<String>, DbError> {
     let mut string_start = 0usize;
 
     while let Some((idx, ch)) = chars.next() {
+        if ch == '\0' {
+            return Err(DbError::with_span(
+                ErrorKind::LexError,
+                "NUL byte is not permitted in SQL script",
+                Span::new(idx, idx + 1),
+            ));
+        }
+
         if in_string {
             current.push(ch);
             if ch == '\'' {
@@ -552,7 +569,14 @@ pub fn split_sql_statements(script: &str) -> Result<Vec<String>, DbError> {
 
         if ch == '-' && matches!(chars.peek(), Some(&(_, '-'))) {
             chars.next();
-            for (_, c) in chars.by_ref() {
+            for (cidx, c) in chars.by_ref() {
+                if c == '\0' {
+                    return Err(DbError::with_span(
+                        ErrorKind::LexError,
+                        "NUL byte is not permitted in SQL script",
+                        Span::new(cidx, cidx + 1),
+                    ));
+                }
                 if c == '\n' {
                     current.push('\n');
                     break;
@@ -564,6 +588,14 @@ pub fn split_sql_statements(script: &str) -> Result<Vec<String>, DbError> {
         if ch == ';' {
             let trimmed = current.trim();
             if !trimmed.is_empty() {
+                if statements.len() >= MAX_SCRIPT_STATEMENTS {
+                    return Err(DbError::new(
+                        ErrorKind::LimitExceeded,
+                        format!(
+                            "SQL script exceeds maximum limit of {MAX_SCRIPT_STATEMENTS} statements"
+                        ),
+                    ));
+                }
                 statements.push(format!("{trimmed};"));
             }
             current.clear();
@@ -583,6 +615,12 @@ pub fn split_sql_statements(script: &str) -> Result<Vec<String>, DbError> {
 
     let trimmed = current.trim();
     if !trimmed.is_empty() {
+        if statements.len() >= MAX_SCRIPT_STATEMENTS {
+            return Err(DbError::new(
+                ErrorKind::LimitExceeded,
+                format!("SQL script exceeds maximum limit of {MAX_SCRIPT_STATEMENTS} statements"),
+            ));
+        }
         statements.push(trimmed.to_string());
     }
 

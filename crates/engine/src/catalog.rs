@@ -439,6 +439,15 @@ impl Table {
                             ),
                         ));
                     }
+                    if s.as_bytes().contains(&0) {
+                        return Err(DbError::new(
+                            ErrorKind::ConstraintViolation,
+                            format!(
+                                "Value for '{}.{}' cannot contain NUL bytes",
+                                self.schema.name, col.name
+                            ),
+                        ));
+                    }
                     if s.len() > MAX_TEXT_BYTES {
                         return Err(DbError::new(
                             ErrorKind::LimitExceeded,
@@ -679,10 +688,22 @@ impl Database {
         value: String,
         expires_at_ms: i64,
     ) -> Result<(), DbError> {
+        if expires_at_ms < 0 {
+            return Err(DbError::new(
+                ErrorKind::ConstraintViolation,
+                "KV expiration timestamp cannot be negative",
+            ));
+        }
         if key.is_empty() || key.len() > MAX_TEXT_BYTES {
             return Err(DbError::new(
                 ErrorKind::LimitExceeded,
                 format!("KV key length must be 1..={MAX_TEXT_BYTES} bytes"),
+            ));
+        }
+        if key.as_bytes().contains(&0) || value.as_bytes().contains(&0) {
+            return Err(DbError::new(
+                ErrorKind::ConstraintViolation,
+                "KV key and value cannot contain NUL bytes",
             ));
         }
         if value.len() > MAX_TEXT_BYTES {

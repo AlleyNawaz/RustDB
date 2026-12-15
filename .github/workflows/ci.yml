@@ -2,41 +2,49 @@ name: RustDB CI
 
 on:
   push:
-    branches: [main, overhaul/product-experience, "feat/**"]
+    branches: [main, overhaul/product-experience, "feat/**", "sec/**"]
   pull_request:
     branches: [main]
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   rust-check:
-    name: Format, Clippy, Test, Docs, and Release Build
+    name: Format, Clippy, Test, Docs, Differential SQL, and Browser QA
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install stable Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-          components: rustfmt, clippy
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
+          rustup default stable
+          rustc --version
+          cargo --version
 
       - name: Check formatting
         run: cargo fmt --all -- --check
 
       - name: Run workspace tests
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
       - name: Run Clippy lints
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Verify WebAssembly target compilation
-        run: cargo clippy -p rustdb-wasm --target wasm32-unknown-unknown -- -D warnings
+        run: cargo clippy -p rustdb-wasm --target wasm32-unknown-unknown --locked -- -D warnings
 
       - name: Verify Rustdoc builds cleanly
-        run: cargo doc --workspace --no-deps
+        run: cargo doc --workspace --no-deps --locked
 
       - name: Build release binaries
         run: cargo build --release --workspace --locked
@@ -47,18 +55,19 @@ jobs:
       - name: Verify static editorial site, docs portal, and playground assembly
         run: bash scripts/build-web.sh --prebuilt-ok
 
-      - name: Check benchmark data, roadmap, release manifest, contrast, and CLI examples
+      - name: Check benchmark data, roadmap, release manifest, contrast, CLI examples, and SQLite differential oracle
         run: |
           node --test scripts/bench/*.test.mjs scripts/site/*.test.mjs
           node scripts/site/sync-roadmap.mjs --check
           node scripts/release/release-manifest.mjs validate site/data/release-manifest.json
           node scripts/site/check-contrast.mjs
           node scripts/docs/examples.mjs --check
+          node scripts/security/sql-differential.mjs
 
       - name: Simulate the Vercel upload and build
         run: bash scripts/site/vercel-sim.sh
 
-      - name: Check browser interactions and responsive layouts
+      - name: Check Studio QA matrix, browser interactions, and responsive layouts
         env:
           BROWSER_BIN: /usr/bin/google-chrome
           BROWSER_SOFTWARE_WEBGL: "1"
@@ -67,5 +76,6 @@ jobs:
           server_pid=$!
           trap 'kill "$server_pid"' EXIT
           curl --retry 10 --retry-connrefused --fail --silent --show-error http://127.0.0.1:4173/ --output /dev/null
+          node scripts/browser-qa/studio-qa-matrix.mjs
           node scripts/browser-qa/interactions.mjs
           node scripts/browser-qa/capture.mjs --out "$RUNNER_TEMP/rustdb-site-qa" --themes light,dark --strict

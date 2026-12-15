@@ -89,7 +89,7 @@ impl ScopedSchema {
                 continue;
             }
             if let Some(tbl) = &col_ref.table {
-                if sc.qualifier == *tbl || sc.table_name == *tbl {
+                if sc.qualifier == *tbl {
                     matches.push(idx);
                 }
             } else {
@@ -138,7 +138,8 @@ pub enum BoundPredicate {
     },
     InList {
         col_idx: usize,
-        values: Vec<Value>,
+        values: HashSet<Value>,
+        has_null: bool,
         negated: bool,
     },
     Between {
@@ -560,7 +561,8 @@ pub fn validate_predicate_scoped(
         } => {
             let col_idx = scope.resolve(column, clause)?;
             let col = &scope.columns[col_idx].column;
-            let mut values = Vec::with_capacity(list.len());
+            let mut values = HashSet::with_capacity(list.len());
+            let mut has_null = false;
             for lit in list {
                 let val = lit.to_value();
                 if let Some(vt) = val.data_type()
@@ -574,11 +576,16 @@ pub fn validate_predicate_scoped(
                         ),
                     ));
                 }
-                values.push(val);
+                if val.is_null() {
+                    has_null = true;
+                } else {
+                    values.insert(val);
+                }
             }
             Ok(BoundPredicate::InList {
                 col_idx,
                 values,
+                has_null,
                 negated: *negated,
             })
         }
@@ -915,25 +922,21 @@ pub fn eval_predicate_tri(row: &Row, predicate: &BoundPredicate) -> TriBool {
         BoundPredicate::InList {
             col_idx,
             values,
+            has_null,
             negated,
         } => {
             let cell = &row.values[*col_idx];
             if cell.is_null() {
                 return TriBool::Unknown;
             }
-            let mut saw_null = false;
-            for item in values {
-                if item.is_null() {
-                    saw_null = true;
-                } else if cell == item {
-                    return if *negated {
-                        TriBool::False
-                    } else {
-                        TriBool::True
-                    };
-                }
+            if values.contains(cell) {
+                return if *negated {
+                    TriBool::False
+                } else {
+                    TriBool::True
+                };
             }
-            if saw_null {
+            if *has_null {
                 TriBool::Unknown
             } else if *negated {
                 TriBool::True

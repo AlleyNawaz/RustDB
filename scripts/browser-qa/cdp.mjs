@@ -247,6 +247,7 @@ export async function launchBrowser({ port = 9333 } = {}) {
       "--no-default-browser-check",
       "--disable-extensions",
       "--disable-background-networking",
+      "--disable-dev-shm-usage",
       "--hide-scrollbars",
       ...graphicsFlags,
       "about:blank",
@@ -261,7 +262,7 @@ export async function launchBrowser({ port = 9333 } = {}) {
   proc.once("error", (error) => { spawnError = error; });
 
   let version;
-  for (let i = 0; i < 80 && !spawnError && proc.exitCode === null && proc.signalCode === null; i++) {
+  for (let i = 0; i < 200 && !spawnError && proc.exitCode === null && proc.signalCode === null; i++) {
     try {
       version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
       break;

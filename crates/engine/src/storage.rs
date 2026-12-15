@@ -154,7 +154,7 @@ impl NativeFileStore {
         let initial_bytes = encode_snapshot(&Database::new())?;
 
         use std::io::Write;
-        let mut file = std::fs::OpenOptions::new()
+        let mut file = open_options_owner_only()
             .write(true)
             .create_new(true)
             .open(&path)
@@ -281,7 +281,7 @@ impl NativeFileStore {
         let decoded = decode_snapshot(&bytes)?;
 
         use std::io::Write;
-        let mut out = std::fs::OpenOptions::new()
+        let mut out = open_options_owner_only()
             .write(true)
             .create_new(true)
             .open(dest)
@@ -496,13 +496,24 @@ fn reject_symlink(path: &std::path::Path) -> Result<(), DbError> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn open_options_owner_only() -> std::fs::OpenOptions {
+    let mut opts = std::fs::OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    opts
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn acquire_exclusive_lock(db_path: &std::path::Path) -> Result<std::fs::File, DbError> {
     let mut lock_os = db_path.as_os_str().to_os_string();
     lock_os.push(".lock");
     let lock_path = std::path::PathBuf::from(lock_os);
     reject_symlink(&lock_path)?;
 
-    let lock_file = std::fs::OpenOptions::new()
+    let lock_file = open_options_owner_only()
         .read(true)
         .write(true)
         .create(true)
@@ -541,15 +552,19 @@ fn read_bounded_file(path: &std::path::Path) -> Result<Vec<u8>, DbError> {
         }
     })?;
 
-    let meta_len = file
-        .metadata()
-        .map_err(|e| {
-            DbError::new(
-                ErrorKind::StorageIo,
-                format!("Failed to read file metadata: {e}"),
-            )
-        })?
-        .len();
+    let meta = file.metadata().map_err(|e| {
+        DbError::new(
+            ErrorKind::StorageIo,
+            format!("Failed to read file metadata: {e}"),
+        )
+    })?;
+    if !meta.is_file() {
+        return Err(DbError::new(
+            ErrorKind::StorageIo,
+            "Refusing to read non-regular file as database snapshot",
+        ));
+    }
+    let meta_len = meta.len();
     if meta_len > MAX_SNAPSHOT_BYTES as u64 {
         return Err(DbError::new(
             ErrorKind::LimitExceeded,
@@ -604,7 +619,7 @@ fn write_atomic_replacement(
     let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let temp_path = parent.join(format!(".{file_name}.tmp.{pid}.{seq}"));
 
-    let mut temp_file = std::fs::OpenOptions::new()
+    let mut temp_file = open_options_owner_only()
         .write(true)
         .create_new(true)
         .open(&temp_path)
@@ -849,6 +864,47 @@ mod tests {
                 .unwrap_err()
                 .kind,
             ErrorKind::InvalidSchema
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn creates_owner_only_files_and_rejects_symlinks() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("private.rdb");
+        let bak_path = dir.path().join("private_bak.rdb");
+        let link_path = dir.path().join("link.rdb");
+
+        let mut store = NativeFileStore::create(&db_path).unwrap();
+        store.save(&sample_db("Private")).unwrap();
+        store.backup(&bak_path).unwrap();
+
+        for p in [&db_path, &bak_path, &dir.path().join("private.rdb.lock")] {
+            let mode = std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(
+                mode & 0o077,
+                0,
+                "expected owner-only permissions on {}, got {:o}",
+                p.display(),
+                mode
+            );
+        }
+
+        symlink(&db_path, &link_path).unwrap();
+        assert_eq!(
+            NativeFileStore::open(&link_path).unwrap_err().kind,
+            ErrorKind::StorageIo
+        );
+        assert_eq!(
+            store.backup(&link_path).unwrap_err().kind,
+            ErrorKind::StorageIo
+        );
+        assert_eq!(
+            NativeFileStore::restore_from(&link_path, &db_path, None)
+                .unwrap_err()
+                .kind,
+            ErrorKind::StorageIo
         );
     }
 }

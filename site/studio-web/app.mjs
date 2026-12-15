@@ -2069,6 +2069,9 @@ function buildRowEditorSql() {
     } else if (f.col.data_type === "BOOLEAN") {
       literals.push(f.value === "true" ? "TRUE" : "FALSE");
     } else {
+      if (String(f.value).includes("\0")) {
+        return { error: `Column "${f.col.name}" cannot contain NUL (\\0) bytes.` };
+      }
       literals.push(sqlQuoteText(f.value));
     }
   }
@@ -2182,6 +2185,12 @@ async function handleRdbFileSelect(file) {
   state.pendingRdbImport = null;
   if (!file) return;
 
+  const MAX_RDB_IMPORT_BYTES = 32 * 1024 * 1024;
+  if (file.size > MAX_RDB_IMPORT_BYTES) {
+    $("io-feedback").textContent = `Snapshot rejected: file size (${formatBytes(file.size)}) exceeds the 32 MiB RustDB snapshot limit.`;
+    return;
+  }
+
   const bytes = new Uint8Array(await file.arrayBuffer());
   try {
     const inspected = await state.client.inspectRdb(bytes);
@@ -2220,6 +2229,16 @@ function inferColumnType(values, nullToken) {
 
 function parseAndPreviewCsv(rawText, filename = "imported.csv") {
   $("io-feedback").textContent = "";
+  if (typeof rawText === "string" && rawText.length > 8 * 1024 * 1024) {
+    $("io-feedback").textContent = "CSV exceeds the 8 MiB browser import safety cap. Split the file into smaller imports.";
+    $("csv-preview-box").hidden = true;
+    return;
+  }
+  if (typeof rawText === "string" && rawText.includes("\0")) {
+    $("io-feedback").textContent = "CSV contains NUL (\\0) bytes, which RustDB rejects in TEXT values.";
+    $("csv-preview-box").hidden = true;
+    return;
+  }
   const delimRaw = $("select-csv-delim").value;
   const delimiter = delimRaw === "\\t" ? "\t" : delimRaw;
   const hasHeader = $("chk-csv-header").checked;
@@ -2344,15 +2363,26 @@ async function commitPendingCsvImport() {
         }
         vals.push(raw.trim().toUpperCase());
       } else {
+        if (String(raw).includes("\0")) {
+          $("io-feedback").textContent = `Row ${rIdx + 1}, column "${col.name}": NUL (\\0) bytes are not allowed in TEXT values. No rows imported.`;
+          return;
+        }
         vals.push(sqlQuoteText(raw));
       }
     }
     stmts.push(`INSERT INTO ${tableName} VALUES (${vals.join(", ")});`);
   }
 
+  const fullSql = stmts.join("\n");
+  if (stmts.length > 20000 || new TextEncoder().encode(fullSql).length > 4 * 1024 * 1024) {
+    $("io-feedback").textContent =
+      "Generated CSV import script exceeds RustDB's 4 MiB / 20,000-statement atomic script limit. Split the file into smaller batches.";
+    return;
+  }
+
   $("btn-csv-commit").disabled = true;
   try {
-    await executeEditorSql({ mode: "script", explicitSql: stmts.join("\n") });
+    await executeEditorSql({ mode: "script", explicitSql: fullSql });
     closeDialog("dlg-io");
     await browseTable(tableName);
   } catch (err) {

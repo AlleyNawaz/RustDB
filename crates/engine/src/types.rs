@@ -15,6 +15,12 @@ pub const MAX_TEXT_BYTES: usize = 64 * 1024;
 pub const MAX_SNAPSHOT_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_RESULT_ROWS: usize = 10_000;
 pub const MAX_PREDICATE_DEPTH: usize = 32;
+pub const MAX_IN_LIST_ITEMS: usize = 1_024;
+pub const MAX_JOIN_PROBES: usize = 2_000_000;
+pub const MAX_SCRIPT_BYTES: usize = 4 * 1024 * 1024;
+pub const MAX_SCRIPT_STATEMENTS: usize = 20_000;
+/// Maximum KV TTL in seconds (~100 years) to keep epoch-millisecond addition overflow-free.
+pub const MAX_KV_TTL_SECONDS: i64 = 3_153_600_000;
 
 /// Supported column data types in RustDB.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

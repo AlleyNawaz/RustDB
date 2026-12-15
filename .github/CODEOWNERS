@@ -1,0 +1,17 @@
+# Require explicit maintainer review for security-sensitive, financial,
+# storage-format, CI workflow, and deployment configuration files.
+
+/site/data/donations.json @AlleyNawaz
+/site/lib/donations.mjs @AlleyNawaz
+/site/scripts/support-client.mjs @AlleyNawaz
+/site/pages/support.mjs @AlleyNawaz
+/.github/ @AlleyNawaz
+/vercel.json @AlleyNawaz
+/deny.toml @AlleyNawaz
+/SECURITY.md @AlleyNawaz
+/docs/security/ @AlleyNawaz
+/crates/engine/src/codec.rs @AlleyNawaz
+/crates/engine/src/storage.rs @AlleyNawaz
+/crates/server/src/lib.rs @AlleyNawaz
+/site/studio-web/worker.mjs @AlleyNawaz
+/site/studio-web/storage.mjs @AlleyNawaz
