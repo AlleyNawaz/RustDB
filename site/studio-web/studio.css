@@ -1409,6 +1409,56 @@ textarea:disabled {
 .ac-kind-alias { color: var(--ws-warning); }
 .ac-kind-function { color: var(--ws-signal); }
 
+/* Status Bar Build Info & Update Controls */
+.status-link-btn {
+  border: 0;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ws-secondary);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.2;
+}
+.status-link-btn:hover:not(:disabled) {
+  background: var(--ws-elevated);
+  color: var(--ws-text);
+}
+.status-update-note {
+  color: var(--ws-signal);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.results-stale-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: var(--ws-warning-wash);
+  border-bottom: 1px solid var(--ws-warning);
+  color: var(--ws-text);
+  font-size: 12px;
+}
+.results-failed-box {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 72ch;
+}
+.results-failed-box h3 {
+  margin: 0;
+  color: var(--ws-danger);
+  font-size: 15px;
+}
+.results-failed-box p {
+  margin: 0;
+  color: var(--ws-secondary);
+  font-size: 13px;
+}
+
 /* ---------- Results Pane ---------- */
 .results-pane {
   flex: 1 1 auto;

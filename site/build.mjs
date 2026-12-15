@@ -351,9 +351,10 @@ function main() {
   writeOut(`playground/assets/${appAssetFile}`, Buffer.from(appCode));
 
   const studioManifest = {
-    buildId: `${site.commitShort}-${wasmHash}`,
+    buildId: `${site.commitShort}-${appHash.slice(0, 6)}-${wasmHash.slice(0, 6)}`,
     engineVersion: site.engineVersion,
     commit: site.commit,
+    shortCommit: site.commitShort,
     protocolVersion: 2,
     formatMagic: "RUSTDB01",
     formatVersion: site.formatVersion,
@@ -362,6 +363,10 @@ function main() {
     workerUrl: `/playground/assets/${workerAssetFile}`,
     appUrl: `/playground/assets/${appAssetFile}`,
     cssUrl: `/playground/assets/${studioCssFile}`,
+    appHash,
+    workerHash,
+    cssHash,
+    wasmHash,
     wasmBytes,
     wasmSha256,
   };

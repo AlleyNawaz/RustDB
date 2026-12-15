@@ -215,4 +215,12 @@ test("vercel.json enforces complete security headers and worker-scoped CSP", () 
   assert.match(workerCsp || "", /default-src 'self'/);
   assert.match(workerCsp || "", /'wasm-unsafe-eval'/);
   assert.match(workerCsp || "", /object-src 'none'/);
+
+  // Explicit no-store caching on /playground/ HTML and manifest.json prevents stale shell retention
+  for (const src of ["/playground/", "/playground/manifest\\.json"]) {
+    const rule = (vercel.headers || []).find((h) => h.source === src);
+    assert.ok(rule, `vercel.json must configure explicit no-store headers for ${src}`);
+    const cc = Object.fromEntries(rule.headers.map((h) => [h.key.toLowerCase(), h.value]))["cache-control"];
+    assert.match(cc || "", /no-store/);
+  }
 });

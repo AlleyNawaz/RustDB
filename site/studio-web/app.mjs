@@ -335,6 +335,12 @@ function updateChromeFromWorkspace() {
   $("btn-sidebar-new-table").disabled = !hasDb || ws.readOnly;
   $("btn-refresh-catalog").disabled = !hasDb;
   $("btn-import-export").disabled = !state.bridgeInfo;
+  if ($("btn-status-backup")) $("btn-status-backup").disabled = !hasDb;
+  if ($("btn-dlg-backup-db")) $("btn-dlg-backup-db").disabled = !hasDb;
+  if ($("build-info-storage")) {
+    $("build-info-storage").textContent =
+      ws?.storageMode === "temporary-memory" ? "Temporary Memory (unsaved on reload)" : "IndexedDB";
+  }
 
   if (!hasDb) {
     $("active-db-label").textContent = "No database";
@@ -3852,18 +3858,141 @@ function wireEvents() {
     }
   });
 
+  // Build info, Check for updates, and bottom-bar Backup DB controls
+  $("btn-build-info").addEventListener("click", () => openDialog("dlg-build-info"));
+  $("btn-check-updates").addEventListener("click", () => checkForStudioUpdates({ silent: false }));
+  $("btn-dlg-check-updates").addEventListener("click", () => checkForStudioUpdates({ silent: false }));
+  $("btn-status-backup").addEventListener("click", () => exportActiveRdb());
+  $("btn-dlg-backup-db").addEventListener("click", () => exportActiveRdb());
+
+  let lastVisCheck = Date.now();
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && Date.now() - lastVisCheck > 60000) {
+      lastVisCheck = Date.now();
+      checkForStudioUpdates({ silent: true });
+    }
+  });
+
   wireResizers();
+}
+
+function performSafeUpdateReload() {
+  if (state.running) {
+    showWorkspaceBanner(
+      "Cannot reload while a SQL query is running. Wait for completion or click Stop first.",
+      "warn"
+    );
+    return;
+  }
+  if (state.workspace?.status?.in_transaction) {
+    showWorkspaceBanner(
+      "An uncommitted transaction is open. Run COMMIT or ROLLBACK before reloading so you do not lose pending changes.",
+      "warn"
+    );
+    return;
+  }
+  // Persist any unsaved SQL editor tabs before reloading; never touch IndexedDB databases.
+  const tab = getActiveTab();
+  if (tab && state.editor) {
+    tab.sql = state.editor.getValue();
+    persistTabs();
+  }
+  window.location.reload();
+}
+
+function showUpdateAvailableNotice({ currentBuildId, latestBuildId, latestCommit }) {
+  const shortLatest = latestCommit || String(latestBuildId || "").slice(0, 7);
+  if ($("status-update-feedback")) {
+    $("status-update-feedback").textContent = `Update available (${shortLatest})`;
+  }
+  if ($("build-info-update-state")) {
+    $("build-info-update-state").textContent = `Update available: ${latestBuildId} (running ${currentBuildId})`;
+  }
+  showWorkspaceBanner(
+    `A newer RustDB Web Studio build (${shortLatest}) is deployed. Your IndexedDB databases and unsaved SQL tabs stay intact on reload.`,
+    "info",
+    [
+      ...(state.workspace ? [{ label: "Backup DB (.rdb)", onClick: () => exportActiveRdb() }] : []),
+      { label: "Reload to Update", primary: true, onClick: () => performSafeUpdateReload() },
+    ]
+  );
+}
+
+async function checkForStudioUpdates({ silent = false } = {}) {
+  const currentBuild = document.body.dataset.studioBuild || "";
+  const currentCommit = document.body.dataset.studioCommit || "";
+  const manifestUrl = document.body.dataset.studioManifest || "/playground/manifest.json";
+  const feedbackEl = $("status-update-feedback");
+  const dlgStateEl = $("build-info-update-state");
+
+  if (!silent && feedbackEl) feedbackEl.textContent = "Checking...";
+  if (!silent && dlgStateEl) dlgStateEl.textContent = "Checking latest deployment manifest...";
+
+  try {
+    const resp = await fetch(`${manifestUrl}?check=${Date.now()}`, { cache: "no-store" });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const latest = await resp.json();
+    if (!latest || typeof latest.buildId !== "string") {
+      throw new Error("Invalid deployment manifest");
+    }
+    if (latest.buildId !== currentBuild) {
+      showUpdateAvailableNotice({
+        currentBuildId: currentBuild,
+        latestBuildId: latest.buildId,
+        latestCommit: latest.shortCommit || String(latest.commit || "").slice(0, 7),
+      });
+      return { updateAvailable: true, latest };
+    }
+    const msg = `Up to date (${currentCommit || currentBuild})`;
+    if (!silent && feedbackEl) {
+      feedbackEl.textContent = msg;
+      setTimeout(() => {
+        if (feedbackEl.textContent === msg) feedbackEl.textContent = "";
+      }, 4000);
+    }
+    if (dlgStateEl) dlgStateEl.textContent = `${msg} · checked ${new Date().toLocaleTimeString()}`;
+    return { updateAvailable: false, latest };
+  } catch (err) {
+    if (!silent) {
+      const msg = `Update check failed (${err.message || "offline"})`;
+      if (feedbackEl) feedbackEl.textContent = msg;
+      if (dlgStateEl) dlgStateEl.textContent = msg;
+    }
+    return { updateAvailable: false, error: err };
+  }
+}
+
+async function cleanupLegacyServiceWorkers() {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+  try {
+    const regs = await navigator.serviceWorker.getRegistrations();
+    for (const reg of regs) {
+      await reg.unregister();
+    }
+  } catch {
+    /* ignore restricted contexts */
+  }
 }
 
 async function bootStudio({ forceRetry = false } = {}) {
   setStatePill("Starting...", "busy");
+  cleanupLegacyServiceWorkers();
   try {
     const hello = await state.client.init({ forceRetry });
     state.manifest = hello.manifest;
     state.bridgeInfo = hello.bridgeInfo;
-    $("status-engine-version").textContent =
-      `RustDB v${hello.bridgeInfo.engine_version} · ${formatBytes(hello.wasmBytes)} WASM · ${hello.initMs} ms`;
+    $("status-engine-version").textContent = `Engine v${hello.bridgeInfo.engine_version}`;
+    if ($("build-info-engine")) $("build-info-engine").textContent = hello.bridgeInfo.engine_version;
+    if ($("build-info-runtime")) {
+      $("build-info-runtime").textContent = `WebAssembly (${formatBytes(hello.wasmBytes)}, ${hello.initMs} ms init)`;
+    }
     state.editor.setCapabilities(hello.bridgeInfo.capabilities || []);
+
+    if (hello.updateAvailable) {
+      showUpdateAvailableNotice(hello.updateAvailable);
+    } else if ($("build-info-update-state")) {
+      $("build-info-update-state").textContent = `Up to date (${document.body.dataset.studioCommit || hello.manifest.buildId})`;
+    }
 
     if (!hello.storageAvailable) {
       renderStorageUnavailable(hello.storageError);
@@ -3923,6 +4052,13 @@ function main() {
   state.client = new BrowserEngineClient({
     workerUrl: document.body.dataset.studioWorker,
     manifestUrl: document.body.dataset.studioManifest,
+    expectedBuildId: document.body.dataset.studioBuild || null,
+    pinnedAssets: {
+      wasmUrl: document.body.dataset.studioWasm || null,
+      glueUrl: document.body.dataset.studioGlue || null,
+      wasmBytes: Number(document.body.dataset.studioWasmBytes) || null,
+      wasmSha256: document.body.dataset.studioWasmSha || null,
+    },
     onStateChange(next) {
       if (next === STARTUP_STATES.LOADING_ASSETS) setStatePill("Loading Wasm...", "busy");
       else if (next === STARTUP_STATES.INITIALIZING_ENGINE) setStatePill("Initializing...", "busy");
