@@ -19,6 +19,7 @@
 /.github/
 /crates/*/Cargo.toml
 Cargo.lock
+deny.toml
 *.rdb
 *.rdb.lock
 *.rdb.tmp*
