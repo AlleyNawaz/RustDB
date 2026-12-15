@@ -11,6 +11,110 @@ import { PROTOCOL_VERSION, StudioError, hydrateStudioError } from "./protocol.mj
 import { IndexedDbDatabaseStore, MemoryDatabaseStore } from "./storage.mjs";
 
 const WASM_MAGIC = [0x00, 0x61, 0x73, 0x6d];
+const MAX_MESSAGE_SQL_CHARS = 4 * 1024 * 1024;
+const MAX_MESSAGE_BYTES = 32 * 1024 * 1024;
+const ALLOWED_OPS = new Set([
+  "HELLO",
+  "ENABLE_TEMPORARY_MODE",
+  "LIST_DATABASES",
+  "CREATE_DATABASE",
+  "OPEN_DATABASE",
+  "RENAME_DATABASE",
+  "DUPLICATE_DATABASE",
+  "DELETE_DATABASE",
+  "TAKE_WRITER_LOCK",
+  "RELOAD_ACTIVE",
+  "RECOVER_PREVIOUS",
+  "EXECUTE",
+  "SPLIT_STATEMENTS",
+  "GET_SCHEMA",
+  "GET_INSPECT",
+  "INSPECT_RDB",
+  "IMPORT_RDB",
+  "EXPORT_RDB",
+  "EXPORT_CORRUPT_RAW",
+  "GET_STORAGE_STATUS",
+  "REQUEST_PERSIST",
+  "SHUTDOWN",
+]);
+
+function isSafePlaygroundAssetPath(rawUrl) {
+  if (typeof rawUrl !== "string" || !rawUrl.startsWith("/playground/")) return false;
+  if (rawUrl.includes("..") || rawUrl.includes("\\") || /[\u0000-\u001f\s]/.test(rawUrl)) return false;
+  try {
+    const base = typeof self !== "undefined" && self.location ? self.location.origin : "https://rustdb.local";
+    const resolved = new URL(rawUrl, base);
+    return resolved.origin === base && resolved.pathname.startsWith("/playground/");
+  } catch {
+    return false;
+  }
+}
+
+async function computeSha256Hex(bytes) {
+  if (typeof crypto === "undefined" || !crypto.subtle || typeof crypto.subtle.digest !== "function") {
+    return null;
+  }
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function validateWorkerRequest(data) {
+  if (!data || typeof data !== "object") return null;
+  const { requestId, op, params, protocol } = data;
+  if (typeof requestId !== "string" || requestId.length === 0 || requestId.length > 64) {
+    return null;
+  }
+  if (protocol !== PROTOCOL_VERSION) {
+    return {
+      requestId,
+      error: new StudioError(
+        "protocol_mismatch",
+        `Worker message protocol v${String(protocol)} does not match expected v${PROTOCOL_VERSION}.`,
+        { category: "abi_mismatch" }
+      ),
+    };
+  }
+  if (typeof op !== "string" || !ALLOWED_OPS.has(op)) {
+    return {
+      requestId,
+      error: new StudioError("unsupported_operation", `Unsupported worker operation "${String(op)}".`, {
+        category: "unsupported",
+      }),
+    };
+  }
+  const safeParams = params === undefined || params === null ? {} : params;
+  if (typeof safeParams !== "object" || Array.isArray(safeParams)) {
+    return {
+      requestId,
+      error: new StudioError("invalid_params", "Worker message params must be a plain object.", {
+        category: "validation",
+      }),
+    };
+  }
+  if (typeof safeParams.sql === "string" && safeParams.sql.length > MAX_MESSAGE_SQL_CHARS) {
+    return {
+      requestId,
+      error: new StudioError(
+        "limit_exceeded",
+        `SQL request exceeds maximum worker transfer limit of ${MAX_MESSAGE_SQL_CHARS} characters.`,
+        { category: "sql_error" }
+      ),
+    };
+  }
+  if (safeParams.bytes && safeParams.bytes.byteLength > MAX_MESSAGE_BYTES) {
+    return {
+      requestId,
+      error: new StudioError(
+        "limit_exceeded",
+        `Binary payload exceeds maximum snapshot limit of ${MAX_MESSAGE_BYTES} bytes.`,
+        { category: "import_invalid" }
+      ),
+    };
+  }
+  return { requestId, op, params: safeParams, error: null };
+}
 
 let wasmMod = null;
 let bridgeInfo = null;
@@ -119,7 +223,14 @@ async function handleHello({ manifestUrl }) {
 
   const t0 = performance.now();
 
-  // 1. Load coherent build manifest
+  // 1. Load coherent build manifest (strictly same-origin /playground/ path)
+  if (!isSafePlaygroundAssetPath(manifestUrl)) {
+    throw new StudioError(
+      "manifest_invalid_url",
+      "Manifest URL must be a same-origin /playground/ path.",
+      { category: "abi_mismatch" }
+    );
+  }
   let manifestResp;
   try {
     manifestResp = await fetch(manifestUrl, { cache: "no-cache" });
@@ -146,10 +257,17 @@ async function handleHello({ manifestUrl }) {
       { category: "html_fallback" }
     );
   }
-  if (!manifest || !manifest.wasmUrl || !manifest.glueUrl) {
+  if (!manifest || !isSafePlaygroundAssetPath(manifest.wasmUrl) || !isSafePlaygroundAssetPath(manifest.glueUrl)) {
     throw new StudioError(
       "manifest_incomplete",
-      "Build manifest is missing required wasmUrl or glueUrl entries.",
+      "Build manifest is missing valid same-origin /playground/ wasmUrl or glueUrl entries.",
+      { category: "abi_mismatch" }
+    );
+  }
+  if (manifest.protocolVersion !== PROTOCOL_VERSION) {
+    throw new StudioError(
+      "abi_mismatch",
+      `Manifest protocol v${manifest.protocolVersion} does not match Studio worker protocol v${PROTOCOL_VERSION}. Reload the page.`,
       { category: "abi_mismatch" }
     );
   }
@@ -191,6 +309,25 @@ async function handleHello({ manifestUrl }) {
       `File at ${manifest.wasmUrl} does not begin with WebAssembly magic bytes (00 61 73 6d).`,
       { category: "wasm_magic" }
     );
+  }
+
+  if (typeof manifest.wasmBytes === "number" && wasmBytes.length !== manifest.wasmBytes) {
+    throw new StudioError(
+      "wasm_size_mismatch",
+      `WebAssembly binary size (${wasmBytes.length} bytes) does not match manifest (${manifest.wasmBytes} bytes). Reload the page to fetch a coherent build.`,
+      { category: "abi_mismatch" }
+    );
+  }
+
+  if (typeof manifest.wasmSha256 === "string" && /^[0-9a-f]{64}$/i.test(manifest.wasmSha256)) {
+    const actualSha = await computeSha256Hex(wasmBytes);
+    if (actualSha && actualSha !== manifest.wasmSha256.toLowerCase()) {
+      throw new StudioError(
+        "wasm_hash_mismatch",
+        `WebAssembly binary SHA-256 digest does not match build manifest. Reload the page to fetch a coherent build.`,
+        { category: "abi_mismatch" }
+      );
+    }
   }
 
   mimeWarning = null;
@@ -540,6 +677,12 @@ async function handleImportRdb({ bytes, mode = "new", name = "Imported DB", targ
   try {
     const verifiedBytes = candidate.export_snapshot_bytes();
     const tables = parseBridgeJson(candidate.tables_json()).tables || [];
+    const formatVer =
+      verifiedBytes.length >= 10 ? verifiedBytes[8] | (verifiedBytes[9] << 8) : bridgeInfo.format_version;
+    const storageFormat =
+      formatVer === 2
+        ? `${bridgeInfo.format_magic} v2 (CRC32)`
+        : `${bridgeInfo.format_magic} v${formatVer}`;
     if (mode === "replace" && targetDbId) {
       if (targetDbId !== activeDbId) {
         throw new StudioError("generation_conflict", "Open the target database before replacing it.", {
@@ -553,7 +696,7 @@ async function handleImportRdb({ bytes, mode = "new", name = "Imported DB", targ
       }
       const committed = await store.commitSnapshotCas(activeDbId, activeDbMeta.generation, verifiedBytes, {
         tableCount: tables.length,
-        storageFormat: `${bridgeInfo.format_magic} v${bridgeInfo.format_version}`,
+        storageFormat,
       });
       activeEngine.free();
       activeEngine = candidate;
@@ -570,7 +713,7 @@ async function handleImportRdb({ bytes, mode = "new", name = "Imported DB", targ
       bytes: verifiedBytes,
       tableCount: tables.length,
       sourceKind: "imported_rdb",
-      storageFormat: `${bridgeInfo.format_magic} v${bridgeInfo.format_version}`,
+      storageFormat,
     });
     candidate.free();
     candidate = null;
@@ -721,8 +864,13 @@ async function dispatch(op, params = {}) {
 }
 
 self.addEventListener("message", (event) => {
-  const { requestId, op, params } = event.data || {};
-  if (!requestId || !op) return;
+  const validated = validateWorkerRequest(event.data);
+  if (!validated) return;
+  if (validated.error) {
+    self.postMessage({ requestId: validated.requestId, ok: false, error: validated.error.toJSON() });
+    return;
+  }
+  const { requestId, op, params } = validated;
 
   workQueue = workQueue
     .then(() => dispatch(op, params))

@@ -21,6 +21,7 @@ const LEGACY_STORE = "snapshots";
 const LEGACY_KEY = "university_main";
 
 const BROADCAST_CHANNEL_NAME = "rustdb_studio_sync_v2";
+export const MAX_LOCAL_DATABASES = 50;
 
 function generateDbId() {
   const rand =
@@ -358,14 +359,6 @@ export class IndexedDbDatabaseStore {
         category: "validation",
       });
     }
-    const existing = await this.listDatabases();
-    if (existing.some((d) => d.name.toLowerCase() === cleanName.toLowerCase())) {
-      throw new StudioError(
-        "duplicate_db_name",
-        `A database named "${cleanName}" already exists. Choose a distinct name.`,
-        { category: "validation" }
-      );
-    }
 
     const now = Date.now();
     const record = {
@@ -386,8 +379,38 @@ export class IndexedDbDatabaseStore {
 
     const db = await openStudioIdb();
     return new Promise((resolve, reject) => {
+      let validationErr = null;
       const tx = db.transaction(STORE_DATABASES, "readwrite");
-      tx.objectStore(STORE_DATABASES).add(record);
+      const objectStore = tx.objectStore(STORE_DATABASES);
+      const getAllReq = objectStore.getAll();
+      getAllReq.onsuccess = () => {
+        const existing = getAllReq.result || [];
+        if (existing.length >= MAX_LOCAL_DATABASES) {
+          validationErr = new StudioError(
+            "limit_exceeded",
+            `Browser workspace limit reached (${MAX_LOCAL_DATABASES} local databases). Export and delete unused databases first.`,
+            { category: "validation" }
+          );
+          tx.abort();
+          return;
+        }
+        if (existing.some((d) => String(d.name || "").toLowerCase() === cleanName.toLowerCase())) {
+          validationErr = new StudioError(
+            "duplicate_db_name",
+            `A database named "${cleanName}" already exists. Choose a distinct name.`,
+            { category: "validation" }
+          );
+          tx.abort();
+          return;
+        }
+        objectStore.add(record);
+      };
+      getAllReq.onerror = () => {
+        validationErr = new StudioError("storage_read_failed", "Failed to verify existing databases.", {
+          category: "storage_error",
+        });
+        tx.abort();
+      };
       tx.oncomplete = () => {
         db.close();
         this.broadcast({ type: "db_created", dbId: record.id });
@@ -395,6 +418,10 @@ export class IndexedDbDatabaseStore {
       };
       tx.onerror = () => {
         db.close();
+        if (validationErr) {
+          reject(validationErr);
+          return;
+        }
         const err = tx.error;
         reject(
           new StudioError(
@@ -408,6 +435,10 @@ export class IndexedDbDatabaseStore {
       };
       tx.onabort = () => {
         db.close();
+        if (validationErr) {
+          reject(validationErr);
+          return;
+        }
         const err = tx.error;
         reject(
           new StudioError(
@@ -525,24 +556,30 @@ export class IndexedDbDatabaseStore {
         category: "validation",
       });
     }
-    const existing = await this.listDatabases();
-    if (existing.some((d) => d.id !== id && d.name.toLowerCase() === cleanName.toLowerCase())) {
-      throw new StudioError(
-        "duplicate_db_name",
-        `A database named "${cleanName}" already exists.`,
-        { category: "validation" }
-      );
-    }
 
     const db = await openStudioIdb();
     return new Promise((resolve, reject) => {
       let summary = null;
+      let validationErr = null;
       const tx = db.transaction(STORE_DATABASES, "readwrite");
       const store = tx.objectStore(STORE_DATABASES);
-      const getReq = store.get(id);
-      getReq.onsuccess = () => {
-        const current = getReq.result;
+      const getAllReq = store.getAll();
+      getAllReq.onsuccess = () => {
+        const all = getAllReq.result || [];
+        const current = all.find((d) => d.id === id);
         if (!current) {
+          validationErr = new StudioError("db_not_found", "Database not found for rename.", {
+            category: "storage_error",
+          });
+          tx.abort();
+          return;
+        }
+        if (all.some((d) => d.id !== id && String(d.name || "").toLowerCase() === cleanName.toLowerCase())) {
+          validationErr = new StudioError(
+            "duplicate_db_name",
+            `A database named "${cleanName}" already exists.`,
+            { category: "validation" }
+          );
           tx.abort();
           return;
         }
@@ -557,11 +594,21 @@ export class IndexedDbDatabaseStore {
       };
       tx.onerror = () => {
         db.close();
-        reject(new StudioError("storage_write_failed", tx.error?.message || "Failed to rename database.", { category: "storage_error" }));
+        reject(
+          validationErr ||
+            new StudioError("storage_write_failed", tx.error?.message || "Failed to rename database.", {
+              category: "storage_error",
+            })
+        );
       };
       tx.onabort = () => {
         db.close();
-        reject(new StudioError("db_not_found", "Database not found for rename.", { category: "storage_error" }));
+        reject(
+          validationErr ||
+            new StudioError("db_not_found", "Database rename transaction aborted.", {
+              category: "storage_error",
+            })
+        );
       };
     });
   }
@@ -593,6 +640,10 @@ export class IndexedDbDatabaseStore {
       tx.onerror = () => {
         db.close();
         reject(new StudioError("storage_write_failed", tx.error?.message || "Failed to delete database.", { category: "storage_error" }));
+      };
+      tx.onabort = () => {
+        db.close();
+        reject(new StudioError("storage_aborted", tx.error?.message || "Database delete transaction aborted.", { category: "storage_error" }));
       };
     });
   }
