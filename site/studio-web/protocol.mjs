@@ -19,6 +19,18 @@ export const STARTUP_STATES = Object.freeze({
   ERROR: "error",
 });
 
+export const EXECUTION_STATUS = Object.freeze({
+  READY: "ready",
+  VALIDATING: "validating",
+  RUNNING: "running",
+  SAVING: "saving",
+  COMPLETED: "completed",
+  FAILED: "failed",
+  CANCELLED: "cancelled",
+  NOT_EXECUTED: "not_executed",
+  TRANSACTION_PENDING: "transaction_pending",
+});
+
 export class StudioError extends Error {
   constructor(
     code,
