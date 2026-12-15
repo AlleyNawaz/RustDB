@@ -522,6 +522,389 @@ pub fn tokenize(input: &str) -> Result<Vec<Token>, DbError> {
     Ok(tokens)
 }
 
+/// Exact source-located SQL statement boundary produced by RustDB's lexer-compatible splitter.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SqlStatementSpan {
+    /// 0-based statement index in the script.
+    pub index: usize,
+    /// Exact statement slice from the original document (preserving internal comments/newlines
+    /// so parser UTF-8 byte spans map directly back via `start_byte + local_span.start`).
+    pub sql: String,
+    /// UTF-8 byte offset in the original document where the first executable token starts.
+    pub start_byte: usize,
+    /// UTF-8 byte offset in the original document right after the trailing `;` (or last token).
+    pub end_byte: usize,
+    /// UTF-8 byte offset right after the last non-semicolon token of this statement.
+    pub token_end_byte: usize,
+    /// 1-based line number where the first executable token starts.
+    pub start_line: usize,
+    /// 1-based character column where the first executable token starts.
+    pub start_col: usize,
+    /// 1-based line number where the statement ends.
+    pub end_line: usize,
+    /// 1-based character column where the statement ends.
+    pub end_col: usize,
+    /// Whether the statement ended with an explicit `;`.
+    pub has_semicolon: bool,
+    /// Human-readable SQL command label (e.g. `SELECT`, `CREATE TABLE`, `INSERT`, `KV SET`).
+    pub command: String,
+    /// True when this statement is explicit transaction control (`BEGIN`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `RELEASE`).
+    pub is_tx_control: bool,
+    /// False if parenthesis nesting `(` / `)` is unbalanced within this statement.
+    pub parens_balanced: bool,
+}
+
+fn classify_sql_command(sql: &str) -> (String, bool) {
+    let mut words: Vec<String> = Vec::with_capacity(3);
+    let mut chars = sql.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch.is_ascii_whitespace() {
+            continue;
+        }
+        if ch == '-' && matches!(chars.peek(), Some('-')) {
+            chars.next();
+            for c in chars.by_ref() {
+                if c == '\n' {
+                    break;
+                }
+            }
+            continue;
+        }
+        if ch.is_ascii_alphabetic() || ch == '_' {
+            let mut w = String::new();
+            w.push(ch.to_ascii_uppercase());
+            while let Some(&nc) = chars.peek() {
+                if nc.is_ascii_alphanumeric() || nc == '_' {
+                    w.push(nc.to_ascii_uppercase());
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            words.push(w);
+            if words.len() >= 3 {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+
+    let first = words.first().map(String::as_str).unwrap_or("SQL");
+    let second = words.get(1).map(String::as_str).unwrap_or("");
+    let third = words.get(2).map(String::as_str).unwrap_or("");
+
+    let command = match (first, second, third) {
+        ("CREATE", "TABLE", _) => "CREATE TABLE".to_string(),
+        ("CREATE", "INDEX", _) => "CREATE INDEX".to_string(),
+        ("CREATE", "UNIQUE", "INDEX") => "CREATE UNIQUE INDEX".to_string(),
+        ("DROP", "TABLE", _) => "DROP TABLE".to_string(),
+        ("DROP", "INDEX", _) => "DROP INDEX".to_string(),
+        ("ALTER", "TABLE", _) => "ALTER TABLE".to_string(),
+        ("KV", sub, _) if !sub.is_empty() => format!("KV {sub}"),
+        ("ROLLBACK", "TO", _) => "ROLLBACK TO".to_string(),
+        ("RELEASE", "SAVEPOINT", _) => "RELEASE SAVEPOINT".to_string(),
+        (cmd, _, _) => cmd.to_string(),
+    };
+
+    let is_tx_control = matches!(
+        first,
+        "BEGIN" | "COMMIT" | "ROLLBACK" | "SAVEPOINT" | "RELEASE"
+    );
+
+    (command, is_tx_control)
+}
+
+/// Detects every SQL statement boundary in `script` using RustDB's exact lexical rules,
+/// returning original document UTF-8 byte offsets and 1-based line/column positions.
+///
+/// Respects:
+/// - Single-quoted string literals with doubled `''` escaping (semicolons inside strings never split)
+/// - Double-quoted segments (never split mid-quote so the real lexer reports exact errors)
+/// - `--` single-line comments (never start a statement and semicolons inside comments never split)
+/// - `/* ... */` block spans (never split on internal semicolons so the real lexer reports exact unsupported syntax location)
+/// - Nested parentheses, empty lines, multi-line statements, multiple statements on one line,
+///   Unicode UTF-8 characters, and LF / CRLF / CR newlines.
+pub fn split_sql_statement_spans(script: &str) -> Result<Vec<SqlStatementSpan>, DbError> {
+    if script.len() > MAX_SCRIPT_BYTES {
+        return Err(DbError::new(
+            ErrorKind::LimitExceeded,
+            format!("SQL script exceeds maximum size of {MAX_SCRIPT_BYTES} bytes"),
+        ));
+    }
+
+    let mut statements = Vec::new();
+    let mut chars = script.char_indices().peekable();
+
+    let mut line = 1usize;
+    let mut col = 1usize;
+
+    let mut stmt_start: Option<(usize, usize, usize)> = None;
+    let mut last_token_end: (usize, usize, usize) = (0, 1, 1);
+    let mut paren_depth: i32 = 0;
+    let mut paren_underflow = false;
+
+    let mut in_single_quote = false;
+    let mut single_quote_start = 0usize;
+    let mut in_double_quote = false;
+    let mut in_block_comment = false;
+
+    while let Some((idx, ch)) = chars.next() {
+        let ch_end = idx + ch.len_utf8();
+        let ch_line = line;
+        let ch_col = col;
+
+        if ch == '\0' {
+            return Err(DbError::with_span(
+                ErrorKind::LexError,
+                "NUL byte is not permitted in SQL script",
+                Span::new(idx, ch_end),
+            ));
+        }
+
+        // Compute line/col advancement after this character (handling \r\n as one newline).
+        let advance_pos = |c: char,
+                           peek: Option<&(usize, char)>,
+                           cur_line: &mut usize,
+                           cur_col: &mut usize|
+         -> bool {
+            if c == '\r' {
+                if matches!(peek, Some(&(_, '\n'))) {
+                    return true; // caller will consume '\n' too
+                }
+                *cur_line += 1;
+                *cur_col = 1;
+            } else if c == '\n' {
+                *cur_line += 1;
+                *cur_col = 1;
+            } else {
+                *cur_col += 1;
+            }
+            false
+        };
+
+        if in_single_quote {
+            if ch == '\'' {
+                if let Some(&(next_idx, '\'')) = chars.peek() {
+                    chars.next();
+                    col += 2;
+                    last_token_end = (next_idx + 1, line, col);
+                    continue;
+                }
+                in_single_quote = false;
+                col += 1;
+                last_token_end = (ch_end, line, col);
+                continue;
+            }
+            if advance_pos(ch, chars.peek(), &mut line, &mut col) {
+                let (nl_idx, _) = chars.next().unwrap();
+                line += 1;
+                col = 1;
+                last_token_end = (nl_idx + 1, line, col);
+            } else {
+                last_token_end = (ch_end, line, col);
+            }
+            continue;
+        }
+
+        if in_double_quote {
+            if ch == '"' {
+                if let Some(&(next_idx, '"')) = chars.peek() {
+                    chars.next();
+                    col += 2;
+                    last_token_end = (next_idx + 1, line, col);
+                    continue;
+                }
+                in_double_quote = false;
+                col += 1;
+                last_token_end = (ch_end, line, col);
+                continue;
+            }
+            if advance_pos(ch, chars.peek(), &mut line, &mut col) {
+                let (nl_idx, _) = chars.next().unwrap();
+                line += 1;
+                col = 1;
+                last_token_end = (nl_idx + 1, line, col);
+            } else {
+                last_token_end = (ch_end, line, col);
+            }
+            continue;
+        }
+
+        if in_block_comment {
+            if ch == '*' && matches!(chars.peek(), Some(&(_, '/'))) {
+                let (slash_idx, _) = chars.next().unwrap();
+                in_block_comment = false;
+                col += 2;
+                last_token_end = (slash_idx + 1, line, col);
+                continue;
+            }
+            if advance_pos(ch, chars.peek(), &mut line, &mut col) {
+                let (nl_idx, _) = chars.next().unwrap();
+                line += 1;
+                col = 1;
+                last_token_end = (nl_idx + 1, line, col);
+            } else {
+                last_token_end = (ch_end, line, col);
+            }
+            continue;
+        }
+
+        // Outside quotes and block comments: check whitespace
+        if ch.is_ascii_whitespace() {
+            if advance_pos(ch, chars.peek(), &mut line, &mut col) {
+                chars.next();
+                line += 1;
+                col = 1;
+            }
+            continue;
+        }
+
+        // Single-line comment `--` (never starts a statement, never splits on `;`)
+        if ch == '-' && matches!(chars.peek(), Some(&(_, '-'))) {
+            chars.next();
+            col += 2;
+            while let Some((cidx, c)) = chars.next() {
+                if c == '\0' {
+                    return Err(DbError::with_span(
+                        ErrorKind::LexError,
+                        "NUL byte is not permitted in SQL script",
+                        Span::new(cidx, cidx + 1),
+                    ));
+                }
+                if c == '\r' {
+                    if matches!(chars.peek(), Some(&(_, '\n'))) {
+                        chars.next();
+                    }
+                    line += 1;
+                    col = 1;
+                    break;
+                }
+                if c == '\n' {
+                    line += 1;
+                    col = 1;
+                    break;
+                }
+                col += 1;
+            }
+            continue;
+        }
+
+        // Statement terminator `;`
+        if ch == ';' {
+            col += 1;
+            if let Some((sb, sl, sc)) = stmt_start {
+                if statements.len() >= MAX_SCRIPT_STATEMENTS {
+                    return Err(DbError::new(
+                        ErrorKind::LimitExceeded,
+                        format!(
+                            "SQL script exceeds maximum limit of {MAX_SCRIPT_STATEMENTS} statements"
+                        ),
+                    ));
+                }
+                let slice = &script[sb..ch_end];
+                let (command, is_tx_control) = classify_sql_command(slice);
+                statements.push(SqlStatementSpan {
+                    index: statements.len(),
+                    sql: slice.to_string(),
+                    start_byte: sb,
+                    end_byte: ch_end,
+                    token_end_byte: last_token_end.0,
+                    start_line: sl,
+                    start_col: sc,
+                    end_line: ch_line,
+                    end_col: ch_col + 1,
+                    has_semicolon: true,
+                    command,
+                    is_tx_control,
+                    parens_balanced: !paren_underflow && paren_depth == 0,
+                });
+            }
+            stmt_start = None;
+            paren_depth = 0;
+            paren_underflow = false;
+            continue;
+        }
+
+        // Any other non-whitespace, non-comment character starts/extends a statement.
+        if stmt_start.is_none() {
+            stmt_start = Some((idx, ch_line, ch_col));
+        }
+
+        if ch == '\'' {
+            in_single_quote = true;
+            single_quote_start = idx;
+            col += 1;
+            last_token_end = (ch_end, line, col);
+            continue;
+        }
+
+        if ch == '"' {
+            in_double_quote = true;
+            col += 1;
+            last_token_end = (ch_end, line, col);
+            continue;
+        }
+
+        if ch == '/' && matches!(chars.peek(), Some(&(_, '*'))) {
+            let (star_idx, _) = chars.next().unwrap();
+            in_block_comment = true;
+            col += 2;
+            last_token_end = (star_idx + 1, line, col);
+            continue;
+        }
+
+        if ch == '(' {
+            paren_depth += 1;
+        } else if ch == ')' {
+            paren_depth -= 1;
+            if paren_depth < 0 {
+                paren_underflow = true;
+            }
+        }
+
+        col += 1;
+        last_token_end = (ch_end, line, col);
+    }
+
+    if in_single_quote {
+        return Err(DbError::with_span(
+            ErrorKind::LexError,
+            "Unterminated single-quoted string literal in SQL script",
+            Span::new(single_quote_start, script.len()),
+        ));
+    }
+
+    if let Some((sb, sl, sc)) = stmt_start {
+        if statements.len() >= MAX_SCRIPT_STATEMENTS {
+            return Err(DbError::new(
+                ErrorKind::LimitExceeded,
+                format!("SQL script exceeds maximum limit of {MAX_SCRIPT_STATEMENTS} statements"),
+            ));
+        }
+        let end_b = last_token_end.0;
+        let slice = &script[sb..end_b];
+        let (command, is_tx_control) = classify_sql_command(slice);
+        statements.push(SqlStatementSpan {
+            index: statements.len(),
+            sql: slice.to_string(),
+            start_byte: sb,
+            end_byte: end_b,
+            token_end_byte: end_b,
+            start_line: sl,
+            start_col: sc,
+            end_line: last_token_end.1,
+            end_col: last_token_end.2,
+            has_semicolon: false,
+            command,
+            is_tx_control,
+            parens_balanced: !paren_underflow && paren_depth == 0,
+        });
+    }
+
+    Ok(statements)
+}
+
 /// Splits a multi-statement `.rsql` script into individual SQL statements while respecting
 /// single-quoted literals (`''` escapes) and `--` line comments.
 pub fn split_sql_statements(script: &str) -> Result<Vec<String>, DbError> {
@@ -709,5 +1092,58 @@ mod tests {
         assert_eq!(stmts.len(), 2);
         assert_eq!(stmts[0], "INSERT INTO t VALUES (1, 'A; B');");
         assert_eq!(stmts[1], "INSERT INTO t VALUES (2, 'O''Brien; C');");
+    }
+
+    #[test]
+    fn statement_spans_preserve_exact_document_offsets_across_comments_unicode_and_crlf() {
+        let script = "-- leading comment; not a statement\r\nCREATE TABLE users (\r\n    id INTEGER PRIMARY KEY,\r\n    name TEXT -- inline; comment\r\n);\r\n\r\nINSERT INTO users VALUES (1, 'Ali; café 🚀'); SELECT * FROM users";
+        let spans = split_sql_statement_spans(script).unwrap();
+        assert_eq!(spans.len(), 3);
+
+        assert_eq!(spans[0].command, "CREATE TABLE");
+        assert_eq!(spans[0].start_line, 2);
+        assert_eq!(spans[0].end_line, 5);
+        assert!(spans[0].has_semicolon);
+        assert!(spans[0].parens_balanced);
+        assert_eq!(
+            &script[spans[0].start_byte..spans[0].end_byte],
+            spans[0].sql
+        );
+
+        assert_eq!(spans[1].command, "INSERT");
+        assert_eq!(spans[1].start_line, 7);
+        assert_eq!(spans[1].end_line, 7);
+        assert_eq!(
+            spans[1].sql,
+            "INSERT INTO users VALUES (1, 'Ali; café 🚀');"
+        );
+        assert_eq!(
+            &script[spans[1].start_byte..spans[1].end_byte],
+            spans[1].sql
+        );
+
+        assert_eq!(spans[2].command, "SELECT");
+        assert_eq!(spans[2].start_line, 7);
+        assert_eq!(spans[2].end_line, 7);
+        assert!(!spans[2].has_semicolon);
+        assert_eq!(spans[2].sql, "SELECT * FROM users");
+        assert_eq!(
+            &script[spans[2].start_byte..spans[2].end_byte],
+            spans[2].sql
+        );
+    }
+
+    #[test]
+    fn statement_spans_flag_tx_control_and_unbalanced_parens() {
+        let script = "BEGIN;\nCREATE TABLE bad (id INTEGER;\nSELECT * FROM users;\nROLLBACK;";
+        let spans = split_sql_statement_spans(script).unwrap();
+        assert_eq!(spans.len(), 4);
+        assert!(spans[0].is_tx_control);
+        assert_eq!(spans[0].command, "BEGIN");
+        assert!(!spans[1].parens_balanced);
+        assert!(spans[2].parens_balanced);
+        assert_eq!(spans[2].start_line, 3);
+        assert!(spans[3].is_tx_control);
+        assert_eq!(spans[3].command, "ROLLBACK");
     }
 }

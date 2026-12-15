@@ -314,6 +314,27 @@ export function inspect_snapshot_bytes_json(bytes) {
 }
 
 /**
+ * Detects exact SQL statement boundaries with original document UTF-8 byte offsets and
+ * 1-based line/column coordinates using RustDB's lexer-compatible splitter.
+ * @param {string} sql
+ * @returns {string}
+ */
+export function split_sql_spans_json(sql) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(sql, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.split_sql_spans_json(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+
+/**
  * Splits a SQL script into individual statements using the real RustDB lexer
  * (quote-aware and comment-aware; never naive semicolon splitting).
  * @param {string} sql
@@ -346,6 +367,26 @@ export function tokenize_sql_json(sql) {
         const ptr0 = passStringToWasm0(sql, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         const ret = wasm.tokenize_sql_json(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+
+/**
+ * Validates a SQL fragment against the real RustDB lexer and parser without mutating database state.
+ * @param {string} sql
+ * @returns {string}
+ */
+export function validate_sql_json(sql) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(sql, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.validate_sql_json(ptr0, len0);
         deferred2_0 = ret[0];
         deferred2_1 = ret[1];
         return getStringFromWasm0(ret[0], ret[1]);
