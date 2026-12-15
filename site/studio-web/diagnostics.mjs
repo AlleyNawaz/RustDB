@@ -139,21 +139,30 @@ export function buildFriendlyDiagnostic({
     };
   }
 
-  // 4. Incomplete CREATE TABLE (e.g. `CREATE TABLE ali;`)
+  // 4. Incomplete CREATE TABLE (e.g. `CREATE TABLE aleYYYuuu;` or `CREATE TABLE aleYYYuuu`)
   const createMatch = statementSql.match(/^\s*create\s+table\s+(?:if\s+not\s+exists\s+)?([A-Za-z_][A-Za-z0-9_]*)?\s*;?\s*$/i);
   if (
     code === "parse_error" &&
     (createMatch || (/create\s+table/i.test(statementSql) && /expected '\('/i.test(rawMessage)))
   ) {
-    const tblName = createMatch?.[1] || statementSql.match(/create\s+table\s+(?:if\s+not\s+exists\s+)?([A-Za-z_][A-Za-z0-9_]*)/i)?.[1] || "items";
-    const example = `CREATE TABLE ${tblName} (\n  id INTEGER PRIMARY KEY,\n  name TEXT\n);`;
+    const tblName =
+      createMatch?.[1] ||
+      statementSql.match(/create\s+table\s+(?:if\s+not\s+exists\s+)?([A-Za-z_][A-Za-z0-9_]*)/i)?.[1] ||
+      "items";
+    const example = `CREATE TABLE ${tblName} (\n    id INTEGER PRIMARY KEY\n);`;
     return {
       ...base,
-      title: "Your CREATE TABLE statement is incomplete",
+      title: "Your table needs column definitions.",
       explanation:
-        "You need to define the columns that belong to this table inside parentheses, including each column's name and data type (INTEGER, TEXT, or BOOLEAN).",
+        "SQL CREATE TABLE statements require at least one column definition inside parentheses with a name and data type (INTEGER, TEXT, or BOOLEAN). Click Define Columns to build the table visually, or Apply Fix to insert a minimal template without executing it.",
       suggestedSql: example,
       applyFix: mkFix(example),
+      action: {
+        kind: "define_columns",
+        label: "Define Columns",
+        tableName: tblName,
+        replaceRange: canPatchStmt ? { startOffset: stmtStartOffset, endOffset: stmtEndOffset } : null,
+      },
       docUrl: "/docs/sql/create-table/",
       docLabel: "CREATE TABLE Docs",
     };

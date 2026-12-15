@@ -1850,11 +1850,25 @@ dialog.ws-dialog::backdrop {
   gap: 6px;
   flex-wrap: wrap;
 }
+.wizard-col-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--ws-border);
+  border-radius: 6px;
+  background: var(--ws-canvas);
+}
 .wizard-col-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) 115px auto auto auto;
+  grid-template-columns: minmax(0, 1.3fr) 110px auto auto auto auto;
   gap: 8px;
   align-items: center;
+}
+.wizard-col-extra {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
 }
 .check-inline {
   display: inline-flex;
@@ -1952,7 +1966,8 @@ dialog.ws-dialog::backdrop {
   .editor-pane {
     min-height: 200px;
   }
-  .wizard-col-row {
+  .wizard-col-row,
+  .wizard-col-extra {
     grid-template-columns: 1fr 1fr;
   }
   .ide-statusbar {

@@ -211,8 +211,11 @@ test("beginner-friendly diagnostics generate targeted non-executing fixes and re
   });
 
   assert.equal(diag.location.line, 3);
-  assert.match(diag.title, /CREATE TABLE/i);
-  assert.match(diag.suggestedSql, /CREATE TABLE ali \(/);
+  assert.equal(diag.title, "Your table needs column definitions.");
+  assert.equal(diag.suggestedSql, "CREATE TABLE ali (\n    id INTEGER PRIMARY KEY\n);");
+  assert.equal(diag.action?.kind, "define_columns");
+  assert.equal(diag.action?.label, "Define Columns");
+  assert.equal(diag.action?.tableName, "ali");
   assert.equal(diag.applyFix.startOffset, bad.startOffset);
   assert.equal(diag.applyFix.endOffset, bad.endOffset);
   assert.equal(diag.title.includes("\u2014"), false);

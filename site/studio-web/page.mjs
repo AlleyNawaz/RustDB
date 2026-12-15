@@ -385,6 +385,7 @@ export function renderWebStudioPage({ manifest, cssUrl, appUrl, workerUrl, manif
       </div>
       <div class="dialog-foot">
         <button type="button" class="ws-btn" data-close-dialog="dlg-create-table">Cancel</button>
+        <button type="button" class="ws-btn" id="btn-wizard-insert-sql">Insert SQL into Editor</button>
         <button type="submit" class="ws-btn ws-btn-primary">Create Table</button>
       </div>
     </form>

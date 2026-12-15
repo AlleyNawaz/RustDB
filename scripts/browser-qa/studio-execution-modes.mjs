@@ -434,16 +434,18 @@ async function main() {
       jumpText: document.getElementById("btn-diag-jump").textContent.trim(),
       title: document.getElementById("sql-diag-title").textContent.trim(),
       applyVisible: !document.getElementById("btn-diag-apply-fix").hidden,
+      defineLabel: document.getElementById("btn-diag-extra-action").hidden ? "" : document.getElementById("btn-diag-extra-action").textContent.trim(),
       sugg: document.getElementById("sql-diag-suggestion").textContent
     })`);
     check(
       "error-line-and-fix",
-      "error on line 15 reports Line 15 (not Line 1) with beginner explanation and Apply Fix",
+      "error on line 15 reports Line 15 (not Line 1) with beginner explanation, Define Columns, and Apply Fix",
       diagState.visible &&
         diagState.jumpText.includes("Line 15") &&
-        diagState.title.includes("CREATE TABLE") &&
+        diagState.title === "Your table needs column definitions." &&
         diagState.applyVisible &&
-        diagState.sugg.includes("CREATE TABLE ali ("),
+        diagState.defineLabel === "Define Columns" &&
+        diagState.sugg === "CREATE TABLE ali (\n    id INTEGER PRIMARY KEY\n);",
       JSON.stringify(diagState)
     );
 

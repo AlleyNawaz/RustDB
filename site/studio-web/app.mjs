@@ -223,9 +223,10 @@ const state = {
   pendingCsvImport: null,
   confirmContext: null,
   rowEditorContext: null,
+  wizardReplaceRange: null,
   wizardColumns: [
-    { name: "id", type: "INTEGER", primaryKey: true, notNull: true },
-    { name: "title", type: "TEXT", primaryKey: false, notNull: true },
+    { name: "id", type: "INTEGER", primaryKey: true, notNull: true, unique: false, defaultValue: "", checkExpr: "" },
+    { name: "title", type: "TEXT", primaryKey: false, notNull: true, unique: false, defaultValue: "", checkExpr: "" },
   ],
 };
 
@@ -2926,7 +2927,7 @@ function openConfirm({
 }
 
 function buildWizardDdl() {
-  const tableName = $("wizard-table-name").value.trim().toLowerCase();
+  const tableName = $("wizard-table-name").value.trim();
   if (!isValidIdentifier(tableName)) {
     return { error: "Table name must start with a letter or underscore and use ASCII letters, digits, or _." };
   }
@@ -2937,24 +2938,52 @@ function buildWizardDdl() {
   let pkCount = 0;
   const defs = [];
   for (const col of state.wizardColumns) {
-    const cname = col.name.trim().toLowerCase();
+    const cname = col.name.trim();
     if (!isValidIdentifier(cname)) {
       return { error: `Invalid column identifier "${col.name}".` };
     }
-    if (seen.has(cname)) {
+    const lowerKey = cname.toLowerCase();
+    if (seen.has(lowerKey)) {
       return { error: `Duplicate column name "${cname}".` };
     }
-    seen.add(cname);
+    seen.add(lowerKey);
     if (col.primaryKey) pkCount++;
     if (pkCount > 1) {
       return { error: "RustDB supports at most one PRIMARY KEY column per table." };
     }
     const parts = [cname, col.type];
     if (col.primaryKey) parts.push("PRIMARY KEY");
-    else if (col.notNull) parts.push("NOT NULL");
+    else {
+      if (col.notNull) parts.push("NOT NULL");
+      if (col.unique) parts.push("UNIQUE");
+    }
+    const defVal = String(col.defaultValue || "").trim();
+    if (defVal) {
+      if (col.type === "INTEGER") {
+        if (!/^-?\d+$/.test(defVal)) {
+          return { error: `DEFAULT value for INTEGER column "${cname}" must be a whole number.` };
+        }
+        parts.push(`DEFAULT ${defVal}`);
+      } else if (col.type === "BOOLEAN") {
+        const low = defVal.toLowerCase();
+        if (low !== "true" && low !== "false") {
+          return { error: `DEFAULT value for BOOLEAN column "${cname}" must be true or false.` };
+        }
+        parts.push(`DEFAULT ${low}`);
+      } else {
+        parts.push(`DEFAULT ${sqlQuoteText(defVal)}`);
+      }
+    }
+    const checkExpr = String(col.checkExpr || "").trim();
+    if (checkExpr) {
+      if (checkExpr.includes(";")) {
+        return { error: `CHECK expression on "${cname}" cannot contain semicolons.` };
+      }
+      parts.push(`CHECK (${checkExpr})`);
+    }
     defs.push(parts.join(" "));
   }
-  return { sql: `CREATE TABLE ${tableName} (\n  ${defs.join(",\n  ")}\n);`, error: null };
+  return { sql: `CREATE TABLE ${tableName} (\n    ${defs.join(",\n    ")}\n);`, error: null };
 }
 
 function renderWizardColumns() {
@@ -2962,6 +2991,9 @@ function renderWizardColumns() {
   list.textContent = "";
 
   state.wizardColumns.forEach((col, idx) => {
+    const card = document.createElement("div");
+    card.className = "wizard-col-card";
+
     const row = document.createElement("div");
     row.className = "wizard-col-row";
 
@@ -3021,6 +3053,18 @@ function renderWizardColumns() {
     });
     nnLbl.append(nnCb, document.createTextNode("NOT NULL"));
 
+    const uqLbl = document.createElement("label");
+    uqLbl.className = "check-inline";
+    const uqCb = document.createElement("input");
+    uqCb.type = "checkbox";
+    uqCb.checked = Boolean(col.unique) || col.primaryKey;
+    uqCb.disabled = col.primaryKey;
+    uqCb.addEventListener("change", () => {
+      col.unique = uqCb.checked;
+      updateWizardPreview();
+    });
+    uqLbl.append(uqCb, document.createTextNode("UNIQUE"));
+
     const rmBtn = document.createElement("button");
     rmBtn.type = "button";
     rmBtn.className = "ws-btn ws-btn-ghost ws-btn-sm";
@@ -3031,8 +3075,36 @@ function renderWizardColumns() {
       renderWizardColumns();
     });
 
-    row.append(nameIn, typeSel, pkLbl, nnLbl, rmBtn);
-    list.appendChild(row);
+    row.append(nameIn, typeSel, pkLbl, nnLbl, uqLbl, rmBtn);
+
+    const extra = document.createElement("div");
+    extra.className = "wizard-col-extra";
+
+    const defIn = document.createElement("input");
+    defIn.className = "ws-input mono";
+    defIn.type = "text";
+    defIn.value = col.defaultValue || "";
+    defIn.placeholder = "DEFAULT (optional, e.g. 0 or active)";
+    defIn.setAttribute("aria-label", `Column ${idx + 1} default value`);
+    defIn.addEventListener("input", () => {
+      col.defaultValue = defIn.value;
+      updateWizardPreview();
+    });
+
+    const chkIn = document.createElement("input");
+    chkIn.className = "ws-input mono";
+    chkIn.type = "text";
+    chkIn.value = col.checkExpr || "";
+    chkIn.placeholder = "CHECK (optional, e.g. age >= 0)";
+    chkIn.setAttribute("aria-label", `Column ${idx + 1} CHECK constraint`);
+    chkIn.addEventListener("input", () => {
+      col.checkExpr = chkIn.value;
+      updateWizardPreview();
+    });
+
+    extra.append(defIn, chkIn);
+    card.append(row, extra);
+    list.appendChild(card);
   });
   updateWizardPreview();
 }
@@ -3560,16 +3632,23 @@ function renderCommandPalette(filter = "") {
   }
 }
 
-function openCreateTableWizard() {
+function openCreateTableWizard({ prefillTableName = "", replaceRange = null, minimal = false } = {}) {
   if (!state.workspace || state.workspace.readOnly) return;
-  $("wizard-table-name").value = "";
-  state.wizardColumns = [
-    { name: "id", type: "INTEGER", primaryKey: true, notNull: true },
-    { name: "title", type: "TEXT", primaryKey: false, notNull: true },
-  ];
+  state.wizardReplaceRange = replaceRange;
+  $("wizard-table-name").value = prefillTableName || "";
+  state.wizardColumns = minimal
+    ? [{ name: "id", type: "INTEGER", primaryKey: true, notNull: true, unique: false, defaultValue: "", checkExpr: "" }]
+    : [
+        { name: "id", type: "INTEGER", primaryKey: true, notNull: true, unique: false, defaultValue: "", checkExpr: "" },
+        { name: "title", type: "TEXT", primaryKey: false, notNull: true, unique: false, defaultValue: "", checkExpr: "" },
+      ];
   renderWizardColumns();
   openDialog("dlg-create-table");
-  $("wizard-table-name").focus();
+  if (prefillTableName) {
+    $("btn-wizard-add-col").focus();
+  } else {
+    $("wizard-table-name").focus();
+  }
 }
 
 function toggleInspector(forceState = null) {
@@ -3840,7 +3919,13 @@ function wireEvents() {
   $("btn-diag-extra-action").addEventListener("click", () => {
     const act = state.lastDiagnostic?.action;
     if (!act) return;
-    if (act.kind === "run_enclosing_statement" && act.statement) {
+    if (act.kind === "define_columns") {
+      openCreateTableWizard({
+        prefillTableName: act.tableName || "",
+        replaceRange: act.replaceRange || null,
+        minimal: true,
+      });
+    } else if (act.kind === "run_enclosing_statement" && act.statement) {
       hideSqlDiagnostic();
       executeSqlMode({ explicitStatement: act.statement, historyMode: EXECUTION_MODES.CURRENT_STATEMENT });
     } else if (act.kind === "jump_to_statement" && act.statement) {
@@ -3968,8 +4053,30 @@ function wireEvents() {
       type: "TEXT",
       primaryKey: false,
       notNull: false,
+      unique: false,
+      defaultValue: "",
+      checkExpr: "",
     });
     renderWizardColumns();
+  });
+  $("btn-wizard-insert-sql").addEventListener("click", () => {
+    const res = buildWizardDdl();
+    if (res.error) {
+      $("wizard-error").textContent = res.error;
+      $("wizard-error").hidden = false;
+      return;
+    }
+    const rng = state.wizardReplaceRange;
+    state.wizardReplaceRange = null;
+    closeDialog("dlg-create-table");
+    if (rng && typeof rng.startOffset === "number" && typeof rng.endOffset === "number") {
+      state.editor.replaceRange(rng.startOffset, rng.endOffset, res.sql);
+    } else {
+      const sel = state.editor.getSelection();
+      state.editor.replaceRange(sel.selectionStart, sel.selectionEnd, res.sql);
+    }
+    hideSqlDiagnostic();
+    $("results-summary").textContent = "Inserted generated CREATE TABLE SQL into editor (not executed automatically).";
   });
   $("form-create-table").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -3979,7 +4086,9 @@ function wireEvents() {
       $("wizard-error").hidden = false;
       return;
     }
+    state.wizardReplaceRange = null;
     closeDialog("dlg-create-table");
+    hideSqlDiagnostic();
     await executeEditorSql({ mode: "single", explicitSql: res.sql });
   });
 
