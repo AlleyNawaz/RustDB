@@ -6,7 +6,7 @@ use crate::ast::{
 };
 use crate::error::{DbError, ErrorKind};
 use crate::lexer::{Token, TokenKind, tokenize};
-use crate::types::{DataType, MAX_PREDICATE_DEPTH};
+use crate::types::{DataType, MAX_IN_LIST_ITEMS, MAX_KV_TTL_SECONDS, MAX_PREDICATE_DEPTH};
 
 /// Parses a single SQL statement from source text into a typed AST.
 pub fn parse_sql(sql: &str) -> Result<Statement, DbError> {
@@ -341,6 +341,16 @@ impl<'a> Parser<'a> {
                 let value = self.parse_string_lit("KV value")?;
                 let ex_seconds = if self.eat_ident_eq("ex") {
                     let secs = match self.peek().clone().kind {
+                        TokenKind::IntegerLiteral(n) if n > MAX_KV_TTL_SECONDS => {
+                            let sp = self.peek().span;
+                            return Err(DbError::with_span(
+                                ErrorKind::LimitExceeded,
+                                format!(
+                                    "KV EX seconds ({n}) exceeds maximum allowed TTL of {MAX_KV_TTL_SECONDS} seconds"
+                                ),
+                                sp,
+                            ));
+                        }
                         TokenKind::IntegerLiteral(n) if n > 0 => {
                             self.advance();
                             n
@@ -1533,6 +1543,13 @@ impl<'a> Parser<'a> {
             }
             let mut list = Vec::new();
             loop {
+                if list.len() >= MAX_IN_LIST_ITEMS {
+                    return Err(DbError::with_span(
+                        ErrorKind::LimitExceeded,
+                        format!("IN (...) list exceeds maximum of {MAX_IN_LIST_ITEMS} items"),
+                        self.peek().span,
+                    ));
+                }
                 list.push(self.parse_literal()?);
                 if self.peek().kind == TokenKind::Comma {
                     self.advance();

@@ -136,6 +136,15 @@ impl WasmRustDb {
     }
 
     pub fn from_snapshot_bytes(bytes: &[u8]) -> Result<WasmRustDb, JsValue> {
+        if bytes.len() > MAX_SNAPSHOT_BYTES {
+            return Err(err_to_js(DbError::new(
+                ErrorKind::LimitExceeded,
+                format!(
+                    "Snapshot size ({} bytes) exceeds maximum limit of {MAX_SNAPSHOT_BYTES} bytes",
+                    bytes.len()
+                ),
+            )));
+        }
         let store = MemoryStore::from_bytes(bytes.to_vec()).map_err(err_to_js)?;
         let engine = Engine::open(store).map_err(err_to_js)?;
         Ok(Self { engine })
@@ -146,7 +155,8 @@ impl WasmRustDb {
     }
 
     pub fn set_clock_ms(&mut self, now_ms: f64) {
-        if now_ms.is_finite() && now_ms >= 0.0 {
+        const MAX_SAFE_CLOCK_MS: f64 = 4_000_000_000_000_000.0; // > 100,000 years, safe below i64::MAX
+        if now_ms.is_finite() && (0.0..=MAX_SAFE_CLOCK_MS).contains(&now_ms) {
             self.engine.set_clock_ms(now_ms as i64);
         }
     }
@@ -253,6 +263,12 @@ impl WasmRustDb {
     /// Executes a multi-statement SQL script atomically (all-or-nothing).
     /// On any error, restores the exact pre-script snapshot so no partial mutation survives.
     pub fn execute_script_atomic_json(&mut self, sql: &str, role: &str) -> String {
+        if self.engine.in_transaction() {
+            return err_json(DbError::new(
+                ErrorKind::TransactionError,
+                "Cannot run an atomic multi-statement script while an explicit transaction is open; COMMIT or ROLLBACK first",
+            ));
+        }
         let demo_role = parse_role(role);
         let statements = match split_sql_statements(sql) {
             Ok(s) => s,
@@ -266,6 +282,7 @@ impl WasmRustDb {
         }
 
         let prev_bytes = self.engine.store().snapshot_bytes().to_vec();
+        let prev_clock = self.engine.clock_override_ms();
         let initial_writes = self.engine.store().write_count();
         let mut results = Vec::with_capacity(statements.len());
 
@@ -279,10 +296,13 @@ impl WasmRustDb {
                     }));
                 }
                 Err(err) => {
-                    // Atomically restore the prior committed snapshot before returning the error.
+                    // Atomically restore the prior committed snapshot and clock before returning the error.
                     if let Ok(store) = MemoryStore::from_bytes(prev_bytes)
-                        && let Ok(restored) = Engine::open(store)
+                        && let Ok(mut restored) = Engine::open(store)
                     {
+                        if let Some(ms) = prev_clock {
+                            restored.set_clock_ms(ms);
+                        }
                         self.engine = restored;
                     }
                     return json!({

@@ -179,7 +179,11 @@ impl<S: StorageBackend> Engine<S> {
 
     /// Sets an explicit millisecond epoch clock (used by browser Wasm `Date.now()` and deterministic TTL tests).
     pub fn set_clock_ms(&mut self, now_ms: i64) {
-        self.clock_override_ms = Some(now_ms);
+        self.clock_override_ms = Some(now_ms.max(0));
+    }
+
+    pub fn clock_override_ms(&self) -> Option<i64> {
+        self.clock_override_ms
     }
 
     fn current_time_ms(&self) -> i64 {
@@ -1172,7 +1176,20 @@ impl<S: StorageBackend> Engine<S> {
                 let mut candidate = self.db.clone();
                 candidate.kv_purge_expired(now_ms);
                 let expires_at_ms = match ex_seconds {
-                    Some(secs) => now_ms.saturating_add(secs.saturating_mul(1000)),
+                    Some(secs) => {
+                        let delta_ms = secs.checked_mul(1000).ok_or_else(|| {
+                            DbError::new(
+                                ErrorKind::LimitExceeded,
+                                "KV EX expiration duration overflows 64-bit millisecond timestamp",
+                            )
+                        })?;
+                        now_ms.checked_add(delta_ms).ok_or_else(|| {
+                            DbError::new(
+                                ErrorKind::LimitExceeded,
+                                "KV EX expiration timestamp overflows 64-bit integer range",
+                            )
+                        })?
+                    }
                     None => 0,
                 };
                 candidate.kv_set(key.clone(), value.clone(), expires_at_ms)?;
@@ -1197,11 +1214,7 @@ impl<S: StorageBackend> Engine<S> {
             KvCommand::Get { key } => {
                 let rows = match self.db.kv_get(key, now_ms) {
                     Some(entry) => {
-                        let ttl = if entry.expires_at_ms <= 0 {
-                            -1
-                        } else {
-                            (entry.expires_at_ms - now_ms + 999) / 1000
-                        };
+                        let ttl = remaining_ttl_seconds(entry.expires_at_ms, now_ms);
                         vec![vec![
                             Value::Text(key.clone()),
                             Value::Text(entry.value.clone()),
@@ -1271,8 +1284,7 @@ impl<S: StorageBackend> Engine<S> {
             KvCommand::Ttl { key } => {
                 let ttl = match self.db.kv_get(key, now_ms) {
                     None => -2,
-                    Some(entry) if entry.expires_at_ms <= 0 => -1,
-                    Some(entry) => (entry.expires_at_ms - now_ms + 999) / 1000,
+                    Some(entry) => remaining_ttl_seconds(entry.expires_at_ms, now_ms),
                 };
                 steps.push(format!("KV TTL '{key}' -> {ttl}s"));
                 Ok((
@@ -1299,11 +1311,7 @@ impl<S: StorageBackend> Engine<S> {
                     {
                         continue;
                     }
-                    let ttl = if entry.expires_at_ms <= 0 {
-                        -1
-                    } else {
-                        (entry.expires_at_ms - now_ms + 999) / 1000
-                    };
+                    let ttl = remaining_ttl_seconds(entry.expires_at_ms, now_ms);
                     rows.push(vec![
                         Value::Text(k.clone()),
                         Value::Text(entry.value.clone()),
@@ -1351,6 +1359,16 @@ impl<S: StorageBackend> Engine<S> {
             persisted_write,
         });
     }
+}
+
+/// Computes remaining whole TTL seconds (rounded up) using overflow-free i128 arithmetic.
+fn remaining_ttl_seconds(expires_at_ms: i64, now_ms: i64) -> i64 {
+    if expires_at_ms <= 0 {
+        return -1;
+    }
+    let rem = (i128::from(expires_at_ms) - i128::from(now_ms)).max(0);
+    let secs = (rem + 999) / 1000;
+    i64::try_from(secs).unwrap_or(i64::MAX)
 }
 
 /// Applies `ON DELETE CASCADE` iteratively across referencing child tables with a bounded depth guard.
