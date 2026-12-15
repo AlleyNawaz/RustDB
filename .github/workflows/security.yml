@@ -139,4 +139,5 @@ jobs:
           chmod +x "$RUNNER_TEMP/gitleaks"
 
       - name: Scan full repository history for leaked credentials
-        run: "$RUNNER_TEMP/gitleaks" git --redact --no-banner .
+        run: |
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner .
